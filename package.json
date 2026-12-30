@@ -8,11 +8,20 @@
     "dev": "vite",
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
+    "test": "vitest run --environment jsdom",
     "tauri": "tauri"
   },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.2",
+    "@tauri-apps/api": "^2.13.0"
+  },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "@tauri-apps/cli": "^2.13.1",
+    "jsdom": "^31.3.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }

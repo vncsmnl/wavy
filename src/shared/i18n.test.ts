@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import enUi from "../../locales/en/ui.json";
+import ptBrUi from "../../locales/pt-BR/ui.json";
+import type { ErrorCode } from "./contract";
+import { errorText, formatMinutes, formatNumber, formatTime, plural } from "./i18n";
+
+function extractParams(text: string): string[] {
+  return [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).sort();
+}
+
+describe("i18n", () => {
+  it("keeps identical keys and {param} placeholders in en and pt-BR ui catalogues", () => {
+    const enKeys = Object.keys(enUi).sort();
+    const ptKeys = Object.keys(ptBrUi).sort();
+    expect(ptKeys).toEqual(enKeys);
+
+    for (const key of enKeys) {
+      const enVal = (enUi as Record<string, string>)[key]!;
+      const ptVal = (ptBrUi as Record<string, string>)[key]!;
+      expect(ptVal.length, `empty pt-BR value for ${key}`).toBeGreaterThan(0);
+      expect(enVal.length, `empty en value for ${key}`).toBeGreaterThan(0);
+      expect(extractParams(ptVal), `param mismatch for ${key}`).toEqual(extractParams(enVal));
+    }
+  });
+
+  it("handles pt-BR zero explicitly instead of Intl.PluralRules one", () => {
+    expect(plural("pt-BR", "ui.history.days", 0)).toBe("0 dias");
+    expect(plural("pt-BR", "ui.history.days", 1)).toBe("1 dia");
+    expect(plural("pt-BR", "ui.history.days", 4)).toBe("4 dias");
+    expect(plural("en", "ui.history.days", 0)).toBe("0 days");
+    expect(plural("en", "ui.history.days", 1)).toBe("1 day");
+    expect(plural("en", "ui.history.days", 4)).toBe("4 days");
+  });
+
+  it("maps every ErrorCode to neutral text and returns null for cancelled", () => {
+    const codes: ErrorCode[] = [
+      "invalidInput",
+      "notFound",
+      "healthBlocked",
+      "unsafeGoal",
+      "permissionDenied",
+      "unsupported",
+      "storage",
+      "invalidBackup",
+      "newerSchema",
+      "cancelled",
+      "internal",
+    ];
+    for (const code of codes) {
+      if (code === "cancelled") {
+        expect(errorText("en", code)).toBeNull();
+        expect(errorText("pt-BR", code)).toBeNull();
+      } else {
+        expect(errorText("en", code)).toBeTruthy();
+        expect(errorText("pt-BR", code)).toBeTruthy();
+      }
+    }
+  });
+
+  it("formats 24h midnight as 00:00 and localizes numbers", () => {
+    const midnight = new Date(2026, 11, 30, 0, 5, 0, 0).getTime();
+    expect(formatTime("en", midnight)).toBe("00:05");
+    expect(formatTime("pt-BR", midnight)).toBe("00:05");
+    expect(formatMinutes(0)).toBe("00:00");
+    expect(formatMinutes(1439)).toBe("23:59");
+    expect(formatNumber("pt-BR", 1000)).toBe("1.000");
+    expect(formatNumber("en", 1000)).toBe("1,000");
+  });
+});
