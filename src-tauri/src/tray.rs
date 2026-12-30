@@ -25,6 +25,7 @@ const DURATIONS: [PauseFor; 4] = [
     PauseFor::Tomorrow,
     PauseFor::Forever,
 ];
+const LOG_OTHER_POSITION: usize = 5;
 /// Where "Pause" or "Resume" sits in the menu.
 const PAUSE_POSITION: usize = 7;
 
@@ -36,12 +37,7 @@ pub struct Tray {
     status: MenuItem<Wry>,
     open: MenuItem<Wry>,
     log: MenuItem<Wry>,
-    log_other: Submenu<Wry>,
-    amounts: Vec<(u32, MenuItem<Wry>)>,
-    other: MenuItem<Wry>,
     snooze: MenuItem<Wry>,
-    pause: Submenu<Wry>,
-    durations: Vec<(PauseFor, MenuItem<Wry>)>,
     resume: MenuItem<Wry>,
     history: MenuItem<Wry>,
     settings: MenuItem<Wry>,
@@ -53,11 +49,21 @@ pub struct Tray {
 struct Shown {
     icon: Icon,
     paused: bool,
+    locale: Locale,
+    submenus: Submenus,
 }
 
-impl Tray {
-    /// Texts stay empty until the first `update`.
-    pub fn create(app: &AppHandle) -> tauri::Result<Self> {
+struct Submenus {
+    log_other: Submenu<Wry>,
+    amounts: Vec<(u32, MenuItem<Wry>)>,
+    other: MenuItem<Wry>,
+    pause: Submenu<Wry>,
+    durations: Vec<(PauseFor, MenuItem<Wry>)>,
+}
+
+impl Submenus {
+    // GTK cannot relabel a submenu whose label is inside a box.
+    fn new(app: &AppHandle, locale: Locale) -> tauri::Result<Self> {
         let item = |id: &str| MenuItem::with_id(app, id, "", true, None::<&str>);
         let amounts = AMOUNTS
             .iter()
@@ -68,16 +74,42 @@ impl Tray {
             .map(|duration| Ok((*duration, item(&format!("pause:{}", duration.as_str()))?)))
             .collect::<tauri::Result<Vec<_>>>()?;
 
+        let log_other = Submenu::with_id_and_items(
+            app,
+            "log-other",
+            text(locale, "menu.logOther", &[]),
+            true,
+            &refs(&amounts),
+        )?;
+        // The widget has the form for any volume and drink.
+        let other = item("open")?;
+        log_other.append(&other)?;
+        let pause = Submenu::with_id_and_items(
+            app,
+            "pause",
+            text(locale, "menu.pause", &[]),
+            true,
+            &refs(&durations),
+        )?;
+        Ok(Self {
+            log_other,
+            amounts,
+            other,
+            pause,
+            durations,
+        })
+    }
+}
+
+impl Tray {
+    pub fn create(app: &AppHandle, locale: Locale) -> tauri::Result<Self> {
+        let item = |id: &str| MenuItem::with_id(app, id, "", true, None::<&str>);
+        let submenus = Submenus::new(app, locale)?;
         let amount = item("open")?;
         let status = MenuItem::with_id(app, "status", "", false, None::<&str>)?;
         let open = item("open")?;
         let log = item("log")?;
-        let log_other = Submenu::with_id_and_items(app, "log-other", "", true, &refs(&amounts))?;
-        // The widget has the form for any volume and drink.
-        let other = item("open")?;
-        log_other.append(&other)?;
         let snooze = item("snooze")?;
-        let pause = Submenu::with_id_and_items(app, "pause", "", true, &refs(&durations))?;
         let resume = item("resume")?;
         let history = item("history")?;
         let settings = item("settings")?;
@@ -90,9 +122,9 @@ impl Tray {
                 &PredefinedMenuItem::separator(app)?,
                 &open,
                 &log,
-                &log_other,
+                &submenus.log_other,
                 &snooze,
-                &pause,
+                &submenus.pause,
                 &PredefinedMenuItem::separator(app)?,
                 &history,
                 &settings,
@@ -103,6 +135,8 @@ impl Tray {
         let shown = Shown {
             icon: Icon::Water(0),
             paused: false,
+            locale,
+            submenus,
         };
         let icon = TrayIconBuilder::with_id("main")
             .icon_templated(shown.icon.image())
@@ -122,12 +156,7 @@ impl Tray {
             status,
             open,
             log,
-            log_other,
-            amounts,
-            other,
             snooze,
-            pause,
-            durations,
             resume,
             history,
             settings,
@@ -153,15 +182,28 @@ impl Tray {
             .set_text(status_line(snapshot, &TimeZone::system()))?;
         self.open.set_text(say("menu.open"))?;
         self.log.set_text(ml("menu.log", snapshot.quick_ml))?;
-        self.log_other.set_text(say("menu.logOther"))?;
-        for (amount, item) in &self.amounts {
+
+        let mut shown = lock(&self.shown);
+        if locale != shown.locale {
+            let submenus = Submenus::new(self.menu.app_handle(), locale)?;
+            self.menu.remove(&shown.submenus.log_other)?;
+            self.menu.insert(&submenus.log_other, LOG_OTHER_POSITION)?;
+            // Resume stays in place while paused. Keep the new Pause for later.
+            if !shown.paused {
+                self.menu.remove(&shown.submenus.pause)?;
+                self.menu.insert(&submenus.pause, PAUSE_POSITION)?;
+            }
+            shown.submenus = submenus;
+            shown.locale = locale;
+        }
+        let submenus = &shown.submenus;
+        for (amount, item) in &submenus.amounts {
             item.set_text(ml("menu.amount", *amount))?;
         }
-        self.other.set_text(say("menu.other"))?;
+        submenus.other.set_text(say("menu.other"))?;
         self.snooze
             .set_text(text(locale, "menu.snooze", &[("minutes", &minutes)]))?;
-        self.pause.set_text(say("menu.pause"))?;
-        for (duration, item) in &self.durations {
+        for (duration, item) in &submenus.durations {
             item.set_text(say(&format!("menu.pause.{}", duration.as_str())))?;
         }
         self.resume.set_text(say("menu.resume"))?;
@@ -171,15 +213,14 @@ impl Tray {
 
         let reminds = snapshot.mode == Mode::Active;
         self.snooze.set_enabled(reminds)?;
-        self.pause.set_enabled(reminds)?;
+        submenus.pause.set_enabled(reminds)?;
 
-        let mut shown = lock(&self.shown);
         let paused = snapshot.paused.is_some();
         if paused != shown.paused {
             let (old, new): (&dyn IsMenuItem<Wry>, &dyn IsMenuItem<Wry>) = if paused {
-                (&self.pause, &self.resume)
+                (&submenus.pause, &self.resume)
             } else {
-                (&self.resume, &self.pause)
+                (&self.resume, &submenus.pause)
             };
             self.menu.remove(old)?;
             self.menu.insert(new, PAUSE_POSITION)?;
