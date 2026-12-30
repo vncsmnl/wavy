@@ -1,0 +1,18 @@
+# Oldest supported Linux base. Packages built here run on newer systems.
+FROM docker.io/library/debian:12
+ENV RUSTUP_HOME=/opt/rust CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/opt/node/bin:$PATH
+ARG NODE_VERSION=24
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl file git xz-utils patchelf xdg-utils pkg-config rpm \
+      libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+      dbus dbus-x11 xvfb xauth x11-utils imagemagick procps \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy -c rustfmt \
+    && chmod -R a+rwX /opt/rust /opt/cargo
+RUN set -eu; \
+    base="https://nodejs.org/dist/latest-v${NODE_VERSION}.x"; cd /tmp; \
+    curl -sSf "$base/SHASUMS256.txt" -o sums; \
+    name="$(grep -o 'node-v[0-9.]*-linux-x64.tar.xz' sums | head -1)"; \
+    curl -sSfO "$base/$name"; grep " $name\$" sums | sha256sum -c -; \
+    mkdir /opt/node; tar xJf "$name" -C /opt/node --strip-components=1; rm -f "$name" sums
+WORKDIR /work
