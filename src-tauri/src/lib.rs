@@ -160,12 +160,6 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     *lock(&app.state::<Shell>().scheduler) = Some(Scheduler::start(engine));
     tracing::info!(version = %app.package_info().version, "started");
 
-    // A development build must not register itself.
-    #[cfg(target_os = "linux")]
-    if !cfg!(debug_assertions) {
-        autostart::repair();
-    }
-
     if !started_by_system() || app.state::<Opened>().0.load(Relaxed) {
         open(app);
     }

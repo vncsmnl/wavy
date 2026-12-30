@@ -14,7 +14,6 @@ name = "wavy_lib"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-auto-launch = "0.6.1"
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -27,6 +26,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 uuid = { version = "1", features = ["v4"] }
 wavy-core.workspace = true
 wavy-engine.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+auto-launch = "0.6.1"
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8.1"
