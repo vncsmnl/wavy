@@ -104,17 +104,29 @@ describe("appearance", () => {
     expect(document.documentElement.dataset["theme"]).toBe("light");
   });
 
-  it("gives the fallback block the same light tokens as the media query", () => {
-    // The declarations of the first `:root` rule that follows `from`.
-    const tokens = (from: string) =>
-      base
-        .slice(base.indexOf(":root", base.indexOf(from)))
-        .split(/[{}]/)[1]!
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
-    const media = tokens("@media (prefers-color-scheme: light)");
-    expect(media).toContain("color-scheme: light;");
-    expect(tokens(':root[data-theme="light"]')).toEqual(media);
+  // jsdom does not evaluate media queries, so this reads where each block sits instead.
+  it("keeps the fallback tokens equal to the light ones, under a dark system", () => {
+    const css = base.replace(/\r/g, "");
+    // The declarations of the rule `selector` that opens `@media query`, and where it starts.
+    const block = (query: string, selector: string) => {
+      const head = `@media ${query} {\n  ${selector} {\n`;
+      const at = css.indexOf(head);
+      expect(at, head).toBeGreaterThan(-1);
+      return { at, tokens: css.slice(at + head.length).split("}")[0]!.trim() };
+    };
+    const light = "(prefers-color-scheme: light)";
+    const dark = "(prefers-color-scheme: dark)";
+    const more = "(prefers-contrast: more) and ";
+    // `:where` adds no specificity, so the contrast rules that follow still win.
+    const fallback = ':root:where([data-theme="light"])';
+
+    const palette = block(light, ":root");
+    expect(palette.tokens).toContain("color-scheme: light;");
+    expect(block(dark, fallback).tokens).toBe(palette.tokens);
+
+    const contrast = block(more + light, ":root");
+    const contrastFallback = block(more + dark, fallback);
+    expect(contrastFallback.tokens).toBe(contrast.tokens);
+    expect(contrastFallback.at).toBeGreaterThan(css.indexOf("@media (prefers-contrast: more) {"));
   });
 });
