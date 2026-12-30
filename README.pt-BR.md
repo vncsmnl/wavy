@@ -93,4 +93,4 @@ Depois de configurar, procure o ícone do Wavy perto do relógio no Windows ou n
 
 ---
 
-Quer ajudar ou compilar o app? Comece pelo [CONTRIBUTING](CONTRIBUTING.md), em inglês. O Wavy usa a [licença MIT](LICENSE).
+[Veja o que mudou em cada versão](CHANGELOG.md), em inglês. Quer ajudar ou compilar o app? Comece pelo [CONTRIBUTING](CONTRIBUTING.md), em inglês. O Wavy usa a [licença MIT](LICENSE).

@@ -1,0 +1,35 @@
+# Changelog
+
+What changed in each version of Wavy. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Light mode. Wavy follows your system, or you choose System, Light or Dark in **Settings → Appearance**.
+
+### Changed
+
+- Backups now include the appearance. Wavy 0.1.0 cannot restore a backup made by a newer version.
+
+## [0.1.0] - 2026-12-30
+
+The first version.
+
+### Added
+
+- Reminders between the time you wake and the time you sleep, with buttons to log a glass or snooze. Their tone gets sharper when you ignore them.
+- A small widget by the tray or menu bar icon: log a glass, undo, pick another amount, snooze and pause.
+- A suggested daily goal based on published references, or a goal of your own. Wavy suggests no goal when a health answer calls for professional advice.
+- History by week and month, with entries you can edit.
+- Backup, export to JSON and CSV, restore, and erase all data.
+- English and Brazilian Portuguese, following your system language.
+- Installers for Windows (x64, ARM64 and 32-bit), macOS (Intel and Apple Silicon), and Debian, Ubuntu and Fedora (x64 and ARM64).
+
+### Known limits
+
+- The installers have no paid certificate, so Windows and macOS show a warning the first time.
+- Wavy has not been tested by hand on macOS, on Linux desktops or on ARM computers. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list what to check.
+
+[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.1.0...main
+[0.1.0]: https://github.com/vncsmnl/wavy/releases/tag/v0.1.0

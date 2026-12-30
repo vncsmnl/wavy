@@ -88,4 +88,4 @@ After setup, look for the Wavy icon near the clock on Windows, or in the menu ba
 
 ---
 
-Want to help or build it yourself? Start with [CONTRIBUTING](CONTRIBUTING.md). Wavy uses the [MIT license](LICENSE).
+[See what changed in each version](CHANGELOG.md). Want to help or build it yourself? Start with [CONTRIBUTING](CONTRIBUTING.md). Wavy uses the [MIT license](LICENSE).
