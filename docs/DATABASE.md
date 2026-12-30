@@ -70,7 +70,7 @@ Numbered SQL files, embedded, forward only, each in one transaction. Wavy backs 
 - **CSV:** entries only. `id,day,occurred_at,zone,kind,label,ml`, UTF-8, ISO 8601, cells that start with `=`, `+`, `-` or `@` escaped.
 - **Import** replaces, it does not merge. Validate size, version, ranges and references first, show a count, confirm, back up the current data, then write in one transaction. Reminders come back paused. A failure leaves the old data untouched.
 - Older schema versions are upgraded in memory with tests. Newer ones are refused.
-- Schema 2 added `theme` to the preferences. A schema 1 file imports with `system`.
+- Schema 2 added `theme` to the preferences, and requires it when they are present. A schema 1 file imports with `system`.
 
 ## Deleting everything
 

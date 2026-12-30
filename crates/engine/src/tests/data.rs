@@ -511,6 +511,25 @@ fn a_schema_1_backup_follows_the_system() {
 }
 
 #[test]
+fn a_schema_1_backup_cannot_choose_the_appearance() {
+    let rig = lived_in();
+    let mut old = export(&rig, "new.json");
+    old["schemaVersion"] = json!(1);
+    old["preferences"]["theme"] = json!("dark");
+    assert_eq!(import(&rig, &old).unwrap().theme, Theme::System);
+}
+
+#[test]
+fn a_schema_2_backup_states_the_appearance_with_the_preferences() {
+    let rig = lived_in();
+    let mut file = export(&rig, "new.json");
+    file["preferences"].as_object_mut().unwrap().remove("theme");
+    assert_eq!(import(&rig, &file), Err(ErrorCode::InvalidBackup));
+    file["preferences"] = Value::Null;
+    assert_eq!(import(&rig, &file).unwrap().theme, Theme::System);
+}
+
+#[test]
 fn the_chosen_appearance_survives_a_round_trip() {
     let rig = lived_in();
     let preferences = Preferences {
