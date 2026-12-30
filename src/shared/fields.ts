@@ -354,7 +354,7 @@ export function createDeductionRows(opts: DeductionRowsOptions): HTMLElement[] {
 
   const expand = el("div", { className: "row-expand" });
   if (opts.presets) {
-    append(expand, createSegmented(opts.presets));
+    append(expand, createSegmented({ ...opts.presets, focusKey: opts.inputId }));
   }
   append(expand, field);
   return [toggleRow, expand];

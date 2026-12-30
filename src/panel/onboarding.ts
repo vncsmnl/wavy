@@ -786,6 +786,7 @@ export class OnboardingView {
       el("p", { className: "panel-section-label", text: t(loc, "ui.onboarding.sexLabel") }),
       createSegmented({
         ariaLabel: t(loc, "ui.onboarding.sexLabel"),
+        focusKey: "onboarding-sex",
         selected: sexValue,
         items: [
           { value: "f", label: t(loc, "ui.onboarding.sexFemale") },
@@ -801,6 +802,7 @@ export class OnboardingView {
       el("p", { className: "panel-section-label", text: t(loc, "ui.onboarding.otherDrinksLabel") }),
       createSegmented({
         ariaLabel: t(loc, "ui.onboarding.otherDrinksLabel"),
+        focusKey: "onboarding-other-drinks",
         selected: drinksValue,
         items: [
           { value: "0", label: t(loc, "ui.onboarding.drinksNone") },
@@ -816,6 +818,7 @@ export class OnboardingView {
       el("p", { className: "panel-section-label", text: t(loc, "ui.onboarding.heatExerciseLabel") }),
       createSegmented({
         ariaLabel: t(loc, "ui.onboarding.heatExerciseLabel"),
+        focusKey: "onboarding-heat-exercise",
         selected: this.flow.heatAnswer,
         items: [
           { value: "no", label: t(loc, "ui.onboarding.no") },

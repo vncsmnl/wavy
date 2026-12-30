@@ -76,6 +76,13 @@ export class WidgetView {
     ]);
     this.root = el("main", { className: "widget-tile" }, [face, this.drawerEl]);
 
+    this.root.addEventListener("click", (ev) => {
+      if (ev.target instanceof Element && ev.target.closest('button[aria-disabled="true"]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }, true);
+
     clear(container);
     container.appendChild(this.root);
   }
@@ -283,7 +290,7 @@ export class WidgetView {
           "aria-label": t(locale, moreExpanded ? "ui.widget.less" : "ui.widget.more"),
           "aria-expanded": String(moreExpanded),
           "aria-controls": "widget-drawer",
-          disabled: ui.pending || undefined,
+          "aria-disabled": ui.pending ? "true" : undefined,
         },
         on: { click: () => this.controller.toggleMenu() },
       },
@@ -295,7 +302,7 @@ export class WidgetView {
         "button",
         {
           className: "btn btn--on-water",
-          attrs: { type: "button", "data-focus-key": "primary-action", disabled: ui.pending || undefined },
+          attrs: { type: "button", "data-focus-key": "primary-action", "aria-disabled": ui.pending ? "true" : undefined },
           on: { click: () => void this.controller.retry() },
         },
         [createIcon("plus", 16, 2.2), t(locale, "ui.widget.retry")],
@@ -307,7 +314,7 @@ export class WidgetView {
         el("button", {
           className: "btn btn--secondary",
           text: t(locale, "ui.widget.undo"),
-          attrs: { type: "button", "data-focus-key": "primary-action", disabled: ui.pending || undefined },
+          attrs: { type: "button", "data-focus-key": "primary-action", "aria-disabled": ui.pending ? "true" : undefined },
           on: { click: () => void this.controller.undo() },
         }),
       );
@@ -318,7 +325,7 @@ export class WidgetView {
           "button",
           {
             className: "btn btn--resume",
-            attrs: { type: "button", "data-focus-key": "primary-action", disabled: ui.pending || undefined },
+            attrs: { type: "button", "data-focus-key": "primary-action", "aria-disabled": ui.pending ? "true" : undefined },
             on: { click: () => void this.controller.pause("off") },
           },
           [createIcon("play", 15, 2), t(locale, "ui.widget.resume")],
@@ -330,7 +337,7 @@ export class WidgetView {
         el("button", {
           className: "btn btn--secondary",
           text: t(locale, "ui.widget.setGoal"),
-          attrs: { type: "button", "data-focus-key": "primary-action", disabled: ui.pending || undefined },
+          attrs: { type: "button", "data-focus-key": "primary-action", "aria-disabled": ui.pending ? "true" : undefined },
           on: { click: () => void this.controller.openPanel("settings") },
         }),
       );
@@ -350,7 +357,7 @@ export class WidgetView {
               "aria-label": t(locale, "ui.widget.addVolumeAria", {
                 ml: formatNumber(locale, quickMl),
               }),
-              disabled: ui.pending || undefined,
+              "aria-disabled": ui.pending ? "true" : undefined,
             },
             on: { click: () => void this.controller.log("water", quickMl) },
           },
@@ -382,15 +389,24 @@ export class WidgetView {
     const drawerChanged = prevDrawer !== ui.drawer;
     this.lastDrawer = ui.drawer;
 
+    const restoreActionFocus = () => {
+      restoreFocus(this.root, savedFocus);
+      if (savedFocus && !this.root.contains(document.activeElement)) {
+        const primary = this.contentEl.querySelector<HTMLButtonElement>('[data-focus-key="primary-action"]');
+        (primary ?? moreBtn).focus();
+      }
+    };
+
     if (ui.drawer === "closed") {
       this.drawerEl.hidden = true;
       clear(this.drawerEl);
       this.customValidationError = null;
       this.lastCustomKey = "";
-      if (drawerChanged && prevDrawer === "menu") {
+      const loggedPreset = ui.justLogged && savedFocus?.focusKey?.startsWith("vol-");
+      if (drawerChanged && prevDrawer === "menu" && !loggedPreset) {
         moreBtn.focus();
       } else {
-        restoreFocus(this.root, savedFocus);
+        restoreActionFocus();
       }
       return;
     }
@@ -400,8 +416,10 @@ export class WidgetView {
     if (ui.drawer === "custom" && !drawerChanged && this.lastCustomKey === customKey) {
       // Keep the custom input mounted across background snapshot updates.
       for (const btn of this.drawerEl.querySelectorAll("button")) {
-        btn.disabled = ui.pending;
+        if (ui.pending) btn.setAttribute("aria-disabled", "true");
+        else btn.removeAttribute("aria-disabled");
       }
+      restoreFocus(this.root, savedFocus);
       return;
     }
 
@@ -414,18 +432,19 @@ export class WidgetView {
         const trigger = this.drawerEl.querySelector<HTMLElement>(`[data-focus-key="${triggerKey}"]`);
         trigger?.focus();
       } else {
-        restoreFocus(this.root, savedFocus);
+        restoreActionFocus();
       }
     } else if (ui.drawer === "custom") {
       this.lastCustomKey = customKey;
       this.renderCustomDrawer(snapshot, drawerChanged);
+      if (!drawerChanged) restoreFocus(this.root, savedFocus);
     } else if (ui.drawer === "pause") {
       this.lastCustomKey = "";
       this.renderPauseDrawer(snapshot);
       if (drawerChanged) {
         this.drawerEl.querySelector<HTMLElement>("button")?.focus();
       } else {
-        restoreFocus(this.root, savedFocus);
+        restoreActionFocus();
       }
     }
   }
@@ -433,8 +452,12 @@ export class WidgetView {
   private buildStatus(icon: IconName, text: string, className: string, ariaLabel: string): HTMLElement {
     return el(
       "span",
-      { className, attrs: { "aria-label": ariaLabel } },
-      [createIcon(icon, 15, 2.1), el("span", { text })],
+      { className },
+      [
+        createIcon(icon, 15, 2.1),
+        el("span", { text, attrs: { "aria-hidden": "true" } }),
+        el("span", { className: "sr-only", text: ariaLabel }),
+      ],
     );
   }
 
@@ -467,7 +490,7 @@ export class WidgetView {
               ml === 1000
                 ? t(locale, "ui.widget.addOneLiterAria")
                 : t(locale, "ui.widget.addVolumeAria", { ml: formatNumber(locale, ml) }),
-            disabled: ui.pending || undefined,
+            "aria-disabled": ui.pending ? "true" : undefined,
           },
           on: { click: () => void this.controller.log("water", ml) },
         }),
@@ -477,7 +500,7 @@ export class WidgetView {
       el("button", {
         className: "chip",
         text: t(locale, "ui.widget.custom"),
-        attrs: { type: "button", "data-focus-key": "open-custom", disabled: ui.pending || undefined },
+        attrs: { type: "button", "data-focus-key": "open-custom", "aria-disabled": ui.pending ? "true" : undefined },
         on: { click: () => this.controller.setDrawer("custom") },
       }),
     );
@@ -492,7 +515,8 @@ export class WidgetView {
             type: "button",
             "data-focus-key": "snooze",
             "aria-label": t(locale, "ui.widget.snoozeAria", { min: snoozeMin }),
-            disabled: ui.pending || !canPauseOrSnooze || undefined,
+            disabled: (!canPauseOrSnooze && !ui.pending) || undefined,
+            "aria-disabled": ui.pending ? "true" : undefined,
           },
           on: { click: () => void this.controller.snooze() },
         },
@@ -505,7 +529,8 @@ export class WidgetView {
           attrs: {
             type: "button",
             "data-focus-key": "open-pause",
-            disabled: ui.pending || !canPauseOrSnooze || undefined,
+            disabled: (!canPauseOrSnooze && !ui.pending) || undefined,
+            "aria-disabled": ui.pending ? "true" : undefined,
           },
           on: {
             click: () => {
@@ -576,6 +601,7 @@ export class WidgetView {
         on: {
           submit: (ev) => {
             ev.preventDefault();
+            if (ui.pending) return;
             const parsed = Math.round(Number(input.value));
             if (!Number.isFinite(parsed) || parsed < 1 || parsed > 5000) {
               this.customValidationError = t(locale, "ui.widget.invalidVolume");
@@ -592,6 +618,7 @@ export class WidgetView {
       [
         createSegmented({
           ariaLabel: t(locale, "ui.widget.drinkTypeLabel"),
+          focusKey: "custom-drink",
           selected: ui.customKind,
           items: [
             { value: "water", label: t(locale, "ui.widget.water") },
@@ -611,13 +638,13 @@ export class WidgetView {
           el("button", {
             className: "btn btn--secondary",
             text: t(locale, "ui.widget.cancel"),
-            attrs: { type: "button", disabled: ui.pending || undefined },
+            attrs: { type: "button", "data-focus-key": "custom-cancel", "aria-disabled": ui.pending ? "true" : undefined },
             on: { click: () => this.controller.setDrawer("menu") },
           }),
           el("button", {
             className: "btn btn--primary",
             text: t(locale, "ui.widget.log"),
-            attrs: { type: "submit", disabled: ui.pending || undefined },
+            attrs: { type: "submit", "data-focus-key": "custom-submit", "aria-disabled": ui.pending ? "true" : undefined },
           }),
         ]),
       ],
@@ -645,7 +672,7 @@ export class WidgetView {
         el("button", {
           className: "chip",
           text: opt.label,
-          attrs: { type: "button", "data-focus-key": `pause-${opt.duration}`, disabled: ui.pending || undefined },
+          attrs: { type: "button", "data-focus-key": `pause-${opt.duration}`, "aria-disabled": ui.pending ? "true" : undefined },
           on: { click: () => void this.controller.pause(opt.duration) },
         }),
       );

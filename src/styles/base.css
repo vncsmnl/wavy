@@ -85,7 +85,8 @@ button {
   padding: 0;
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -150,7 +151,7 @@ button:disabled {
   padding: 0 0.875rem 0 0.625rem;
 }
 
-.btn--on-water:hover:not(:disabled) {
+.btn--on-water:hover:not(:disabled, [aria-disabled="true"]) {
   background: #ffffff;
 }
 
@@ -164,7 +165,7 @@ button:disabled {
   color: #ffffff;
 }
 
-.btn--primary:hover:not(:disabled) {
+.btn--primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--blue-hover);
 }
 
@@ -173,7 +174,7 @@ button:disabled {
   color: var(--txt);
 }
 
-.btn--secondary:hover:not(:disabled) {
+.btn--secondary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--bg-el-hover);
 }
 
@@ -183,7 +184,7 @@ button:disabled {
   padding: 0 0.875rem 0 0.625rem;
 }
 
-.btn--resume:hover:not(:disabled) {
+.btn--resume:hover:not(:disabled, [aria-disabled="true"]) {
   background: #555559;
 }
 
@@ -192,7 +193,7 @@ button:disabled {
   color: var(--warn);
 }
 
-.btn--danger-soft:hover:not(:disabled) {
+.btn--danger-soft:hover:not(:disabled, [aria-disabled="true"]) {
   background: #472525;
 }
 
@@ -201,7 +202,7 @@ button:disabled {
   color: #ffffff;
 }
 
-.btn--danger-solid:hover:not(:disabled) {
+.btn--danger-solid:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--danger-solid-hover);
 }
 
@@ -213,7 +214,7 @@ button:disabled {
   font-weight: 500;
 }
 
-.btn--link:hover:not(:disabled) {
+.btn--link:hover:not(:disabled, [aria-disabled="true"]) {
   text-decoration: underline;
 }
 
@@ -235,7 +236,7 @@ button:disabled {
   flex: none;
 }
 
-.btn-circle:hover:not(:disabled) {
+.btn-circle:hover:not(:disabled, [aria-disabled="true"]) {
   background: rgba(0, 0, 0, 0.38);
 }
 
@@ -284,7 +285,7 @@ button:disabled {
   font-weight: 600;
 }
 
-.segmented__btn:hover:not(.is-active):not(:disabled) {
+.segmented__btn:hover:not(.is-active):not(:disabled, [aria-disabled="true"]) {
   background: rgba(255, 255, 255, 0.06);
 }
 
@@ -397,7 +398,7 @@ button:disabled {
   white-space: nowrap;
 }
 
-.chip:hover:not(:disabled) {
+.chip:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--bg-el-hover);
 }
 
@@ -430,7 +431,7 @@ button:disabled {
   border-top: 0;
 }
 
-.row--button:hover:not(:disabled) {
+.row--button:hover:not(:disabled, [aria-disabled="true"]) {
   background: rgba(255, 255, 255, 0.04);
 }
 

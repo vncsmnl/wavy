@@ -470,6 +470,7 @@ export class SettingsView {
           preferences.sound,
           t(loc, "ui.settings.sound"),
           (next) => this.savePrefs({ ...preferences, sound: next }),
+          "settings-sound",
           this.pending,
         ),
       ]),
@@ -565,6 +566,7 @@ export class SettingsView {
               if (!this.isAlive() || !this.settings) return;
               this.settings.autostart = effective;
             }),
+          "settings-autostart",
           this.pending,
         ),
       ]),
@@ -602,6 +604,7 @@ export class SettingsView {
       el("p", { className: "panel-section-label", text: t(loc, "ui.settings.toneHeading") }),
       createSegmented({
         ariaLabel: t(loc, "ui.settings.toneGroup"),
+        focusKey: "settings-tone",
         selected: String(preferences.initialLevel) as "1" | "2" | "3" | "4",
         items: [
           { value: "1", label: t(loc, "ui.settings.tone1") },
@@ -698,6 +701,7 @@ export class SettingsView {
       body.append(
         createSegmented({
           ariaLabel: t(loc, "ui.settings.goalModeLabel"),
+          focusKey: "settings-goal-mode",
           selected: this.draftGoalMode,
           items: [
             { value: "calc", label: t(loc, "ui.settings.calcTab") },

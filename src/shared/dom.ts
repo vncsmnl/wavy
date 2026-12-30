@@ -66,6 +66,7 @@ export interface SegmentedOptions<T extends string> {
   items: SegmentedItem<T>[];
   selected: T | null;
   ariaLabel: string;
+  focusKey: string;
   role?: "radiogroup" | "tablist";
   compact?: boolean;
   onSelect: (value: T) => void;
@@ -93,6 +94,7 @@ export function createSegmented<T extends string>(opts: SegmentedOptions<T>): HT
       attrs: {
         type: "button",
         role: isTabs ? "tab" : "radio",
+        "data-focus-key": `${opts.focusKey}-${item.value}`,
         "aria-selected": isTabs ? String(isSelected) : undefined,
         "aria-checked": isTabs ? undefined : String(isSelected),
         tabindex: index === focusableIndex ? 0 : -1,
@@ -100,6 +102,7 @@ export function createSegmented<T extends string>(opts: SegmentedOptions<T>): HT
       on: {
         click: () => opts.onSelect(item.value),
         keydown: (ev) => {
+          if (btn.getAttribute("aria-disabled") === "true") return;
           let next = index;
           if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
             next = (index + 1) % opts.items.length;
@@ -116,11 +119,11 @@ export function createSegmented<T extends string>(opts: SegmentedOptions<T>): HT
           const targetItem = opts.items[next];
           const targetBtn = buttons[next];
           if (!targetItem || !targetBtn) return;
-          opts.onSelect(targetItem.value);
           buttons.forEach((b, bi) => {
             b.tabIndex = bi === next ? 0 : -1;
           });
           targetBtn.focus();
+          opts.onSelect(targetItem.value);
         },
       },
     });
@@ -135,6 +138,7 @@ export function createSwitch(
   checked: boolean,
   ariaLabel: string,
   onToggle: (next: boolean) => void,
+  focusKey: string,
   disabled = false,
 ): HTMLButtonElement {
   return el(
@@ -146,10 +150,13 @@ export function createSwitch(
         role: "switch",
         "aria-checked": String(checked),
         "aria-label": ariaLabel,
-        disabled: disabled || undefined,
+        "data-focus-key": focusKey,
+        "aria-disabled": disabled ? "true" : undefined,
       },
       on: {
-        click: () => onToggle(!checked),
+        click: () => {
+          if (!disabled) onToggle(!checked);
+        },
       },
     },
     [el("span", { className: "switch__knob", attrs: { "aria-hidden": "true" } })],

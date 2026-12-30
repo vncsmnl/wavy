@@ -260,7 +260,7 @@
   overflow-wrap: anywhere;
 }
 
-.tool-btn:hover:not(:disabled) {
+.tool-btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--bg-el-hover);
 }
 

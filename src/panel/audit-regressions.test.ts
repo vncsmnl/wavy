@@ -1279,3 +1279,93 @@ describe("Audit 3 regressions — deduction drafts", () => {
     },
   );
 });
+
+describe("Keyboard accessibility — panel", () => {
+  it("keeps focus on the selected History tab after arrow and click activation", async () => {
+    const entry = {
+      id: "week-entry", kind: "water" as const, label: null, ml: 250,
+      occurredMs: new Date(2026, 11, 30, 12).getTime(),
+      zone: "America/Sao_Paulo", day: "2026-12-30",
+    };
+    mockCall.mockImplementation(async (name: CommandName, range: { from: string; to: string }) =>
+      name === "get_history" ? makeHistory(range.from, range.to, { entries: [entry] }) : null);
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    const view = new HistoryView(app, store);
+    await view.mount();
+
+    const week = app.querySelector<HTMLButtonElement>('[role="tab"]')!;
+    week.focus();
+    week.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    expect(document.activeElement).toBe(app.querySelector('[role="tab"][aria-selected="true"]'));
+    expect(document.activeElement?.textContent).toBe("Month");
+    const notices = app.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2]!;
+    notices.focus();
+    notices.click();
+    expect(document.activeElement).toBe(app.querySelector('[role="tab"][aria-selected="true"]'));
+    expect(document.activeElement?.textContent).toBe("Notices");
+  });
+
+  it("gives other months one tab stop and synchronizes arrow selection with entries", async () => {
+    const entry = {
+      id: "nov-entry", kind: "water" as const, label: null, ml: 375,
+      occurredMs: new Date(2026, 10, 2, 12).getTime(),
+      zone: "America/Sao_Paulo", day: "2026-11-02",
+    };
+    mockCall.mockImplementation(async (name: CommandName, range: { from: string; to: string }) =>
+      name === "get_history" ? makeHistory(range.from, range.to, { entries: [entry] }) : null);
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    const view = new HistoryView(app, store);
+    await view.mount();
+    app.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!.click();
+
+    const previous = app.querySelector<HTMLButtonElement>('[data-focus-key="month-prev"]')!;
+    previous.focus();
+    previous.click();
+    await flush();
+    expect(document.activeElement).toBe(app.querySelector('[data-focus-key="month-prev"]'));
+    const tabStops = () => [...app.querySelectorAll<HTMLButtonElement>(".cal-day[tabindex='0']")];
+    expect(tabStops().map((button) => button.textContent)).toEqual(["1"]);
+
+    tabStops()[0]!.focus();
+    tabStops()[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    expect(tabStops().map((button) => button.textContent)).toEqual(["2"]);
+    expect(document.activeElement).toBe(tabStops()[0]);
+    expect(tabStops()[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(app.querySelector(".entry-row")?.textContent).toContain("375");
+  });
+
+  it.each([
+    ["Sound", "save_preferences"],
+    ["Open with the system", "set_autostart"],
+  ] as const)("keeps focus on %s through the mutation", async (label, command) => {
+    const mutation = deferred<Snapshot | boolean>();
+    const settings = makeSettings();
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === command) {
+        const result = await mutation.promise;
+        settings.preferences.sound = false;
+        return result;
+      }
+      if (name === "get_settings") return settings;
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    const view = new SettingsView(app, store);
+    await view.mount();
+
+    const currentSwitch = () => app.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+    currentSwitch().focus();
+    currentSwitch().click();
+    expect(document.activeElement).toBe(currentSwitch());
+    mutation.resolve(command === "set_autostart" ? false : makeSnapshot());
+    await flush();
+    expect(document.activeElement).toBe(currentSwitch());
+    expect(currentSwitch().getAttribute("aria-checked")).toBe("false");
+  });
+});

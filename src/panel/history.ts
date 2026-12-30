@@ -385,6 +385,7 @@ export class HistoryView {
       el("h1", { className: "panel-title", text: t(loc, "ui.history.title") }),
       createSegmented({
         ariaLabel: t(loc, "ui.history.tabsLabel"),
+        focusKey: "history-tab",
         role: "tablist",
         compact: true,
         selected: this.tab,
@@ -563,6 +564,12 @@ export class HistoryView {
     );
 
     const gridRows = buildMonthGrid(this.monthYear, this.monthNum);
+    const days = gridRows.flat();
+    const tabbableDay = days.includes(this.selectedDay)
+      ? this.selectedDay
+      : days.includes(this.today)
+        ? this.today
+        : days.find((day) => day !== null);
     const dayButtons = new Map<Day, HTMLButtonElement>();
     const grid = el("div", {
       className: "cal-grid",
@@ -612,7 +619,7 @@ export class HistoryView {
             "data-focus-key": `cal-${day}`,
             "aria-label": aria,
             "aria-pressed": String(isSelected),
-            tabindex: isSelected || (isToday && !statsByDay.has(this.selectedDay)) ? 0 : -1,
+            tabindex: day === tabbableDay ? 0 : -1,
           },
           on: {
             click: () => {
@@ -631,12 +638,8 @@ export class HistoryView {
               const targetDay = addDays(day, delta);
               const targetBtn = dayButtons.get(targetDay);
               if (targetBtn) {
-                this.selectedDay = targetDay;
-                this.followingTodayDay = targetDay === this.today;
-                dayButtons.forEach((b, k) => {
-                  b.tabIndex = k === targetDay ? 0 : -1;
-                });
                 targetBtn.focus();
+                targetBtn.click();
               }
             },
           },
@@ -845,6 +848,7 @@ export class HistoryView {
       el("div", { className: "gap-16" }),
       createSegmented({
         ariaLabel: t(loc, "ui.history.entryType"),
+        focusKey: "history-entry-kind",
         selected: this.editKind,
         items: [
           { value: "water", label: t(loc, "ui.history.water") },

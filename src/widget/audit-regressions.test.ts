@@ -92,6 +92,12 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     expect(document.activeElement).toBe(input);
     expect((app.querySelector("#widget-custom-ml") as HTMLInputElement).value).toBe("420");
 
+    const type = app.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]')!;
+    type.focus();
+    type.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    expect(document.activeElement).toBe(app.querySelector('[role="radio"][aria-checked="true"]'));
+    expect(document.activeElement?.textContent).toBe("Other drink");
+
     // Escape from custom -> menu -> closed restores More button focus.
     await controller.handleEscape();
     await controller.handleEscape();
@@ -127,11 +133,23 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     });
     await store.start();
 
-    await controller.pause("1h");
+    controller.setDrawer("pause");
+    const pause = () => app.querySelector<HTMLButtonElement>('[data-focus-key="pause-1h"]')!;
+    pause().focus();
+    pause().click();
+    expect(document.activeElement).toBe(pause());
+    await flush();
+    expect(document.activeElement).toBe(pause());
     expect(app.textContent).toContain("Could not save or read local data. Try again.");
     expect(live.textContent).toContain("Could not save or read local data. Try again.");
 
-    await controller.snooze();
+    controller.setDrawer("menu");
+    const snooze = () => app.querySelector<HTMLButtonElement>('[data-focus-key="snooze"]')!;
+    snooze().focus();
+    snooze().click();
+    expect(document.activeElement).toBe(snooze());
+    await flush();
+    expect(document.activeElement).toBe(snooze());
     expect(app.textContent).toContain("Could not save or read local data. Try again.");
 
     await controller.log("water", 250);
@@ -186,5 +204,53 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     (app.querySelector("button") as HTMLButtonElement).click();
     await flush();
     expect(app.textContent).toContain("750");
+  });
+});
+
+describe("Keyboard accessibility — widget", () => {
+  it.each(["quick", "preset", "custom"])("keeps %s log focus while saving and transfers it to Undo", async (surface) => {
+    const app = document.getElementById("app")!;
+    let finishLog!: (snapshot: Snapshot) => void;
+    const pendingLog = new Promise<Snapshot>((resolve) => { finishLog = resolve; });
+    const addEntry = vi.fn(() => pendingLog);
+    const store = new SnapshotStore({
+      getSnapshot: async () => makeSnapshot(),
+      subscribe: async () => () => {},
+    });
+    const controller = new WidgetController(store, {
+      addEntry,
+      deleteEntry: async () => makeSnapshot(),
+      snooze: async () => makeSnapshot(),
+      pause: async () => makeSnapshot(),
+      openPanel: async () => null,
+      closeWindow: async () => null,
+      makeId: () => "test-entry",
+    });
+    const view = new WidgetView(app, controller);
+    store.subscribe((s) => view.render(s));
+    controller.subscribe(() => view.render(store.snapshot!));
+    await store.start();
+
+    const primary = '[data-focus-key="primary-action"]';
+    const log = surface === "quick" ? primary :
+      surface === "preset" ? ".volume-grid button" : 'button[type="submit"]';
+    if (surface !== "quick") controller.setDrawer("menu");
+    if (surface === "custom") controller.setDrawer("custom");
+    const action = () => app.querySelector<HTMLButtonElement>(log)!;
+    action().focus();
+    action().click();
+    expect(addEntry).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(action());
+    action().click();
+    expect(addEntry).toHaveBeenCalledTimes(1);
+
+    finishLog(makeSnapshot({ pureMl: 1250 }));
+    await flush();
+    expect(document.activeElement).toBe(app.querySelector(primary));
+    expect(document.activeElement?.textContent).toBe("Undo");
+    (document.activeElement as HTMLButtonElement).click();
+    await flush();
+    expect(document.activeElement).toBe(app.querySelector(primary));
+    expect(document.activeElement?.textContent).toContain("250");
   });
 });
