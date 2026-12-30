@@ -102,13 +102,14 @@ const NO_GOAL: &[&str] = &["widget.noGoal.1", "widget.noGoal.2"];
 const PASSIVE: &[&str] = &["widget.passive.1", "widget.passive.2"];
 const TOO_FAST: &[&str] = &["widget.tooFast.1", "widget.tooFast.2"];
 
-/// Chooses a reminder key, avoiding recently shown keys when possible.
+/// Chooses a reminder key, excluding up to three recent keys in newest-first order.
 pub fn pick_notice(level: u8, ignored: u8, recent: &[String], seed: u64) -> &'static str {
     let pool = NOTICES[usize::from(level.clamp(1, 4) - 1)];
     let eligible = pool
         .iter()
         .copied()
         .filter(|key| ignored > 0 || !key.ends_with(".missed"));
+    let recent = &recent[..recent.len().min(3)];
     let fresh = eligible
         .clone()
         .filter(|key| !recent.iter().any(|shown| shown == key));

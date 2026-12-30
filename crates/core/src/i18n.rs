@@ -1,19 +1,19 @@
 //! Catalogue lookup for the menu and notifications. The interface reads the same JSON files.
 use crate::{Language, Locale};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::OnceLock};
 
-const EN: [&str; 3] = [
+const EN: [&str; 2] = [
     include_str!("../../../locales/en/messages.json"),
     include_str!("../../../locales/en/system.json"),
-    include_str!("../../../locales/en/ui.json"),
 ];
-const PT_BR: [&str; 3] = [
+const PT_BR: [&str; 2] = [
     include_str!("../../../locales/pt-BR/messages.json"),
     include_str!("../../../locales/pt-BR/system.json"),
-    include_str!("../../../locales/pt-BR/ui.json"),
 ];
 
 type Catalogue = BTreeMap<String, String>;
+static EN_CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
+static PT_BR_CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
 
 pub fn resolve_locale(language: Language, system: &[String]) -> Locale {
     match language {
@@ -22,8 +22,9 @@ pub fn resolve_locale(language: Language, system: &[String]) -> Locale {
         Language::System
             if system.first().is_some_and(|language| {
                 language
-                    .get(..2)
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("pt"))
+                    .split(['-', '_', '.', '@'])
+                    .next()
+                    .is_some_and(|tag| tag.eq_ignore_ascii_case("pt"))
             }) =>
         {
             Locale::PtBr
@@ -32,21 +33,33 @@ pub fn resolve_locale(language: Language, system: &[String]) -> Locale {
     }
 }
 
-fn lookup(files: [&str; 3], key: &str) -> Option<String> {
-    files
-        .into_iter()
-        .find_map(|file| serde_json::from_str::<Catalogue>(file).ok()?.remove(key))
+fn catalogue(locale: Locale) -> &'static Catalogue {
+    let (cache, files) = match locale {
+        Locale::En => (&EN_CATALOGUE, EN),
+        Locale::PtBr => (&PT_BR_CATALOGUE, PT_BR),
+    };
+    cache.get_or_init(|| {
+        let mut catalogue = Catalogue::new();
+        for entries in files
+            .into_iter()
+            .filter_map(|file| serde_json::from_str::<Catalogue>(file).ok())
+        {
+            for (key, value) in entries {
+                catalogue.entry(key).or_insert(value);
+            }
+        }
+        catalogue
+    })
 }
 
 /// Unprovided parameters remain visible. Replacement values are inserted verbatim.
 pub fn text(locale: Locale, key: &str, params: &[(&str, &str)]) -> String {
-    let template = match locale {
-        Locale::En => lookup(EN, key),
-        Locale::PtBr => lookup(PT_BR, key).or_else(|| lookup(EN, key)),
-    }
-    .unwrap_or_default();
+    let template = catalogue(locale)
+        .get(key)
+        .or_else(|| catalogue(Locale::En).get(key))
+        .map_or("", String::as_str);
     let mut output = String::new();
-    let mut remaining = template.as_str();
+    let mut remaining = template;
     while let Some((before, field)) = remaining.split_once('{') {
         let Some((name, after)) = field.split_once('}') else {
             break;
@@ -93,8 +106,30 @@ mod tests {
     }
 
     #[test]
+    fn runtime_text_uses_only_messages_and_system_catalogues() {
+        assert_eq!(text(Locale::En, "ui.app.onboardingTitle", &[]), "");
+        assert_eq!(text(Locale::PtBr, "missing.key", &[]), "");
+        assert_eq!(
+            text(Locale::En, "menu.amountOfGoal", &[("amount", "{goal}")]),
+            "{goal} of {goal} ml"
+        );
+        assert_eq!(
+            text(
+                Locale::En,
+                "menu.amountOfGoal",
+                &[("amount", "500"), ("goal", "1000")]
+            ),
+            "500 of 1000 ml"
+        );
+    }
+
+    #[test]
     fn catalogues_match_and_copy_obeys_limits() {
-        for (english, portuguese) in EN.into_iter().zip(PT_BR) {
+        let ui = (
+            include_str!("../../../locales/en/ui.json"),
+            include_str!("../../../locales/pt-BR/ui.json"),
+        );
+        for (english, portuguese) in EN.into_iter().zip(PT_BR).chain([ui]) {
             let english: Catalogue = serde_json::from_str(english).unwrap();
             let portuguese: Catalogue = serde_json::from_str(portuguese).unwrap();
             assert!(english.keys().eq(portuguese.keys()));

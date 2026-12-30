@@ -30,19 +30,41 @@ pub fn interval_min(preferences: &Preferences, goal_ml: u32) -> u32 {
     waking_min(preferences).div_ceil(reminders).max(30)
 }
 
-/// Whether the local wall time is in [wake, sleep).
+/// Whether now is in the resolved [wake, sleep) window.
 pub fn is_awake(now: &ZonedDateTime, preferences: &Preferences) -> bool {
-    let minute = u32::from(now.hour() as u8) * 60 + u32::from(now.minute() as u8);
-    let wake = preferences.wake_min % DAY_MIN;
-    (DAY_MIN + minute - wake) % DAY_MIN < waking_min(preferences)
+    let zone = now.time_zone();
+    let wake = preferences.wake_min;
+    let window = waking_min(preferences);
+    if window == 0 {
+        return false;
+    }
+    let sleep = wake + window;
+    let instant = now.timestamp();
+    [now.date().yesterday().ok(), Some(now.date())]
+        .into_iter()
+        .flatten()
+        .any(|day| {
+            first_wall_point(day, wake..sleep, zone).is_some_and(|start| {
+                // A bedtime in a gap ends the window at the first existing minute.
+                start <= instant
+                    && first_wall_point(day, sleep..sleep + DAY_MIN + 1, zone)
+                        .is_some_and(|end| instant < end)
+            })
+        })
+}
+
+fn first_wall_point(
+    day: Date,
+    minutes: std::ops::Range<u32>,
+    zone: &TimeZone,
+) -> Option<Timestamp> {
+    minutes
+        .into_iter()
+        .find_map(|minute| wall_point(day, minute, zone))
 }
 
 fn wall_point(day: Date, minute: u32, zone: &TimeZone) -> Option<Timestamp> {
-    let day = if minute >= DAY_MIN {
-        day.tomorrow().ok()?
-    } else {
-        day
-    };
+    let day = (0..minute / DAY_MIN).try_fold(day, |day, _| day.tomorrow().ok())?;
     let minute = minute % DAY_MIN;
     let civil = day.at((minute / 60) as i8, (minute % 60) as i8, 0, 0);
     let point = zone.to_ambiguous_timestamp(civil);
@@ -54,17 +76,17 @@ fn wall_point(day: Date, minute: u32, zone: &TimeZone) -> Option<Timestamp> {
 
 /// The first wake instant strictly after now.
 pub fn next_wake(now: &ZonedDateTime, preferences: &Preferences) -> Timestamp {
-    let wake = preferences.wake_min % DAY_MIN;
-    if waking_min(preferences) == 0 {
+    let wake = preferences.wake_min;
+    let window = waking_min(preferences);
+    if window == 0 {
         return Timestamp::MAX;
     }
-    let mut days = std::iter::successors(Some(now.date()), |day| day.tomorrow().ok());
-    days.by_ref()
-        .take(5)
+    let first_day = now.date().yesterday().unwrap_or(now.date());
+    std::iter::successors(Some(first_day), |day| day.tomorrow().ok())
+        .take(6)
         .find_map(|day| {
             // A wake in a gap starts at the first existing minute inside its window.
-            (wake..wake + waking_min(preferences))
-                .find_map(|minute| wall_point(day, minute, now.time_zone()))
+            first_wall_point(day, wake..wake + window, now.time_zone())
                 .filter(|&point| point > now.timestamp())
         })
         .unwrap_or(Timestamp::MAX)

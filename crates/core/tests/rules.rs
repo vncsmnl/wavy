@@ -20,7 +20,7 @@ fn documented_deductions_and_rounding() {
         (Sex::Female, 0, 2000, 400, 1600),
         (Sex::Female, 600, 2000, 400, 1000),
         (Sex::Female, 525, 2000, 400, 1100),
-        (Sex::Female, 1599, 2000, 400, 50),
+        (Sex::Female, 1575, 2000, 400, 50),
     ] {
         let mut profile = Profile {
             sex: Some(sex),
@@ -83,6 +83,16 @@ fn missing_data_and_health_gate_goals_and_reminders() {
         (
             Profile {
                 sex: None,
+                ..adult()
+            },
+            Reason::MissingData,
+            Mode::Active,
+            true,
+            true,
+        ),
+        (
+            Profile {
+                activity: Activity::Unknown,
                 ..adult()
             },
             Reason::MissingData,
@@ -457,7 +467,7 @@ fn daylight_changes_skip_gaps_and_first_fold_only() {
 #[test]
 fn interval_and_post_entry_grid() {
     let preferences = Preferences::default();
-    for (goal, interval) in [(2000, 120), (1750, 138), (1250, 192)] {
+    for (goal, interval) in [(2000, 120), (1750, 138), (1250, 192), (10_000, 30)] {
         assert_eq!(interval_min(&preferences, goal), interval);
     }
     for (day, entry, earliest, expected) in [
@@ -508,6 +518,8 @@ fn language_uses_first_system_preference_unless_overridden() {
     for (first, expected) in [
         ("pt-BR", Locale::PtBr),
         ("pt-PT", Locale::PtBr),
+        ("PT_BR.UTF-8", Locale::PtBr),
+        ("ptn", Locale::En),
         ("en", Locale::En),
         ("de", Locale::En),
         ("fr", Locale::En),
@@ -553,4 +565,160 @@ fn history_skips_goalless_days_and_uses_finished_days_for_average() {
     assert_eq!(streak(&days), 0);
     assert_eq!(average_ml(&days), Some(300));
     assert_eq!(average_ml(&days[..1]), None);
+}
+
+#[test]
+fn repeated_hour_uses_first_wake_and_sleep_instants() {
+    let now = zoned("2026-11-01T01:05-05:00[America/New_York]");
+    for (wake_min, sleep_min, awake) in [(17 * 60 + 55, 115, false), (90, 1050, true)] {
+        let preferences = Preferences {
+            wake_min,
+            sleep_min,
+            ..Preferences::default()
+        };
+        assert_eq!(
+            is_awake(&now, &preferences),
+            awake,
+            "wake minute {wake_min}"
+        );
+        let wake = next_wake(&now, &preferences);
+        assert!(wake > now.timestamp());
+        assert!(is_awake(
+            &wake.to_zoned_datetime(now.time_zone().clone()),
+            &preferences
+        ));
+        let due = next_point(&now, &preferences, 2000, None).unwrap();
+        assert!(is_awake(
+            &due.to_zoned_datetime(now.time_zone().clone()),
+            &preferences
+        ));
+    }
+}
+
+#[test]
+fn zero_rounded_estimate_cannot_be_saved() {
+    let profile = Profile {
+        sex: Some(Sex::Female),
+        ..adult()
+    };
+    let preferences = Preferences::default();
+    for drinks_ml in [1576, 1599] {
+        let result = evaluate(&profile, &preferences, None, Some(drinks_ml));
+        assert_eq!((result.reason, result.pure_ml), (Reason::NothingLeft, None));
+        assert_eq!(
+            resolve_goal(
+                &profile,
+                &preferences,
+                &GoalInput::Efsa {
+                    food_ml: 400,
+                    drinks_ml
+                }
+            ),
+            Err(ErrorCode::InvalidInput)
+        );
+    }
+}
+
+#[test]
+fn efsa_rate_limit_uses_fractional_waking_hours() {
+    let mut preferences = Preferences {
+        wake_min: 0,
+        sleep_min: 120,
+        ..Preferences::default()
+    };
+    let input = GoalInput::Efsa {
+        food_ml: 500,
+        drinks_ml: 600,
+    };
+    assert_eq!(
+        resolve_goal(&adult(), &preferences, &input),
+        Err(ErrorCode::UnsafeGoal)
+    );
+    preferences.sleep_min += 1;
+    assert_eq!(
+        resolve_goal(&adult(), &preferences, &input)
+            .unwrap()
+            .pure_ml,
+        Some(1400)
+    );
+}
+
+#[test]
+fn notice_excludes_only_the_three_most_recent_keys() {
+    let recent = [
+        "notice.2.2",
+        "notice.2.3",
+        "notice.2.4",
+        "notice.2.5",
+        "notice.2.6",
+    ]
+    .map(str::to_owned);
+    assert_eq!(pick_notice(2, 0, &recent, 0), "notice.2.5");
+}
+
+#[test]
+fn history_caps_average_and_counts_a_goal_met_today() {
+    let first: jiff::civil::Date = "2026-12-01".parse().unwrap();
+    let days: Vec<_> = std::iter::successors(Some(first), |day| day.tomorrow().ok())
+        .take(9)
+        .enumerate()
+        .map(|(index, day)| {
+            let pure = match index {
+                0 => 0,
+                8 => 2000,
+                _ => 500,
+            };
+            day_stats(day, pure, 0, Some(500))
+        })
+        .collect();
+    assert_eq!(average_ml(&days), Some(500));
+    assert_eq!(streak(&days), 8);
+    assert_eq!(average_ml(&[]), None);
+    assert_eq!(streak(&[]), 0);
+}
+
+#[test]
+fn spring_gap_keeps_the_wall_grid_and_resolves_wake_and_sleep() {
+    let preferences = Preferences {
+        wake_min: 150,
+        sleep_min: 390,
+        ..Preferences::default()
+    };
+    let now = zoned("2026-03-08T01:50-05:00[America/New_York]");
+    let wake = zoned("2026-03-08T03:00-04:00[America/New_York]");
+    assert_eq!(next_wake(&now, &preferences), wake.timestamp());
+    assert!(is_awake(&wake, &preferences));
+    let due = zoned("2026-03-08T04:00-04:00[America/New_York]");
+    let bound = wake
+        .timestamp()
+        .checked_add(jiff::SignedDuration::from_mins(60))
+        .unwrap();
+    assert_eq!(
+        next_point(&now, &preferences, 1000, Some(bound)),
+        Some(due.timestamp())
+    );
+
+    let preferences = Preferences {
+        wake_min: 22 * 60,
+        sleep_min: 150,
+        ..preferences
+    };
+    assert!(is_awake(&now, &preferences));
+    assert!(!is_awake(&wake, &preferences));
+}
+
+#[test]
+fn midnight_fold_uses_the_first_bedtime_on_the_previous_shift() {
+    let now = zoned("2026-04-04T23:05-04:00[America/Santiago]");
+    let preferences = Preferences {
+        wake_min: 17 * 60,
+        sleep_min: 23 * 60 + 30,
+        ..Preferences::default()
+    };
+    assert!(!is_awake(&now, &preferences));
+    let due = next_point(&now, &preferences, 2000, None).unwrap();
+    assert_eq!(
+        due.to_zoned_datetime(now.time_zone().clone()).date(),
+        now.date().tomorrow().unwrap()
+    );
 }

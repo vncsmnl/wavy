@@ -5,12 +5,9 @@ use crate::{
 };
 
 /// Logged volume in 60 minutes, or goal per waking hour, that stops reminders.
-/// Logged volume in 60 minutes, or goal per waking hour, that stops reminders.
 pub const MAX_ML_PER_HOUR: u32 = 700;
-/// Typing guard for a single entry.
 /// Largest volume accepted in one entry. A typing guard, not a safe amount.
 pub const MAX_ENTRY_ML: u32 = 5_000;
-/// Typing guard for a goal.
 /// Largest goal accepted. A typing guard, not a safe amount.
 pub const MAX_GOAL_ML: u32 = 10_000;
 
@@ -59,7 +56,10 @@ pub fn evaluate(
         Some(Sex::Female) => 2000,
         None => return result,
     };
-    if profile.age.is_none() || profile.heat == Heat::Unknown {
+    if profile.age.is_none()
+        || profile.heat == Heat::Unknown
+        || profile.activity == Activity::Unknown
+    {
         return result;
     }
     if profile.activity != Activity::Moderate || profile.heat != Heat::Moderate {
@@ -74,15 +74,15 @@ pub fn evaluate(
         result.reason = Reason::MissingDrinks;
         return result;
     };
-    let Some(pure) = total
+    let Some(rounded) = total
         .checked_sub(food)
         .and_then(|left| left.checked_sub(drinks))
-        .filter(|&left| left > 0)
+        .map(|left| (left + 25) / 50 * 50)
+        .filter(|&rounded| rounded > 0)
     else {
         result.reason = Reason::NothingLeft;
         return result;
     };
-    let rounded = ((pure + 25) / 50 * 50).max(50);
     result.status = if profile.weight_g.is_some() && profile.height_mm.is_some() {
         Complete
     } else {
@@ -115,17 +115,14 @@ pub fn resolve_goal(
     preferences: &Preferences,
     input: &GoalInput,
 ) -> Result<ResolvedGoal, ErrorCode> {
-    if matches!(input, GoalInput::Off) {
-        return Ok(ResolvedGoal::default());
-    }
-    if blocked_reason(profile).is_some()
-        || (profile.screening.is_none() && matches!(input, GoalInput::Efsa { .. }))
-    {
-        return Err(ErrorCode::HealthBlocked);
-    }
-    validate_preferences(preferences)?;
     let goal = match *input {
-        GoalInput::Off => ResolvedGoal::default(),
+        GoalInput::Off => return Ok(ResolvedGoal::default()),
+        ref input
+            if blocked_reason(profile).is_some()
+                || (profile.screening.is_none() && matches!(input, GoalInput::Efsa { .. })) =>
+        {
+            return Err(ErrorCode::HealthBlocked);
+        }
         GoalInput::Manual { pure_ml } => ResolvedGoal {
             pure_ml: Some(pure_ml),
             ..ResolvedGoal::default()
@@ -140,6 +137,7 @@ pub fn resolve_goal(
             }
         }
     };
+    validate_preferences(preferences)?;
     let pure = goal
         .pure_ml
         .filter(|ml| (1..=MAX_GOAL_ML).contains(ml))
@@ -168,7 +166,7 @@ pub fn validate_profile(profile: &Profile) -> Result<(), ErrorCode> {
             .is_some_and(|height| !(500..=2600).contains(&height))
         || profile
             .professional_ml
-            .is_some_and(|ml| !(1..=10_000).contains(&ml))
+            .is_some_and(|ml| !(1..=MAX_GOAL_ML).contains(&ml))
     {
         return Err(ErrorCode::InvalidInput);
     }

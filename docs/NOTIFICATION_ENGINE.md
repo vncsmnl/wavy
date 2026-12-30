@@ -24,7 +24,7 @@ first point = wake + floor(I / 2), then every I, strictly before sleep
 - Consecutive normal reminders are at least `I` apart. After a goal or schedule change, compare against the previous reminder and the new `I`.
 - The interval never shrinks because the user is behind.
 - A sleep window crossing midnight is supported. Goals and totals still use the local calendar day.
-- The clock-change hour that does not exist is skipped. The repeated hour fires once.
+- Grid points in a clock-change gap are skipped. Wake and sleep times in a gap move to the first existing minute. If the entire waking window falls in the gap, there is no wake time for that window. A repeated local time uses its first occurrence for wake, sleep and grid points.
 
 ## The loop
 
@@ -93,6 +93,8 @@ Example from 3: four ignored → 4. One entry → 3. A fifth ignored → stays 3
 6. Lines that mention an earlier reminder are tagged `afterMissed` and used only when one was ignored that day.
 7. No personal volume or health detail. Notifications can appear on a lock screen.
 8. Avoid the last three messages shown. Store the message id, never the text.
+
+The product owner approved the lines `notice.2.1.missed`, `notice.3.1` and `notice.4.1.missed` as exceptions to the copy rules.
 
 ### Catalogue
 

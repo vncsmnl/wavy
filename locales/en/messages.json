@@ -61,7 +61,7 @@
   "evaluation.unsure": "While your health answer is \"not sure\", Wavy only keeps a log.",
   "evaluation.notAsked": "Answer the health questions to unlock the estimate.",
   "evaluation.missingData": "There isn't enough information to calculate. You can choose the goal.",
-  "evaluation.outsideReference": "The reference does not cover strong heat or intense exercise. Choose the goal.",
+  "evaluation.outsideReference": "The reference only applies to a moderate climate and moderate activity. Choose the goal.",
   "evaluation.missingDrinks": "Say how much you drink apart from water to finish the estimate.",
   "evaluation.nothingLeft": "Food and other drinks already cover the reference. Check the amounts."
 }
