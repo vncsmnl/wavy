@@ -200,7 +200,7 @@ native("Notificação", 620, t("Wavy", 13, 600), gap(4), t("O copo tirou férias
 THEME = {"bg-tile": ("#1B1B1D", "#FFFFFF"), "bg-el": ("#2C2C2F", "#ECECF0"), "bg-el-hover": ("#36363A", "#E0E0E5"), "line": ("#303033", "#D9D9DE"), "txt": ("#F5F5F7", "#1D1D1F"), "sec": ("#A1A1A6", "#5F5F66"),
          "blue": ("#0071E3", "#0071E3"), "blue-hover": ("#147CE5", "#0064C8"), "link": ("#4DA3FF", "#0062C4"), "w1": ("#1D6A99", "#8CCBEE"), "w2": ("#1C4058", "#C3E3F6"), "w1-paused": ("#3A3A3D", "#CFCFD5"), "w2-paused": ("#2A2A2D", "#E4E4E8"),
          "water-btn-bg": ("#F5F5F7", "#0B4F78"), "water-btn-txt": ("#0B4F78", "#FFFFFF"), "orange": ("#FF9F0A", "#7A3D00"), "switch-on": ("#248A3D", "#248A3D"), "switch-off": ("#636367", "#85858B"),
-         "warn": ("#FF6961", "#9A1C16"), "danger-soft": ("#3A1F1F", "#FBE3E1"), "danger-solid": ("#C9302C", "#C9302C"), "danger-solid-hover": ("#D83B36", "#B32823"), "bar-met": ("#2A86BD", "#23739F"), "bar-below": ("#1D5475", "#5A9BC0"),
+         "warn": ("#FF6961", "#9A1C16"), "danger-soft": ("#3A1F1F", "#FBE3E1"), "danger-solid": ("#C9302C", "#C9302C"), "danger-solid-hover": ("#D83B36", "#B32823"), "bar-met": ("#2A86BD", "#23739F"), "bar-below": ("#1D5475", "#4A89AD"),
          "month-met": ("#23739F", "#23739F"), "month-below": ("#5B8FAF", "#4B7F9F"), "resume-bg": ("#48484B", "#48484B"), "resume-txt": ("#F5F5F7", "#FFFFFF"), "seg-active": ("#636367", "#FFFFFF"), "check-border": ("#7C7C82", "#7C7C82"),
          "canvas": ("#000000", "#F2F2F7"), "native-bg": ("#262628", "#FFFFFF"), "native-line": ("#48484B", "#D9D9DE"), "scrim": ("#00000040", "#0000001A"), "on-accent": ("#FFFFFF", "#FFFFFF"), "month-met-txt": ("#F5F5F7", "#FFFFFF")}
 f.cmd("variable.createCollection", name="Theme", modes=["Dark", "Light"])
