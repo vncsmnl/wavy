@@ -11,8 +11,18 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/baixar-Windows%20%7C%20macOS%20%7C%20Linux-1d6a99?style=for-the-badge" alt="Baixar para Windows, macOS ou Linux"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/gr%C3%A1tis-c%C3%B3digo%20aberto-111827?style=for-the-badge" alt="Grátis e de código aberto"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/Windows-0078D4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC40djEwLjRIMXpNMTIuNiAxSDIzdjEwLjRIMTIuNnpNMSAxMi42aDEwLjRWMjNIMXpNMTIuNiAxMi42SDIzVjIzSDEyLjZ6Ii8%2BPC9zdmc%2B&logoColor=fff&style=flat" alt="Windows"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/macOS-000?logo=apple&logoColor=fff&style=flat" alt="macOS"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/Debian-A81D33?logo=debian&logoColor=fff&style=flat" alt="Debian"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/Ubuntu-E95420?logo=ubuntu&logoColor=fff&style=flat" alt="Ubuntu"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/Fedora-51A2DA?logo=fedora&logoColor=fff&style=flat" alt="Fedora"></a>
+  <br>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-B7410E?logo=rust&logoColor=fff&style=flat" alt="Rust"></a>
+  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-24C8D8?logo=tauri&logoColor=fff&style=flat" alt="Tauri"></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=fff&style=flat" alt="TypeScript"></a>
+  <a href="https://sqlite.org/"><img src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=fff&style=flat" alt="SQLite"></a>
+  <a href="https://github.com/vncsmnl/wavy/actions/workflows/ci.yml"><img src="https://github.com/vncsmnl/wavy/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licen%C3%A7a_MIT-1D6A99?style=flat" alt="Licença MIT"></a>
 </p>
 
 ![O Wavy com a meta pela metade, com a meta cumprida e com o menu para registrar uma bebida](docs/images/widget.pt-BR.png)
