@@ -1,0 +1,565 @@
+import type { PauseFor, Snapshot } from "../shared/contract";
+import { announce, clear, createSegmented, el } from "../shared/dom";
+import { createIcon, type IconName } from "../shared/icons";
+import { errorText, formatNumber, formatTime, msg, t } from "../shared/i18n";
+import { secondaryVolumes, type WidgetController } from "./state";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// Seamless 330px-periodic double-width paths so translateX(-330px) loops without seam.
+const BACK_WAVE_PATH =
+  "M0 10C27.5 2 55 2 82.5 10C110 18 137.5 18 165 10C192.5 2 220 2 247.5 10C275 18 302.5 18 330 10C357.5 2 385 2 412.5 10C440 18 467.5 18 495 10C522.5 2 550 2 577.5 10C605 18 632.5 18 660 10V24H0Z";
+const FRONT_WAVE_PATH =
+  "M0 12C55 20 110 20 165 12C220 4 275 4 330 12C385 20 440 20 495 12C550 4 605 4 660 12V24H0Z";
+
+function createWaveSvg(className: string, pathData: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 660 22");
+  svg.setAttribute("width", "660");
+  svg.setAttribute("height", "22");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  svg.classList.add("water__wave", className);
+
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", pathData);
+  path.setAttribute("fill", "currentColor");
+  svg.appendChild(path);
+  return svg;
+}
+
+export class WidgetView {
+  readonly root: HTMLElement;
+  private readonly waterEl: HTMLDivElement;
+  private readonly waterLevelEl: HTMLDivElement;
+  private readonly contentEl: HTMLDivElement;
+  private readonly progressEl: HTMLDivElement;
+  private readonly drawerEl: HTMLDivElement;
+  private readonly controller: WidgetController;
+  private lastAnnouncedKey = "";
+  private customAmountDraft = "300";
+  private customValidationError: string | null = null;
+  private lastDrawer: string = "closed";
+
+  constructor(container: HTMLElement, controller: WidgetController) {
+    this.controller = controller;
+    this.waterLevelEl = el("div", { className: "water-level" }, [
+      createWaveSvg("water__wave--back", BACK_WAVE_PATH),
+      createWaveSvg("water__wave--front", FRONT_WAVE_PATH),
+      el("div", { className: "water__body" }),
+    ]);
+
+    this.waterEl = el(
+      "div",
+      { className: "water", attrs: { "aria-hidden": "true" } },
+      [this.waterLevelEl],
+    );
+
+    this.progressEl = el("div", { className: "sr-only" });
+    this.contentEl = el("div", { className: "widget-content" });
+    this.drawerEl = el("div", { className: "widget-drawer", attrs: { hidden: true } });
+
+    const face = el("div", { className: "widget-face" }, [
+      this.waterEl,
+      this.progressEl,
+      this.contentEl,
+    ]);
+    this.root = el("main", { className: "widget-tile" }, [face, this.drawerEl]);
+
+    clear(container);
+    container.appendChild(this.root);
+  }
+
+  renderLoading(): void {
+    this.waterEl.hidden = true;
+    clear(this.contentEl);
+    this.contentEl.appendChild(
+      el("p", { className: "widget-empty-loading", text: t("en", "ui.widget.loading") }),
+    );
+  }
+
+  render(snapshot: Snapshot): void {
+    const { locale, mode, hold, pureMl, goalMl, ignored, nextMs, paused, quickMl } = snapshot;
+    const { ui } = this.controller;
+    document.documentElement.lang = locale;
+
+    const showWater = mode === "active" && goalMl !== null && goalMl > 0;
+    const ratio = showWater ? Math.min(1, Math.max(0, pureMl / goalMl)) : 0;
+
+    if (showWater && ratio > 0) {
+      this.waterEl.hidden = false;
+      this.waterEl.classList.toggle("water--paused", hold === "paused");
+      this.waterLevelEl.style.transform =
+        ratio >= 1 ? "translateY(-24px)" : `translateY(calc(${(1 - ratio) * 100}% - 10px))`;
+    } else {
+      this.waterEl.hidden = true;
+      this.waterLevelEl.style.transform = "translateY(112%)";
+    }
+
+    // Progressbar lives on a non-interactive sibling so buttons never nest inside it.
+    if (showWater) {
+      this.progressEl.setAttribute("role", "progressbar");
+      this.progressEl.setAttribute("aria-label", t(locale, "ui.widget.progressLabel"));
+      this.progressEl.setAttribute("aria-valuemin", "0");
+      this.progressEl.setAttribute("aria-valuemax", String(goalMl));
+      this.progressEl.setAttribute("aria-valuenow", String(Math.min(pureMl, goalMl)));
+      this.progressEl.setAttribute(
+        "aria-valuetext",
+        t(locale, "ui.widget.progressValue", {
+          pure: formatNumber(locale, pureMl),
+          goal: formatNumber(locale, goalMl),
+        }),
+      );
+    } else {
+      this.progressEl.removeAttribute("role");
+      this.progressEl.removeAttribute("aria-label");
+      this.progressEl.removeAttribute("aria-valuemin");
+      this.progressEl.removeAttribute("aria-valuemax");
+      this.progressEl.removeAttribute("aria-valuenow");
+      this.progressEl.removeAttribute("aria-valuetext");
+    }
+
+    // Top-right status badge.
+    let statusNode: HTMLElement | null = null;
+    const scrimClass = ratio >= 0.75 ? " widget-status--scrim" : "";
+
+    if (ui.failedEntry) {
+      statusNode = this.buildStatus(
+        "warn",
+        t(locale, "ui.widget.notSaved"),
+        `widget-status widget-status--error${scrimClass}`,
+        t(locale, "ui.widget.notSaved"),
+      );
+    } else if (hold === "paused") {
+      statusNode = this.buildStatus(
+        "pause",
+        t(locale, "ui.widget.paused"),
+        `widget-status${scrimClass}`,
+        t(locale, "ui.widget.paused"),
+      );
+    } else if (hold === "goalMet") {
+      statusNode = this.buildStatus(
+        "check",
+        t(locale, "ui.widget.tomorrow"),
+        "widget-status",
+        t(locale, "ui.widget.goalMetAria"),
+      );
+    } else if (hold === "asleep" && nextMs !== null) {
+      const timeStr = formatTime(locale, nextMs);
+      statusNode = this.buildStatus(
+        "clock",
+        timeStr,
+        "widget-status",
+        t(locale, "ui.widget.asleepAria", { time: timeStr }),
+      );
+    } else if (mode === "active" && nextMs !== null) {
+      const timeStr = formatTime(locale, nextMs);
+      const isIgnored = ignored > 0;
+      statusNode = this.buildStatus(
+        "clock",
+        timeStr,
+        isIgnored ? `widget-status widget-status--ignored${scrimClass}` : "widget-status",
+        t(locale, isIgnored ? "ui.widget.ignoredStatusLabel" : "ui.widget.nextReminderAria", {
+          time: timeStr,
+        }),
+      );
+    }
+
+    // Subtitle under main figure.
+    const subText =
+      mode === "active" && goalMl !== null
+        ? t(locale, "ui.widget.ofGoal", { goal: formatNumber(locale, goalMl) })
+        : t(locale, "ui.widget.mlToday");
+
+    // Bottom message line.
+    let messageText = msg(locale, snapshot.messageId);
+    if (ui.failedEntry) {
+      messageText = t(locale, "ui.widget.saveFailedMl", {
+        ml: formatNumber(locale, ui.failedEntry.ml),
+      });
+    } else if (ui.justLogged) {
+      messageText = t(locale, "ui.widget.loggedMl", {
+        ml: formatNumber(locale, ui.justLogged.ml),
+      });
+    } else if (hold === "paused") {
+      messageText =
+        paused && paused.untilMs !== null
+          ? t(locale, "ui.widget.pausedUntil", { time: formatTime(locale, paused.untilMs) })
+          : t(locale, "ui.widget.pausedForever");
+    }
+
+    // Live region announcements only on discrete transitions.
+    if (ui.failedEntry) {
+      this.announceOnce(`fail:${ui.failedEntry.id}`, `${messageText} ${ui.errorCode ? errorText(locale, ui.errorCode) ?? "" : ""}`.trim());
+    } else if (ui.justLogged) {
+      this.announceOnce(`log:${ui.justLogged.id}`, messageText);
+    } else if (ui.statusNotice === "undone") {
+      this.announceOnce(`undone:${pureMl}`, t(locale, "ui.widget.undone"));
+      ui.statusNotice = null;
+    } else if (ui.statusNotice === "snoozed") {
+      this.announceOnce(`snoozed:${nextMs ?? 0}`, t(locale, "ui.widget.snoozed", { min: snapshot.snoozeMin }));
+      ui.statusNotice = null;
+    } else if (ui.statusNotice === "paused") {
+      this.announceOnce(`paused:${paused?.untilMs ?? "forever"}`, t(locale, "ui.widget.pausedStatus"));
+      ui.statusNotice = null;
+    } else if (ui.statusNotice === "resumed") {
+      this.announceOnce(`resumed:${nextMs ?? 0}`, t(locale, "ui.widget.resumedStatus"));
+      ui.statusNotice = null;
+    }
+
+    // Action buttons.
+    const actions: HTMLElement[] = [];
+    const moreExpanded = ui.drawer !== "closed";
+    const moreBtn = el(
+      "button",
+      {
+        className: "btn-circle",
+        attrs: {
+          type: "button",
+          "aria-label": t(locale, moreExpanded ? "ui.widget.less" : "ui.widget.more"),
+          "aria-expanded": String(moreExpanded),
+          "aria-controls": "widget-drawer",
+          disabled: ui.pending || undefined,
+        },
+        on: { click: () => this.controller.toggleMenu() },
+      },
+      [createIcon(moreExpanded ? "up" : "dots", 18, moreExpanded ? 2 : 2.6)],
+    );
+
+    if (ui.failedEntry) {
+      const retryBtn = el(
+        "button",
+        {
+          className: "btn btn--on-water",
+          attrs: { type: "button", disabled: ui.pending || undefined },
+          on: { click: () => void this.controller.retry() },
+        },
+        [createIcon("plus", 16, 2.2), t(locale, "ui.widget.retry")],
+      );
+      actions.push(moreBtn, retryBtn);
+    } else if (ui.justLogged) {
+      actions.push(
+        moreBtn,
+        el("button", {
+          className: "btn btn--secondary",
+          text: t(locale, "ui.widget.undo"),
+          attrs: { type: "button", disabled: ui.pending || undefined },
+          on: { click: () => void this.controller.undo() },
+        }),
+      );
+    } else if (hold === "paused") {
+      actions.push(
+        moreBtn,
+        el(
+          "button",
+          {
+            className: "btn btn--resume",
+            attrs: { type: "button", disabled: ui.pending || undefined },
+            on: { click: () => void this.controller.pause("off") },
+          },
+          [createIcon("play", 15, 2), t(locale, "ui.widget.resume")],
+        ),
+      );
+    } else if (mode === "noGoal") {
+      actions.push(
+        moreBtn,
+        el("button", {
+          className: "btn btn--secondary",
+          text: t(locale, "ui.widget.setGoal"),
+          attrs: { type: "button", disabled: ui.pending || undefined },
+          on: { click: () => void this.controller.openPanel("settings") },
+        }),
+      );
+    } else if (hold === "goalMet" || hold === "asleep") {
+      actions.push(moreBtn);
+    } else {
+      const addLabel = t(locale, "ui.widget.volumeMl", { ml: formatNumber(locale, quickMl) });
+      actions.push(
+        moreBtn,
+        el(
+          "button",
+          {
+            className: "btn btn--on-water",
+            attrs: {
+              type: "button",
+              "aria-label": t(locale, "ui.widget.addVolumeAria", {
+                ml: formatNumber(locale, quickMl),
+              }),
+              disabled: ui.pending || undefined,
+            },
+            on: { click: () => void this.controller.log("water", quickMl) },
+          },
+          [createIcon("plus", 16, 2.2), addLabel],
+        ),
+      );
+    }
+
+    clear(this.contentEl);
+    this.contentEl.append(
+      el("div", { className: "widget-top" }, [
+        el("h1", { className: "widget-amount", text: formatNumber(locale, pureMl) }),
+        statusNode,
+      ]),
+      el("p", { className: "widget-sub", text: subText }),
+      el("div", { className: "widget-spacer" }),
+      el("div", { className: "widget-bottom" }, [
+        el("p", { className: "widget-msg", text: messageText }),
+        el("div", { className: "widget-actions" }, actions),
+      ]),
+    );
+
+    // Drawer.
+    this.drawerEl.id = "widget-drawer";
+    const drawerChanged = this.lastDrawer !== ui.drawer;
+    this.lastDrawer = ui.drawer;
+
+    if (ui.drawer === "closed") {
+      this.drawerEl.hidden = true;
+      clear(this.drawerEl);
+      this.customValidationError = null;
+      return;
+    }
+
+    this.drawerEl.hidden = false;
+    clear(this.drawerEl);
+    if (ui.drawer === "menu") {
+      this.renderMenuDrawer(snapshot);
+    } else if (ui.drawer === "custom") {
+      this.renderCustomDrawer(snapshot, drawerChanged);
+    } else if (ui.drawer === "pause") {
+      this.renderPauseDrawer(snapshot);
+    }
+  }
+
+  private buildStatus(icon: IconName, text: string, className: string, ariaLabel: string): HTMLElement {
+    return el(
+      "span",
+      { className, attrs: { "aria-label": ariaLabel } },
+      [createIcon(icon, 15, 2.1), el("span", { text })],
+    );
+  }
+
+  private announceOnce(key: string, text: string): void {
+    if (key === this.lastAnnouncedKey) return;
+    this.lastAnnouncedKey = key;
+    announce(text);
+  }
+
+  private renderMenuDrawer(snapshot: Snapshot): void {
+    const { locale, quickMl, snoozeMin, mode, hold } = snapshot;
+    const { ui } = this.controller;
+    const presets = secondaryVolumes(quickMl);
+    const canPauseOrSnooze = mode === "active";
+
+    const volGrid = el("div", { className: "volume-grid" });
+    for (const ml of presets) {
+      const label =
+        ml === 1000
+          ? t(locale, "ui.widget.oneLiter")
+          : t(locale, "ui.widget.volumeMl", { ml: formatNumber(locale, ml) });
+      volGrid.appendChild(
+        el("button", {
+          className: "chip",
+          text: label,
+          attrs: {
+            type: "button",
+            "aria-label":
+              ml === 1000
+                ? t(locale, "ui.widget.addOneLiterAria")
+                : t(locale, "ui.widget.addVolumeAria", { ml: formatNumber(locale, ml) }),
+            disabled: ui.pending || undefined,
+          },
+          on: { click: () => void this.controller.log("water", ml) },
+        }),
+      );
+    }
+    volGrid.appendChild(
+      el("button", {
+        className: "chip",
+        text: t(locale, "ui.widget.custom"),
+        attrs: { type: "button", disabled: ui.pending || undefined },
+        on: { click: () => this.controller.setDrawer("custom") },
+      }),
+    );
+
+    const isPaused = hold === "paused";
+    const toolGrid = el("div", { className: "tool-grid" }, [
+      el(
+        "button",
+        {
+          className: "tool-btn",
+          attrs: {
+            type: "button",
+            "aria-label": t(locale, "ui.widget.snoozeAria", { min: snoozeMin }),
+            disabled: ui.pending || !canPauseOrSnooze || undefined,
+          },
+          on: { click: () => void this.controller.snooze() },
+        },
+        [createIcon("snooze", 20, 2), el("span", { text: t(locale, "ui.widget.snoozeLabel", { min: snoozeMin }) })],
+      ),
+      el(
+        "button",
+        {
+          className: "tool-btn",
+          attrs: {
+            type: "button",
+            disabled: ui.pending || !canPauseOrSnooze || undefined,
+          },
+          on: {
+            click: () => {
+              if (isPaused) void this.controller.pause("off");
+              else this.controller.setDrawer("pause");
+            },
+          },
+        },
+        [
+          createIcon(isPaused ? "play" : "pause", 20, 2),
+          el("span", { text: t(locale, isPaused ? "ui.widget.resume" : "ui.widget.pause") }),
+        ],
+      ),
+      el(
+        "button",
+        {
+          className: "tool-btn",
+          attrs: { type: "button" },
+          on: { click: () => void this.controller.openPanel("history") },
+        },
+        [createIcon("bars", 20, 2), el("span", { text: t(locale, "ui.widget.history") })],
+      ),
+      el(
+        "button",
+        {
+          className: "tool-btn",
+          attrs: { type: "button" },
+          on: { click: () => void this.controller.openPanel("settings") },
+        },
+        [createIcon("gear", 20, 2), el("span", { text: t(locale, "ui.widget.settings") })],
+      ),
+    ]);
+
+    this.drawerEl.append(volGrid, toolGrid);
+  }
+
+  private renderCustomDrawer(snapshot: Snapshot, focusInput: boolean): void {
+    const { locale } = snapshot;
+    const { ui } = this.controller;
+
+    const input = el("input", {
+      className: "field__input",
+      attrs: {
+        id: "widget-custom-ml",
+        type: "number",
+        inputmode: "numeric",
+        min: "1",
+        max: "5000",
+        step: "1",
+        value: this.customAmountDraft,
+        "aria-label": t(locale, "ui.widget.amountLabel"),
+      },
+      on: {
+        input: () => {
+          this.customAmountDraft = input.value;
+          if (this.customValidationError) {
+            this.customValidationError = null;
+            errEl.hidden = true;
+          }
+        },
+      },
+    });
+    input.value = this.customAmountDraft;
+
+    const errEl = el("p", {
+      className: "inline-error",
+      text: this.customValidationError ?? "",
+      attrs: { hidden: !this.customValidationError || undefined, role: "alert" },
+    });
+
+    const form = el(
+      "form",
+      {
+        className: "drawer-form",
+        on: {
+          submit: (ev) => {
+            ev.preventDefault();
+            const parsed = Math.round(Number(input.value));
+            if (!Number.isFinite(parsed) || parsed < 1 || parsed > 5000) {
+              this.customValidationError = t(locale, "ui.widget.invalidVolume");
+              errEl.textContent = this.customValidationError;
+              errEl.hidden = false;
+              input.focus();
+              return;
+            }
+            this.customValidationError = null;
+            void this.controller.log(ui.customKind, parsed, null);
+          },
+        },
+      },
+      [
+        createSegmented({
+          ariaLabel: t(locale, "ui.widget.drinkTypeLabel"),
+          selected: ui.customKind,
+          items: [
+            { value: "water", label: t(locale, "ui.widget.water") },
+            { value: "other", label: t(locale, "ui.widget.otherDrink") },
+          ],
+          onSelect: (kind) => {
+            this.customAmountDraft = kind === "other" && this.customAmountDraft === "300" ? "150" : this.customAmountDraft;
+            this.controller.setCustomKind(kind);
+          },
+        }),
+        el("div", { className: "field" }, [input, el("span", { className: "field__unit", text: "ml" })]),
+        ui.customKind === "other"
+          ? el("p", { className: "note", text: t(locale, "ui.widget.otherDrinkNote") })
+          : false,
+        errEl,
+        el("div", { className: "actions-row" }, [
+          el("button", {
+            className: "btn btn--secondary",
+            text: t(locale, "ui.widget.cancel"),
+            attrs: { type: "button", disabled: ui.pending || undefined },
+            on: { click: () => this.controller.setDrawer("menu") },
+          }),
+          el("button", {
+            className: "btn btn--primary",
+            text: t(locale, "ui.widget.log"),
+            attrs: { type: "submit", disabled: ui.pending || undefined },
+          }),
+        ]),
+      ],
+    );
+
+    this.drawerEl.appendChild(form);
+    if (focusInput) {
+      requestAnimationFrame(() => input.focus());
+    }
+  }
+
+  private renderPauseDrawer(snapshot: Snapshot): void {
+    const { locale } = snapshot;
+    const { ui } = this.controller;
+    const options: { duration: PauseFor; label: string }[] = [
+      { duration: "1h", label: t(locale, "ui.widget.pause1h") },
+      { duration: "2h", label: t(locale, "ui.widget.pause2h") },
+      { duration: "tomorrow", label: t(locale, "ui.widget.pauseTomorrow") },
+      { duration: "forever", label: t(locale, "ui.widget.pauseForever") },
+    ];
+
+    const grid = el("div", { className: "pause-grid" });
+    for (const opt of options) {
+      grid.appendChild(
+        el("button", {
+          className: "chip",
+          text: opt.label,
+          attrs: { type: "button", disabled: ui.pending || undefined },
+          on: { click: () => void this.controller.pause(opt.duration) },
+        }),
+      );
+    }
+
+    this.drawerEl.append(
+      el("h2", { className: "drawer-title", text: t(locale, "ui.widget.pauseTitle") }),
+      grid,
+    );
+  }
+}
