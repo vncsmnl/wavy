@@ -265,6 +265,7 @@ fn quit(app: &AppHandle) {
             let scheduler = lock(&shell.scheduler).take();
             drop(scheduler);
         }
+        tray::stop(&app);
         tracing::info!("stopped");
         app.exit(0);
     });

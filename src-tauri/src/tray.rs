@@ -1,6 +1,10 @@
 //! Tray icon and native menu. On Linux the menu is the only way in.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use tauri::image::Image;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -10,7 +14,7 @@ use tauri::{AppHandle, Manager, Rect, Wry};
 use wavy_core::i18n::{number, text};
 use wavy_core::{Hold, Kind, Locale, Mode, Ms, NewEntry, PauseFor, Snapshot};
 
-use crate::icon::Icon;
+use crate::icon::{FRAMES, Icon};
 use crate::windows::{self, Panel};
 use crate::{act, lock, quit};
 
@@ -25,7 +29,8 @@ const DURATIONS: [PauseFor; 4] = [
 const PAUSE_POSITION: usize = 7;
 
 pub struct Tray {
-    icon: TrayIcon,
+    icon: Arc<TrayIcon>,
+    animation: Animation,
     menu: Menu<Wry>,
     amount: MenuItem<Wry>,
     status: MenuItem<Wry>,
@@ -108,7 +113,9 @@ impl Tray {
             .on_tray_icon_event(|tray, event| on_click(tray.app_handle(), &event))
             .build(app)?;
 
+        let icon = Arc::new(icon);
         Ok(Self {
+            animation: Animation::start(&icon),
             icon,
             menu,
             amount,
@@ -180,10 +187,137 @@ impl Tray {
         }
         let icon = Icon::of(snapshot);
         if icon != shown.icon {
-            self.icon.set_icon_templated(Some(icon.image()))?;
+            self.animation.change(&self.icon, icon)?;
             shown.icon = icon;
         }
         Ok(())
+    }
+}
+
+// On Linux each icon change writes a temporary PNG for AppIndicator.
+#[cfg(target_os = "linux")]
+const FRAME_TIME: Duration = Duration::from_millis(120);
+#[cfg(not(target_os = "linux"))]
+const FRAME_TIME: Duration = Duration::from_millis(100);
+
+#[derive(Default)]
+struct AnimState {
+    frames: Vec<Image<'static>>,
+    generation: u64,
+    index: usize,
+    pending: bool,
+    stopped: bool,
+}
+
+type Shared = Arc<(Mutex<AnimState>, Condvar)>;
+
+struct Animation {
+    shared: Shared,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Animation {
+    fn start(icon: &Arc<TrayIcon>) -> Self {
+        let shared = Shared::default();
+        let state = shared.clone();
+        let icon = Arc::downgrade(icon);
+        let worker = thread::spawn(move || animate(state, icon));
+        Self {
+            shared,
+            worker: Mutex::new(Some(worker)),
+        }
+    }
+
+    fn change(&self, tray: &TrayIcon, icon: Icon) -> tauri::Result<()> {
+        let frames: Vec<_> = if icon.is_animated() {
+            (0..FRAMES).map(|i| icon.frame(i)).collect()
+        } else {
+            Vec::new()
+        };
+        let first = frames.first().cloned().unwrap_or_else(|| icon.image());
+        let (mutex, wake) = &*self.shared;
+        let mut state = lock(mutex);
+        if state.stopped {
+            return Ok(());
+        }
+        tray.set_icon_templated(Some(first))?;
+        state.generation += 1;
+        state.frames = frames;
+        state.index = 0;
+        state.pending = false;
+        drop(state);
+        wake.notify_one();
+        Ok(())
+    }
+
+    fn stop(&self) {
+        lock(&self.shared.0).stopped = true;
+        self.shared.1.notify_one();
+        let worker = lock(&self.worker).take();
+        if let Some(worker) = worker
+            && worker.thread().id() != thread::current().id()
+        {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for Animation {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub fn stop(app: &AppHandle) {
+    if let Some(tray) = app.try_state::<Tray>() {
+        tray.animation.stop();
+    }
+}
+
+fn animate(shared: Shared, icon: Weak<TrayIcon>) {
+    let (mutex, wake) = &*shared;
+    let mut state = lock(mutex);
+    while !state.stopped {
+        // Wait for the last callback too, so a busy UI cannot build up a backlog.
+        if state.frames.is_empty() || state.pending {
+            state = wake.wait(state).unwrap_or_else(|err| err.into_inner());
+            continue;
+        }
+        let generation = state.generation;
+        let (next, timeout) = wake
+            .wait_timeout(state, FRAME_TIME)
+            .unwrap_or_else(|err| err.into_inner());
+        state = next;
+        if !timeout.timed_out() || state.stopped || state.generation != generation {
+            continue;
+        }
+        state.pending = true;
+        drop(state);
+
+        // Only enqueue work. Never wait synchronously for the UI during shutdown.
+        let Some(tray) = icon.upgrade() else { return };
+        let callback = shared.clone();
+        let target = icon.clone();
+        let result = tray.app_handle().run_on_main_thread(move || {
+            let (mutex, wake) = &*callback;
+            let mut state = lock(mutex);
+            if state.stopped || state.generation != generation {
+                return;
+            }
+            if let Some(tray) = target.upgrade() {
+                state.index = (state.index + 1) % FRAMES;
+                let frame = state.frames[state.index].clone();
+                let _ = tray.set_icon_templated(Some(frame));
+            }
+            state.pending = false;
+            drop(state);
+            wake.notify_one();
+        });
+        drop(tray);
+        if result.is_err() {
+            return;
+        }
+        state = lock(mutex);
     }
 }
 

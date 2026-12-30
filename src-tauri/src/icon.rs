@@ -4,10 +4,13 @@ use tauri::image::Image;
 use wavy_core::{Mode, Snapshot};
 
 pub const LEVELS: u32 = 5;
+pub const FRAMES: usize = 16;
 const SIZE: u32 = 32;
 /// Each pixel averages this many samples per side, which smooths the edges.
 const SAMPLES: u32 = 4;
 
+const BORDER: [u8; 3] = [0xff; 3];
+const CREST: [u8; 3] = [0x78, 0xc8, 0xf4];
 const WATER: [u8; 3] = [0x3d, 0xa5, 0xe0];
 const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
 
@@ -32,46 +35,65 @@ impl Icon {
         }
     }
 
-    /// Colour does not matter to macOS, which only reads the opacity of a template image.
+    pub fn is_animated(self) -> bool {
+        matches!(self, Self::Water(1..=LEVELS))
+    }
+
     pub fn image(self) -> Image<'static> {
-        let color = match self {
-            Self::Water(_) => WATER,
-            Self::Paused => PAUSED,
-        };
+        self.frame(0)
+    }
+
+    pub fn frame(self, index: usize) -> Image<'static> {
+        let phase = (index % FRAMES) as f32 / FRAMES as f32;
+        let offset = |step: u32| (step as f32 + 0.5) / SAMPLES as f32;
         let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
         for y in 0..SIZE {
             for x in 0..SIZE {
-                let inside = (0..SAMPLES * SAMPLES)
-                    .filter(|sample| {
-                        let offset = |step: u32| (step as f32 + 0.5) / SAMPLES as f32;
-                        self.covers(
-                            x as f32 + offset(sample % SAMPLES),
-                            y as f32 + offset(sample / SAMPLES),
-                        )
-                    })
-                    .count() as u32;
-                rgba.extend(color);
-                rgba.push((inside * 255 / (SAMPLES * SAMPLES)) as u8);
+                // Accumulate premultiplied samples, then return straight RGBA.
+                let mut rgb = [0u32; 3];
+                let mut covered = 0u32;
+                for sample in 0..SAMPLES * SAMPLES {
+                    let sx = x as f32 + offset(sample % SAMPLES);
+                    let sy = y as f32 + offset(sample / SAMPLES);
+                    if let Some(color) = self.color(sx, sy, phase) {
+                        for (total, channel) in rgb.iter_mut().zip(color) {
+                            *total += u32::from(channel);
+                        }
+                        covered += 1;
+                    }
+                }
+                rgba.extend(rgb.map(|sum| (sum / covered.max(1)) as u8));
+                rgba.push((covered * 255 / (SAMPLES * SAMPLES)) as u8);
             }
         }
         Image::new_owned(rgba, SIZE, SIZE)
     }
 
-    fn covers(self, x: f32, y: f32) -> bool {
-        if !in_tile(x, y, 1.0) {
-            return false;
-        }
-        if !in_tile(x, y, 3.5) {
-            return true;
+    fn color(self, x: f32, y: f32, phase: f32) -> Option<[u8; 3]> {
+        if in_tile(x, y, 1.0) && !in_tile(x, y, 3.5) {
+            return Some(BORDER);
         }
         match self {
-            // The gap to the border keeps a full tile different from a solid square.
+            Self::Paused => ((10.0..22.0).contains(&y)
+                && ((10.5..14.0).contains(&x) || (18.0..21.5).contains(&x)))
+            .then_some(PAUSED),
+            Self::Water(0) => None,
             Self::Water(level) => {
-                in_tile(x, y, 5.5) && y >= 26.5 - 21.0 * level as f32 / LEVELS as f32
-            }
-            Self::Paused => {
-                (10.0..22.0).contains(&y)
-                    && ((10.5..14.0).contains(&x) || (18.0..21.5).contains(&x))
+                if !in_tile(x, y, 5.5) {
+                    return None;
+                }
+                let wave = (std::f32::consts::TAU * (x / 21.0 + phase)).sin();
+                // At the goal only the colour moves, preserving the full macOS template.
+                if level == LEVELS {
+                    return Some(if (y - 8.0 - wave).abs() < 0.75 {
+                        CREST
+                    } else {
+                        WATER
+                    });
+                }
+                let base_y = 26.5 - 21.0 * level as f32 / LEVELS as f32;
+                let depth = y - (base_y + 1.6 * wave);
+                (depth >= 0.0).then_some(if depth < 1.5 { CREST } else { WATER })
             }
         }
     }
@@ -136,5 +158,49 @@ mod tests {
             })
             .collect();
         assert_eq!(shapes.len(), 7);
+    }
+
+    #[test]
+    fn border_and_fill_colors() {
+        for icon in (0..=LEVELS).map(Icon::Water).chain([Icon::Paused]) {
+            let image = icon.image();
+            let pixel = |x: usize, y: usize| {
+                let at = (y * SIZE as usize + x) * 4;
+                &image.rgba()[at..at + 4]
+            };
+            assert_eq!(pixel(16, 2), [255; 4]);
+            match icon {
+                Icon::Water(0) => assert_eq!(pixel(16, 25), [0; 4]),
+                Icon::Water(_) => assert_eq!(pixel(16, 25), [0x3d, 0xa5, 0xe0, 255]),
+                Icon::Paused => assert_eq!(pixel(12, 16), [0x8e, 0x8e, 0x93, 255]),
+            }
+        }
+    }
+
+    #[test]
+    fn only_nonempty_water_animates() {
+        assert!(!Icon::Paused.is_animated());
+        assert!(!Icon::Water(0).is_animated());
+        assert!(!Icon::Water(LEVELS + 1).is_animated());
+        for level in 1..=LEVELS {
+            let icon = Icon::Water(level);
+            assert!(icon.is_animated());
+            let frames: std::collections::HashSet<_> =
+                (0..FRAMES).map(|i| icon.frame(i).rgba().to_vec()).collect();
+            assert_eq!(frames.len(), FRAMES);
+            assert_eq!(icon.frame(FRAMES).rgba(), icon.image().rgba());
+            if level == LEVELS {
+                let first = icon.image();
+                for frame in frames {
+                    assert!(
+                        frame
+                            .iter()
+                            .skip(3)
+                            .step_by(4)
+                            .eq(first.rgba().iter().skip(3).step_by(4))
+                    );
+                }
+            }
+        }
     }
 }
