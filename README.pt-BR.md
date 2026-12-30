@@ -38,6 +38,7 @@
 
   <img width="380" src="docs/images/history.pt-BR.png" alt="O histórico: sete dias como copos enchendo e as bebidas de hoje">
 
+- **Claro ou escuro.** O Wavy segue o seu computador, ou você escolhe nos Ajustes.
 - **Ter uma meta que faz sentido.** Responda a poucas perguntas para receber uma sugestão ou escolha a sua própria meta.
 
 ## Como são os lembretes

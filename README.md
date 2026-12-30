@@ -38,6 +38,7 @@
 
   <img width="380" src="docs/images/history.png" alt="The history: seven days as filling glasses, and today's drinks">
 
+- **Light or dark.** Wavy follows your computer, or you choose in Settings.
 - **Get a goal that makes sense.** Answer a few short questions for a suggestion, or set your own goal.
 
 ## What the reminders sound like
