@@ -32,7 +32,7 @@ cargo test --workspace
 
 ## Release
 
-Every push to `main` runs the checks on Windows, macOS and Linux, on x64 and ARM64. A tag that matches the version in `Cargo.toml` runs them again, builds the installers and opens a draft release. A person publishes it.
+Every push to `main` runs the checks on Windows, macOS and Linux, on x64 and ARM64. To release, set the version in `Cargo.toml` and give it a section in `CHANGELOG.md`. A tag with that version runs the checks again, builds the installers and opens a draft release with that section as its notes. A person publishes it.
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0

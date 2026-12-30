@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   version:
+    name: Check version and CHANGELOG
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,6 +20,18 @@ jobs:
       - name: The tag must name the version being built
         if: github.ref_type == 'tag'
         run: grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: The changelog must describe that version
+        if: github.ref_type == 'tag'
+        run: |
+          awk -v head="## [${GITHUB_REF_NAME#v}]" '/^## \[/ || /^\[.*\]: / { on = index($0, head) == 1; next } on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          printf '\n**[How to install](https://github.com/%s/blob/%s/docs/INSTALL.md)** · Compare each download with SHA256SUMS.\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
+          cat notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: release-notes
+          path: notes.md
 
   ci:
     needs: version
@@ -90,8 +103,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { path: files, merge-multiple: true }
+      - run: mv files/notes.md .
       - run: cd files && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --draft --title "Wavy $GITHUB_REF_NAME" --notes "See docs/INSTALL.md. Compare each download with SHA256SUMS."
+      - run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --draft --title "Wavy $GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
