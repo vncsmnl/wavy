@@ -19,7 +19,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "dmg", "deb", "rpm", "appimage"],
+    "targets": ["nsis", "dmg", "deb", "rpm"],
     "license": "MIT",
     "licenseFile": "../LICENSE",
     "category": "Utility",

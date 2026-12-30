@@ -12,7 +12,8 @@ RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy -c 
 RUN set -eu; \
     base="https://nodejs.org/dist/latest-v${NODE_VERSION}.x"; cd /tmp; \
     curl -sSf "$base/SHASUMS256.txt" -o sums; \
-    name="$(grep -o 'node-v[0-9.]*-linux-x64.tar.xz' sums | head -1)"; \
+    case "$(uname -m)" in aarch64) arch=arm64;; *) arch=x64;; esac; \
+    name="$(grep -o "node-v[0-9.]*-linux-$arch.tar.xz" sums | head -1)"; \
     curl -sSfO "$base/$name"; grep " $name\$" sums | sha256sum -c -; \
     mkdir /opt/node; tar xJf "$name" -C /opt/node --strip-components=1; rm -f "$name" sums
 WORKDIR /work

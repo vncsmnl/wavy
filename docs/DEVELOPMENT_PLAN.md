@@ -72,7 +72,7 @@ Owner: **B** Claude (backend), **F** Antigravity (frontend), **R** Codex (review
 | 4.4 | Data screen | F | S | 4.3 |
 | 4.5 | Encryption review, accessibility pass | R, F | M | 4.2 |
 | **Phase 5** | | | | |
-| 5.1 | Installers: NSIS; dmg; deb, rpm, AppImage | B | L | 4.5 |
+| 5.1 | Installers: NSIS; dmg; deb and rpm; x64 and ARM64, plus 32-bit Windows | B | L | 4.5 |
 | 5.2 | Ad hoc macOS signing, published hashes, "how to open" page, SignPath request | B | S | 5.1 |
 | 5.3 | Compatibility matrix on real machines | O | L | 5.1 |
 | 5.4 | README, contributing, privacy, third-party licences | O | S | 5.1 |

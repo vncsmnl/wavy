@@ -37,7 +37,6 @@ Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or mor
 
 - Write down the desktop and whether it is Wayland or X11.
 - GNOME without the AppIndicator extension: step 10 must open the widget, and Settings must have a **Quit Wavy** row.
-- AppImage: move the file after turning on **Open with the system**, open it once, log in again. It still starts.
 
 ## Windows
 
