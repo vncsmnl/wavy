@@ -11,11 +11,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/Windows-0078D4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC40djEwLjRIMXpNMTIuNiAxSDIzdjEwLjRIMTIuNnpNMSAxMi42aDEwLjRWMjNIMXpNMTIuNiAxMi42SDIzVjIzSDEyLjZ6Ii8%2BPC9zdmc%2B&logoColor=fff&style=flat" alt="Windows"></a>
-  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/macOS-000?logo=apple&logoColor=fff&style=flat" alt="macOS"></a>
-  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/Debian-A81D33?logo=debian&logoColor=fff&style=flat" alt="Debian"></a>
-  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/Ubuntu-E95420?logo=ubuntu&logoColor=fff&style=flat" alt="Ubuntu"></a>
-  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/Fedora-51A2DA?logo=fedora&logoColor=fff&style=flat" alt="Fedora"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases/latest"><img src="https://img.shields.io/badge/Windows-0078D4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC40djEwLjRIMXpNMTIuNiAxSDIzdjEwLjRIMTIuNnpNMSAxMi42aDEwLjRWMjNIMXpNMTIuNiAxMi42SDIzVjIzSDEyLjZ6Ii8%2BPC9zdmc%2B&logoColor=fff&style=flat" alt="Windows"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases/latest"><img src="https://img.shields.io/badge/macOS-000?logo=apple&logoColor=fff&style=flat" alt="macOS"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases/latest"><img src="https://img.shields.io/badge/Debian-A81D33?logo=debian&logoColor=fff&style=flat" alt="Debian"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases/latest"><img src="https://img.shields.io/badge/Ubuntu-E95420?logo=ubuntu&logoColor=fff&style=flat" alt="Ubuntu"></a>
+  <a href="https://github.com/vncsmnl/wavy/releases/latest"><img src="https://img.shields.io/badge/Fedora-51A2DA?logo=fedora&logoColor=fff&style=flat" alt="Fedora"></a>
   <br>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-B7410E?logo=rust&logoColor=fff&style=flat" alt="Rust"></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-24C8D8?logo=tauri&logoColor=fff&style=flat" alt="Tauri"></a>
@@ -27,8 +27,6 @@
 </p>
 
 ![Wavy showing progress toward a water goal, a completed goal, and the menu for logging a drink](docs/images/widget.png)
-
-> The first public release is still in preparation. Installers will appear on the [Releases page](https://github.com/vncsmnl/wavy/releases) when it's ready.
 
 ## What you can do
 
@@ -55,7 +53,7 @@ The first one is polite. Keep ignoring them and the tone changes:
 
 ## Download
 
-Open the [Releases page](https://github.com/vncsmnl/wavy/releases) and, under **Assets**, pick the file for your computer. Not sure? On Windows, take the first one.
+Open the [Releases page](https://github.com/vncsmnl/wavy/releases/latest) and, under **Assets**, pick the file for your computer. Not sure? On Windows, take the first one.
 
 | Your computer | File to look for |
 | --- | --- |
