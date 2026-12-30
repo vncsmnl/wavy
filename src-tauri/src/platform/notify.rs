@@ -209,17 +209,23 @@ impl Notifications {
             notification.sound_name("Glass");
         }
         add_buttons(&mut notification, message);
-        let handle = notification.show().map_err(|_| Refused)?;
+        // Wavy's main thread already pumps AppKit. The dependency's blocking wrappers can
+        // reject calls when that thread is handling an event instead of waiting for one.
+        let native = mac_usernotifications::Notification::from(&notification);
+        let handle = mac_usernotifications::block_on(native.send()).map_err(|_| Refused)?;
 
         let id = message.id.clone();
         let on_answer = self.on_answer.clone();
         std::thread::spawn(move || {
-            // An error means the system closed the notification without an answer.
-            let _ = handle.wait_for_response(|response: &NotificationResponse| {
-                if let Some(answer) = answer_to(response) {
-                    on_answer(&id, answer);
+            let response = mac_usernotifications::block_on(handle.response());
+            match response {
+                Ok(response) => {
+                    if let Some(answer) = answer_to(&response.into()) {
+                        on_answer(&id, answer);
+                    }
                 }
-            });
+                Err(error) => tracing::warn!(%error, "could not read a notification answer"),
+            }
         });
         Ok(())
     }
