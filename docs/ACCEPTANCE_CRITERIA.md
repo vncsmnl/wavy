@@ -34,12 +34,12 @@ Phase 4 adds: JSON round trip without loss, newer schema refused, restore interr
 
 ## Evidence
 
-Version 0.1.0, 2026-12-30. **Auto**: automated tests with a fake clock and a fake notifier, run on Windows 11 and Debian 12. **Live**: the real app. Linux means Debian 12 in a container with a virtual X11 screen, not a desktop.
+Version 0.1.0, 2026-12-30. **Auto**: automated tests with a fake clock and a fake notifier, run on Windows 11 and Debian 12. **Live**: the real app. Linux means Debian 12 in a container with a virtual X11 screen, not a desktop. Row 14 comes from GitHub Actions. macOS has only run the automated tests there.
 
 | # | Windows 11 | Linux | macOS | Still open |
 |---|---|---|---|---|
 | 1 | Live: reminder with no window open, clean quit | Live: reminder with no window open | | |
-| 2 | Live: tray, widget placement, second launch, install and uninstall | Live: no tray host, second launch opens the widget | | GNOME, KDE, a restart |
+| 2 | Live: tray, widget placement, second launch, install and uninstall | Live: no tray host, second launch opens the widget. The x64 packages install on clean Debian 12, Ubuntu 24.04 and Fedora containers | | GNOME, KDE, a restart |
 | 3 | Auto. Live: log, undo, other drink | Auto | | |
 | 4 | Auto. Live: process killed right after an entry | Auto | | A restart, a power cut |
 | 5 | Auto. Live: male, 1–2 cups, 1700 | Auto | | |
@@ -51,12 +51,12 @@ Version 0.1.0, 2026-12-30. **Auto**: automated tests with a fake clock and a fak
 | 11 | Auto, with clock jumps | Auto | | Real suspend and hibernate, on every system |
 | 12 | Auto | Auto | | |
 | 13 | Auto. Live: 750 ml within an hour put reminders on hold | Auto | | |
-| 14 | Pass | Pass | Type check and clippy for both Apple targets, no tests run | The GitHub workflows have not run yet |
+| 14 | Pass on x64 and ARM64. Tests also pass as a 32-bit build | Pass on x64 and ARM64 (Ubuntu 24.04) | Pass on Intel and Apple Silicon | |
 | 15 | Auto | Auto | | |
 | 16 | Auto. Live: English system, then Portuguese | Live: Portuguese system | | |
 | 17 | Strict CSP and no network code. No open connection seen in a short check | | | The 24 h capture |
-| 18 | axe: no violations in 60 screens, both languages. No overflow at 200% text | | | Screen readers, high contrast |
+| 18 | axe: no violations in 60 screens, both languages. No overflow at 200% text. Contrast colours checked in a browser | | | Screen readers, high contrast |
 | 19 | Idle: 28 MB working set, 3.3 MB private. Widget in about 0.4 s | Idle: about 170 MB resident, mostly shared WebKitGTK libraries | | |
 | 20 | Live: database, backups and autostart gone, log emptied | Auto | | |
 
-The remaining checks are in [MANUAL_TESTS.md](MANUAL_TESTS.md).
+The remaining checks are in [MANUAL_TESTS.md](MANUAL_TESTS.md) and in the [issues labelled testing](https://github.com/vncsmnl/wavy/issues?q=label%3Atesting).
