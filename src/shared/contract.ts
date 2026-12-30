@@ -190,6 +190,7 @@ export interface Commands {
   open_panel: [{ panel: Panel }, null];
   /** The widget reports its content height so the window fits it. */
   resize_widget: [{ height: number }, null];
+  start_dragging: [Record<string, never>, null];
   close_window: [Record<string, never>, null];
   quit: [Record<string, never>, null];
 }

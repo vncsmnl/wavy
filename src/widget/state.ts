@@ -17,6 +17,7 @@ export interface WidgetDeps {
   snooze: (noticeId: string | null) => Promise<Snapshot>;
   pause: (duration: PauseFor) => Promise<Snapshot>;
   openPanel: (panel: Panel) => Promise<null>;
+  startDragging?: () => Promise<unknown>;
   closeWindow: () => Promise<null>;
   makeId?: () => string;
   undoMs?: number;
@@ -252,6 +253,10 @@ export class WidgetController {
     this.ui.drawer = "closed";
     this.emit();
     await this.deps.openPanel(panel);
+  }
+
+  async startDragging(): Promise<void> {
+    await this.deps.startDragging?.();
   }
 
   /** Esc closes custom/pause form → expanded menu → compact → close_window. */

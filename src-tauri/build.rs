@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "erase_all",
     "open_panel",
     "resize_widget",
+    "start_dragging",
     "close_window",
     "quit",
 ];

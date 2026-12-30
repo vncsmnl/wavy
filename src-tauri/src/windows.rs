@@ -30,6 +30,7 @@ const GAP: f64 = 8.0;
 /// again when it arrives. Only a loss that lasts this long is real. A press on the icon takes the
 /// focus too, and has to arrive within this time to still find the widget open.
 const FOCUS_SETTLES: Duration = Duration::from_millis(100);
+const DRAG_STARTS: Duration = Duration::from_millis(250);
 /// `--bg-tile` of each appearance, so opening or resizing the panel does not flash the other one.
 const PANEL_DARK: Color = Color(0x1b, 0x1b, 0x1d, 0xff);
 const PANEL_LIGHT: Color = Color(0xff, 0xff, 0xff, 0xff);
@@ -74,14 +75,23 @@ impl Windows {
 /// What the widget is doing. It makes no window calls, so tests can try every order of events.
 #[derive(Default)]
 struct Widget {
-    /// Numbers every opening and every focus loss, so a late event cannot pass for a new one.
+    /// Numbers openings, drag starts and focus losses, so a late event cannot pass for a new one.
     count: u64,
     open: Option<Open>,
     /// The widget the press on the icon found on screen. The release closes it.
     pressed: Option<String>,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum Drag {
+    #[default]
+    Idle,
+    Starting(u64),
+    Active,
+}
+
 struct Open {
+    drag: Drag,
     /// Never used twice, so a request from a widget that is gone cannot touch the next one.
     label: String,
     visible: bool,
@@ -101,6 +111,7 @@ impl Widget {
         self.open = Some(Open {
             label: label.clone(),
             visible: false,
+            drag: Drag::default(),
             lost: None,
             form: false,
             reminder: reminder.map(str::to_owned),
@@ -161,16 +172,43 @@ impl Widget {
         }
     }
 
+    fn start_drag(&mut self, label: &str) -> Option<u64> {
+        self.count += 1;
+        let drag = self.count;
+        let open = self.current(label)?;
+        open.drag = Drag::Starting(drag);
+        open.lost = None;
+        open.reminder = None;
+        Some(drag)
+    }
+
+    fn end_drag_start(&mut self, drag: u64) {
+        if let Some(open) = &mut self.open
+            && open.drag == Drag::Starting(drag)
+        {
+            open.drag = Drag::Idle;
+        }
+    }
+
     /// Returns the focus loss to settle.
     fn focus(&mut self, label: &str, focused: bool) -> Option<u64> {
         self.count += 1;
         let loss = (!focused).then_some(self.count);
         let open = self.current(label)?;
-        open.lost = loss;
+        open.lost = None;
         if focused {
             open.reminder = None;
+            // A click that starts a drag can raise Focused(true) before the move grab takes focus.
+            if open.drag == Drag::Active {
+                open.drag = Drag::Idle;
+            }
+        } else if open.drag != Drag::Idle {
+            // Mutter takes focus for the duration of a Wayland move grab.
+            open.drag = Drag::Active;
+        } else {
+            open.lost = loss;
         }
-        loss
+        open.lost
     }
 
     /// Returns the focus loss to settle, when a form that held the widget open is gone.
@@ -183,7 +221,11 @@ impl Widget {
     /// Closes the widget if this focus loss still lasts.
     fn settle(&mut self, loss: u64) -> Option<String> {
         let open = self.open.as_ref()?;
-        if open.lost != Some(loss) || open.form || open.reminder.is_some() {
+        if open.lost != Some(loss)
+            || open.drag != Drag::Idle
+            || open.form
+            || open.reminder.is_some()
+        {
             return None;
         }
         self.close_any()
@@ -351,6 +393,25 @@ fn build_widget(app: &AppHandle, label: &str, focus: bool) -> tauri::Result<bool
         window.set_focusable(true)?;
     }
     Ok(true)
+}
+
+pub fn start_dragging(window: &WebviewWindow) -> tauri::Result<()> {
+    let windows = window.state::<Windows>();
+    let Some(drag) = windows.widget(|widget| widget.start_drag(window.label())) else {
+        return Ok(());
+    };
+    if let Err(error) = window.start_dragging() {
+        windows.widget(|widget| widget.end_drag_start(drag));
+        return Err(error);
+    }
+    // A click without a move grab may never produce a focus event.
+    let app = window.app_handle().clone();
+    spawn_blocking(move || {
+        std::thread::sleep(DRAG_STARTS);
+        app.state::<Windows>()
+            .widget(|widget| widget.end_drag_start(drag));
+    });
+    Ok(())
 }
 
 /// Fits the widget to its content.
@@ -768,6 +829,42 @@ mod tests {
         widget.begin(None);
         widget.press();
         assert_eq!(widget.release(), None);
+    }
+
+    #[test]
+    fn a_drag_keeps_the_widget_open_until_focus_returns_and_is_lost_again() {
+        let (mut widget, label) = on_screen(Some("n"));
+        let pending = widget.focus(&label, false).unwrap();
+        let drag = widget.start_drag(&label).unwrap();
+        assert_eq!(widget.close_reminder("n"), None);
+        assert_eq!(widget.focus(&label, false), None);
+        widget.end_drag_start(drag);
+        assert_eq!(widget.focus(&label, false), None);
+        assert_eq!(widget.settle(pending), None);
+        assert_eq!(widget.focus(&label, true), None);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(loss), Some(label));
+    }
+
+    #[test]
+    fn a_click_without_a_drag_allows_the_next_focus_loss_to_close_the_widget() {
+        let (mut widget, label) = on_screen(None);
+        let drag = widget.start_drag(&label).unwrap();
+        widget.end_drag_start(drag);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(loss), Some(label));
+    }
+
+    #[test]
+    fn a_focus_bounce_before_the_move_grab_still_keeps_the_widget_open() {
+        let (mut widget, label) = on_screen(None);
+        let drag = widget.start_drag(&label).unwrap();
+        assert_eq!(widget.focus(&label, true), None);
+        assert_eq!(widget.focus(&label, false), None);
+        widget.end_drag_start(drag);
+        assert_eq!(widget.focus(&label, true), None);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(loss), Some(label));
     }
 
     #[test]

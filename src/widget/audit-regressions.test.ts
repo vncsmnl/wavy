@@ -54,6 +54,39 @@ beforeEach(() => {
   });
 });
 
+it("starts dragging only on single left presses on non-interactive parts of the face", () => {
+  const app = document.getElementById("app")!;
+  const startDragging = vi.fn(async () => null);
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(),
+    deleteEntry: vi.fn(),
+    snooze: vi.fn(),
+    pause: vi.fn(),
+    openPanel: vi.fn(),
+    closeWindow: vi.fn(),
+    startDragging,
+  });
+  new WidgetView(app, controller).render(makeSnapshot());
+
+  const face = app.querySelector(".widget-face")!;
+  expect(app.querySelector("[data-tauri-drag-region]")).toBeNull();
+  function press(target: Element, button = 0, detail = 1) {
+    const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button, detail });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  expect(press(face)).toBe(true);
+  expect(press(face.querySelector(".widget-amount")!)).toBe(true);
+  expect(startDragging).toHaveBeenCalledTimes(2);
+
+  expect(press(face.querySelector("button")!)).toBe(false);
+  expect(press(face, 0, 2)).toBe(false);
+  expect(press(face, 2)).toBe(false);
+  expect(press(app.querySelector(".widget-drawer")!)).toBe(false);
+  expect(startDragging).toHaveBeenCalledTimes(2);
+});
+
 describe("Audit regressions — widget (Findings 7, 8)", () => {
   it("Finding 7: preserves custom input focus across snapshot updates and restores More on Escape", async () => {
     const app = document.getElementById("app")!;

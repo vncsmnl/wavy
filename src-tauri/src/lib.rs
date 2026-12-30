@@ -72,6 +72,7 @@ pub fn run() {
             commands::erase_all,
             commands::open_panel,
             commands::resize_widget,
+            commands::start_dragging,
             commands::close_window,
             commands::quit,
         ])

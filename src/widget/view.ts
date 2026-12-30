@@ -74,6 +74,16 @@ export class WidgetView {
       this.progressEl,
       this.contentEl,
     ]);
+    face.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0 || ev.detail !== 1) return;
+      if (ev.target instanceof Element && ev.target.closest(
+        'button, a, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), ' +
+        '[tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], ' +
+        '[role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]',
+      )) return;
+      ev.preventDefault();
+      void this.controller.startDragging();
+    });
     this.root = el("main", { className: "widget-tile" }, [face, this.drawerEl]);
 
     this.root.addEventListener("click", (ev) => {

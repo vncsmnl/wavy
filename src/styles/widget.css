@@ -23,6 +23,11 @@
   position: relative;
   min-height: 148px;
   overflow: hidden;
+  cursor: grab;
+}
+
+.widget-face:active {
+  cursor: grabbing;
 }
 
 /* Water layer: transform-only rise and drift */
