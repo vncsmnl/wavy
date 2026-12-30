@@ -38,8 +38,8 @@ struct Shell {
     locale: Mutex<Locale>,
 }
 
-/// The user opened Wavy. Kept apart from `Shell`, because a second launch may arrive before the
-/// database is open.
+/// The user opened Wavy since the start, or since the last window closed. Kept apart from `Shell`,
+/// because a second launch may arrive before the database is open.
 #[derive(Default)]
 struct Opened(AtomicBool);
 
@@ -74,6 +74,7 @@ pub fn run() {
             commands::close_window,
             commands::quit,
         ])
+        .on_window_event(windows::on_event)
         .manage(Windows::default())
         .manage(Opened::default())
         .setup(|app| {
@@ -231,13 +232,15 @@ fn act(
 /// Without a tray, nobody would know that Wavy is still running after its first window closes.
 /// Once onboarding is done, the reminders are the reason to stay.
 fn quit_if_unreachable(app: &AppHandle) {
+    // A new launch sets it again, and its window may take longer than the check below.
+    app.state::<Opened>().0.store(false, Relaxed);
     let app = app.clone();
     // Asking for the tray may take a while, and this comes from the main thread.
     spawn_blocking(move || {
         let onboarding = app
             .try_state::<Shell>()
             .is_some_and(|shell| !shell.onboarded.load(Relaxed));
-        if onboarding && !tray_is_visible(&app) && app.webview_windows().is_empty() {
+        if onboarding && !tray_is_visible(&app) && !app.state::<Opened>().0.load(Relaxed) {
             quit(&app);
         }
     });

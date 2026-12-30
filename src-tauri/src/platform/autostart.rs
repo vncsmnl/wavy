@@ -33,63 +33,122 @@ pub fn remove() -> bool {
     let Some(launcher) = launcher() else {
         return false;
     };
-    // macOS refuses to remove what is not there.
-    let removed = launcher.disable().is_ok() || cfg!(target_os = "macos");
+    // macOS refuses to remove what is not there, so only the state counts. `is_enabled` would miss
+    // an entry that still waits for the user's approval.
+    #[cfg(target_os = "macos")]
+    {
+        use smappservice_rs::{AppService, ServiceStatus, ServiceType};
+        let _ = launcher.disable();
+        matches!(
+            AppService::new(ServiceType::MainApp).status(),
+            ServiceStatus::NotRegistered | ServiceStatus::NotFound
+        )
+    }
     // Windows reports an entry disabled in the Task Manager as off, so both must agree.
-    removed && matches!(launcher.is_enabled(), Ok(false))
-}
-
-/// An AppImage that was moved or replaced leaves an entry that starts nothing. Only an enabled
-/// one is rewritten: a missing or disabled one is the user's choice.
-#[cfg(target_os = "linux")]
-pub fn repair() {
-    let entry = std::env::home_dir()
-        .map(|home| home.join(".config/autostart/Wavy.desktop"))
-        .and_then(|path| std::fs::read_to_string(path).ok());
-    let (Some(entry), Some(path)) = (entry, executable()) else {
-        return;
-    };
-    if is_outdated(&entry, &path) {
-        set(true);
+    #[cfg(not(target_os = "macos"))]
+    {
+        launcher.disable().is_ok() && matches!(launcher.is_enabled(), Ok(false))
     }
 }
 
-/// Whether an enabled autostart entry starts something other than `path`.
+/// An AppImage that was moved leaves an entry that starts nothing. Everything else in the entry
+/// is kept: the user may have edited it.
+#[cfg(target_os = "linux")]
+pub fn repair() {
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    let file = home.join(".config/autostart/Wavy.desktop");
+    let (Ok(entry), Some(path)) = (std::fs::read_to_string(&file), executable()) else {
+        return;
+    };
+    let is_gone = |program: &str| matches!(std::fs::exists(program), Ok(false));
+    if let Some(entry) = repaired(&entry, &path, is_gone)
+        && std::fs::write(file, entry).is_err()
+    {
+        tracing::warn!("the autostart entry could not be repaired");
+    }
+}
+
+/// The entry with `path` as its program. `None` when it is disabled or its program still exists.
 #[cfg(any(target_os = "linux", test))]
-fn is_outdated(entry: &str, path: &str) -> bool {
+fn repaired(entry: &str, path: &str, is_gone: impl Fn(&str) -> bool) -> Option<String> {
     let value = |key: &str| {
         entry.lines().find_map(|line| {
             let (name, value) = line.split_once('=')?;
             (name.trim() == key).then(|| value.trim())
         })
     };
-    let disabled =
-        value("Hidden") == Some("true") || value("X-GNOME-Autostart-enabled") == Some("false");
-    !disabled && value("Exec").is_some_and(|exec| program(exec) != path)
+    if value("Hidden") == Some("true") || value("X-GNOME-Autostart-enabled") == Some("false") {
+        return None;
+    }
+    let exec = value("Exec")?;
+    let (program, arguments) = split_program(exec)?;
+    // A bare name is looked up elsewhere, so it was not written by Wavy.
+    if !program.starts_with('/') || !is_gone(&program) {
+        return None;
+    }
+    let fixed = format!("\nExec={}{arguments}", quoted(path));
+    // With the line break, because `TryExec` may hold the same path.
+    Some(entry.replacen(&format!("\nExec={exec}"), &fixed, 1))
 }
 
-/// The first word of an `Exec` line. The file escapes backslashes once, and the quotes inside
-/// the line once more.
+/// Splits an `Exec` line into the program and the raw rest. The file escapes backslashes once,
+/// and the quotes inside the line once more. `None` when an escape is unknown.
 #[cfg(any(target_os = "linux", test))]
-fn program(exec: &str) -> String {
-    let line = exec.replace("\\\\", "\\");
-    let (quoted, line) = match line.strip_prefix('"') {
-        Some(rest) => (true, rest),
-        None => (false, line.as_str()),
+fn split_program(exec: &str) -> Option<(String, &str)> {
+    let (quoted, line) = match exec.strip_prefix('"') {
+        Some(line) => (true, line),
+        None => (false, exec),
     };
     let mut program = String::new();
     let mut letters = line.chars();
-    while let Some(letter) = letters.next() {
-        match letter {
-            '"' if quoted => break,
-            ' ' if !quoted => break,
-            '\\' if quoted => program.extend(letters.next()),
+    loop {
+        match letters.next() {
+            Some('"') if quoted => break,
+            Some(' ') if !quoted => {
+                return Some((program, &line[line.len() - letters.as_str().len() - 1..]));
+            }
+            None if !quoted => break,
+            None => return None,
+            Some('\\') => match letters.next()? {
+                's' => program.push(' '),
+                't' => program.push('\t'),
+                'n' => program.push('\n'),
+                'r' => program.push('\r'),
+                // One backslash after the first step, which escapes the letter that follows.
+                '\\' => match letters.next()? {
+                    '\\' if letters.next()? == '\\' => program.push('\\'),
+                    letter @ ('"' | '`' | '$') => program.push(letter),
+                    _ => return None,
+                },
+                _ => return None,
+            },
             // A percent sign is written twice.
-            '%' => program.extend(letters.next()),
-            _ => program.push(letter),
+            Some('%') if letters.next()? == '%' => program.push('%'),
+            Some('%') => return None,
+            Some(letter) => program.push(letter),
         }
     }
-    program
+    Some((program, letters.as_str()))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn quoted(path: &str) -> String {
+    let mut quoted = String::from('"');
+    for letter in path.chars() {
+        match letter {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '`' | '$' => quoted.extend(['\\', '\\', letter]),
+            '%' => quoted.push_str("%%"),
+            '\t' => quoted.push_str(r"\t"),
+            '\n' => quoted.push_str(r"\n"),
+            '\r' => quoted.push_str(r"\r"),
+            _ => quoted.push(letter),
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
 fn launcher() -> Option<AutoLaunch> {
@@ -119,41 +178,56 @@ fn executable() -> Option<String> {
 mod tests {
     use super::*;
 
-    /// As auto-launch writes it.
-    fn entry(exec: &str, more: &str) -> String {
-        format!(
-            "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Wavy\nExec={exec} --autostart\n\
-             StartupNotify=false\nTerminal=false{more}"
-        )
+    #[test]
+    fn a_moved_app_changes_only_its_own_path() {
+        let entry = |exec: &str| {
+            format!("[Desktop Entry]\nTryExec=/old dir/Wavy\nExec={exec} --mine\nOnlyShowIn=KDE;\n")
+        };
+        let old = entry(r#""/old dir/Wavy""#);
+        assert_eq!(
+            repaired(&old, "/new dir/100%/Wavy", |program| program
+                == "/old dir/Wavy"),
+            Some(entry(r#""/new dir/100%%/Wavy""#))
+        );
+        assert_eq!(repaired(&old, "/new/Wavy", |_| false), None, "still there");
     }
 
     #[test]
-    fn a_moved_app_makes_an_enabled_entry_outdated() {
-        let entry = entry("/home/a/Wavy.AppImage", "");
-        assert!(!is_outdated(&entry, "/home/a/Wavy.AppImage"));
-        assert!(is_outdated(&entry, "/home/a/apps/Wavy.AppImage"));
-    }
-
-    #[test]
-    fn a_disabled_entry_is_left_alone() {
-        for off in ["\nHidden=true", "\nX-GNOME-Autostart-enabled=false"] {
-            assert!(!is_outdated(&entry("/old/Wavy", off), "/new/Wavy"), "{off}");
-        }
-        let on = entry("/old/Wavy", "\nX-GNOME-Autostart-enabled=true");
-        assert!(is_outdated(&on, "/new/Wavy"));
-    }
-
-    #[test]
-    fn special_characters_in_the_path_are_understood() {
-        for (exec, path) in [
-            (
-                r#""/home/a b/Wavy (1).AppImage""#,
-                "/home/a b/Wavy (1).AppImage",
-            ),
-            (r#""/a/\\$x \\\\ y""#, r"/a/$x \ y"),
-            ("/a/100%%", "/a/100%"),
+    fn a_disabled_or_foreign_entry_is_left_alone() {
+        for entry in [
+            "Exec=/old/Wavy --autostart\nHidden=true",
+            "Exec=/old/Wavy --autostart\nX-GNOME-Autostart-enabled=false",
+            "Exec=wavy --autostart",
+            "Exec=\"/old/Wavy",
+            "Name=Wavy",
         ] {
-            assert_eq!(program(&format!("{exec} --autostart")), path);
+            assert_eq!(repaired(entry, "/new/Wavy", |_| true), None, "{entry}");
         }
+    }
+
+    #[test]
+    fn any_path_survives_being_written_and_read() {
+        for path in [
+            "/a/Wavy",
+            "/a b/Wavy (1).AppImage",
+            "/a/$x `y` \"z\"",
+            r"/a/\ \\b\t",
+            "/a/100% \t\n\r",
+        ] {
+            let exec = format!("{} --autostart", quoted(path));
+            assert_eq!(
+                split_program(&exec),
+                Some((path.to_owned(), " --autostart"))
+            );
+        }
+        assert_eq!(
+            split_program("/a/100%% --autostart"),
+            Some(("/a/100%".to_owned(), " --autostart"))
+        );
+        // As auto-launch 0.6.1 writes it.
+        assert_eq!(
+            split_program(r#""/a/\\$x \\\\\t y" --autostart"#),
+            Some(("/a/$x \\\t y".to_owned(), " --autostart"))
+        );
     }
 }

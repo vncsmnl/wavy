@@ -10,6 +10,8 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+#[cfg(target_os = "macos")]
+use mac_usernotifications::AuthorizationStatus;
 #[cfg(not(windows))]
 use notify_rust::{Notification, NotificationResponse};
 use serde::Serialize;
@@ -62,9 +64,10 @@ pub struct Notifications {
     #[cfg_attr(not(windows), allow(dead_code))]
     app_id: String,
     on_answer: OnAnswer,
-    /// Kept so a reminder that no longer applies can be closed.
+    /// The server's number of each notification, to close a reminder that no longer applies. Only
+    /// `dismiss` removes one: a server may keep a notification on screen after a button press.
     #[cfg(target_os = "linux")]
-    shown: Arc<Mutex<HashMap<String, Arc<notify_rust::NotificationHandle>>>>,
+    shown: Mutex<HashMap<String, u32>>,
 }
 
 impl Notifications {
@@ -73,7 +76,7 @@ impl Notifications {
             app_id,
             on_answer,
             #[cfg(target_os = "linux")]
-            shown: Arc::default(),
+            shown: Mutex::default(),
         }
     }
 }
@@ -223,7 +226,7 @@ impl Notifications {
 
     pub fn dismiss(&self, id: &str) {
         // Outside an app bundle there is no notification centre, and asking for it aborts.
-        if self.permission() == Permission::Granted {
+        if notify_rust::check_bundle().is_ok() {
             mac_usernotifications::blocking::cancel_pending(id);
             mac_usernotifications::blocking::close_delivered(id);
         }
@@ -233,10 +236,11 @@ impl Notifications {
         let Ok(settings) = notify_rust::get_notification_settings_blocking() else {
             return Permission::Unsupported;
         };
-        // notify-rust does not export the enum's type, only its values.
-        match format!("{:?}", settings.authorization_status).as_str() {
-            "Authorized" | "Provisional" => Permission::Granted,
-            "Denied" => Permission::Denied,
+        match settings.authorization_status {
+            AuthorizationStatus::Authorized | AuthorizationStatus::Provisional => {
+                Permission::Granted
+            }
+            AuthorizationStatus::Denied => Permission::Denied,
             _ => Permission::Unknown,
         }
     }
@@ -256,6 +260,7 @@ mod desktop {
     use std::sync::MutexGuard;
 
     use notify_rust::NotificationHandle;
+    use zbus::DynamicType;
 
     use super::*;
     use crate::platform::bus::{CALL_LIMIT, call, within};
@@ -288,21 +293,15 @@ mod desktop {
             let handle = within(CALL_LIMIT, notification.show_async())
                 .and_then(Result::ok)
                 .ok_or(Refused)?;
-            self.keep(message.id.clone(), Arc::new(handle), has_buttons);
+            self.lock_shown().insert(message.id.clone(), handle.id());
+            if has_buttons {
+                self.wait(message.id.clone(), handle);
+            }
             Ok(())
         }
 
-        fn keep(&self, id: String, handle: Arc<NotificationHandle>, has_buttons: bool) {
-            if !has_buttons {
-                // Nothing to wait for, so nothing would ever remove the older ones.
-                self.lock_shown().clear();
-            }
-            self.lock_shown().insert(id.clone(), handle.clone());
-            if !has_buttons {
-                return;
-            }
+        fn wait(&self, id: String, handle: NotificationHandle) {
             let on_answer = self.on_answer.clone();
-            let shown = self.shown.clone();
             std::thread::spawn(move || {
                 let wait = handle.wait_for_action_async(|response: &NotificationResponse| {
                     if let Some(answer) = answer_to(response) {
@@ -310,14 +309,13 @@ mod desktop {
                     }
                 });
                 within(ANSWER_LIMIT, wait);
-                lock(&shown).remove(&id);
             });
         }
 
         pub fn dismiss(&self, id: &str) {
-            let handle = self.lock_shown().remove(id);
-            if let Some(handle) = handle {
-                within(CALL_LIMIT, handle.close_async());
+            let number = self.lock_shown().remove(id);
+            if let Some(number) = number {
+                within(CALL_LIMIT, ask("CloseNotification", &(number,)));
             }
         }
 
@@ -333,20 +331,23 @@ mod desktop {
             self.permission()
         }
 
-        fn lock_shown(&self) -> MutexGuard<'_, HashMap<String, Arc<NotificationHandle>>> {
-            lock(&self.shown)
+        fn lock_shown(&self) -> MutexGuard<'_, HashMap<String, u32>> {
+            self.shown.lock().unwrap_or_else(PoisonError::into_inner)
         }
-    }
-
-    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-        mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What the notification server can do. `None` without a server.
     fn abilities() -> Option<Vec<String>> {
+        let reply = within(CALL_LIMIT, ask("GetCapabilities", &()))?.ok()?;
+        reply.body().deserialize().ok()
+    }
+
+    async fn ask(
+        method: &str,
+        body: &(impl Serialize + DynamicType),
+    ) -> zbus::Result<zbus::Message> {
         let path = "/org/freedesktop/Notifications";
-        let ask = call(SERVICE, path, SERVICE, "GetCapabilities", &());
-        within(CALL_LIMIT, ask)?.ok()?.body().deserialize().ok()
+        call(SERVICE, path, SERVICE, method, body).await
     }
 }
 

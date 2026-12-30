@@ -1,17 +1,17 @@
-//! The two windows: `widget` beside the tray icon and `panel` for everything longer.
+//! The two windows: a widget beside the tray icon and a panel for everything longer.
 //!
 //! Windows are created only on worker threads. Creating one inside an event handler deadlocks on
 //! Windows, because creation waits for the event loop that is running the handler.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
 use tauri::window::Color;
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, Theme, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    WebviewWindowBuilder, Window, WindowEvent,
 };
 use wavy_core::Locale;
 use wavy_core::i18n::text;
@@ -19,7 +19,6 @@ use wavy_core::i18n::text;
 use crate::lock;
 use crate::tray::Tray;
 
-pub const WIDGET: &str = "widget";
 const PANEL: &str = "panel";
 
 const WIDGET_WIDTH: f64 = 330.0;
@@ -31,8 +30,6 @@ const GAP: f64 = 8.0;
 /// again when it arrives. Only a loss that lasts this long is real. A press on the icon takes the
 /// focus too, and has to arrive within this time to still find the widget open.
 const FOCUS_SETTLES: Duration = Duration::from_millis(100);
-/// How long a closed window may take to disappear before opening another counts as failed.
-const CLOSES_WITHIN: Duration = Duration::from_secs(2);
 /// The panel's own background, so opening it does not flash white.
 const PANEL_COLOR: Color = Color(0x1b, 0x1b, 0x1d, 0xff);
 
@@ -61,77 +58,62 @@ pub struct Windows {
     opening: Mutex<()>,
     /// The icon the widget is attached to. `None` when the system does not say where it is.
     icon: Mutex<Option<Area>>,
-    widget: Mutex<Widget<WebviewWindow>>,
+    widget: Mutex<Widget>,
     panel: Mutex<Option<Panel>>,
 }
 
 impl Windows {
     /// The lock ends with `change`. Calling a window while holding it can deadlock: the call may
     /// wait for the main thread, whose event handlers take this lock.
-    fn widget<T>(&self, change: impl FnOnce(&mut Widget<WebviewWindow>) -> T) -> T {
+    fn widget<T>(&self, change: impl FnOnce(&mut Widget) -> T) -> T {
         change(&mut lock(&self.widget))
     }
 }
 
 /// What the widget is doing. It makes no window calls, so tests can try every order of events.
-struct Widget<W> {
-    /// Tells one widget from the next, because they all have the same label. An event of a window
-    /// that is gone must not touch the one that replaced it.
-    number: u64,
-    open: Option<Open<W>>,
-    /// The press on the icon found the widget on screen, so the release closes it.
-    press_closes: bool,
+#[derive(Default)]
+struct Widget {
+    /// Numbers every opening and every focus loss, so a late event cannot pass for a new one.
+    count: u64,
+    open: Option<Open>,
+    /// The widget the press on the icon found on screen. The release closes it.
+    pressed: Option<String>,
 }
 
-struct Open<W> {
-    /// `None` until the system has created it.
-    window: Option<W>,
+struct Open {
+    /// Never used twice, so a request from a widget that is gone cannot touch the next one.
+    label: String,
     visible: bool,
-    focused: bool,
+    /// The focus loss that still lasts.
+    lost: Option<u64>,
     /// A form keeps the widget open when it loses the focus.
     form: bool,
     /// The reminder the widget stands in for, until the user touches it.
     reminder: Option<String>,
 }
 
-impl<W> Default for Widget<W> {
-    fn default() -> Self {
-        Self {
-            number: 0,
-            open: None,
-            press_closes: false,
-        }
-    }
-}
-
-impl<W: Clone> Widget<W> {
-    /// Starts a new widget and returns its number.
-    fn begin(&mut self, reminder: Option<&str>) -> u64 {
-        self.number += 1;
+impl Widget {
+    /// Starts a new widget and returns its label.
+    fn begin(&mut self, reminder: Option<&str>) -> String {
+        self.count += 1;
+        let label = format!("widget-{}", self.count);
         self.open = Some(Open {
-            window: None,
+            label: label.clone(),
             visible: false,
-            focused: reminder.is_none(),
+            lost: None,
             form: false,
             reminder: reminder.map(str::to_owned),
         });
-        self.number
+        label
     }
 
-    fn current(&mut self, number: u64) -> Option<&mut Open<W>> {
-        self.open.as_mut().filter(|_| self.number == number)
-    }
-
-    /// Returns false when the widget was closed while the system created its window.
-    fn built(&mut self, number: u64, window: &W) -> bool {
-        let open = self.current(number);
-        open.map(|open| open.window = Some(window.clone()))
-            .is_some()
+    fn current(&mut self, label: &str) -> Option<&mut Open> {
+        self.open.as_mut().filter(|open| open.label == label)
     }
 
     /// Returns false when the widget was closed before it was on screen.
-    fn shown(&mut self, number: u64) -> bool {
-        self.current(number)
+    fn shown(&mut self, label: &str) -> bool {
+        self.current(label)
             .map(|open| open.visible = true)
             .is_some()
     }
@@ -141,67 +123,80 @@ impl<W: Clone> Widget<W> {
     fn claim(&mut self) {
         if let Some(open) = &mut self.open {
             open.reminder = None;
-            open.focused = true;
+            open.lost = None;
         }
     }
 
     /// The widget on screen, now also wanted by the user or by this reminder.
-    fn reuse(&mut self, reminder: Option<&str>) -> Option<W> {
+    fn reuse(&mut self, reminder: Option<&str>) -> Option<String> {
         let open = self.open.as_mut().filter(|open| open.visible)?;
-        let in_use = open.reminder.is_none() && (open.focused || open.form);
+        let label = open.label.clone();
+        let in_use = open.reminder.is_none() && (open.lost.is_none() || open.form);
         match reminder {
             None => self.claim(),
             // Without an owner, a focus loss that is still settling would close it.
             Some(id) if !in_use => open.reminder = Some(id.to_owned()),
             Some(_) => {}
         }
-        self.open.as_ref()?.window.clone()
+        Some(label)
     }
 
-    fn close(&mut self) -> Option<W> {
-        self.open.take()?.window
+    fn close(&mut self, label: &str) {
+        if self.current(label).is_some() {
+            self.open = None;
+        }
     }
 
-    fn close_number(&mut self, number: u64) -> Option<W> {
-        self.current(number)?;
-        self.close()
+    fn close_any(&mut self) -> Option<String> {
+        Some(self.open.take()?.label)
     }
 
-    fn close_reminder(&mut self, id: &str) -> Option<W> {
+    fn close_reminder(&mut self, id: &str) -> Option<String> {
         let owner = self.open.as_ref()?.reminder.as_deref();
         if owner == Some(id) {
-            self.close()
+            self.close_any()
         } else {
             None
         }
     }
 
-    fn focus(&mut self, number: u64, focused: bool) {
-        if let Some(open) = self.current(number) {
-            open.focused = focused;
-            if focused {
-                open.reminder = None;
-            }
+    /// Returns the focus loss to settle.
+    fn focus(&mut self, label: &str, focused: bool) -> Option<u64> {
+        self.count += 1;
+        let loss = (!focused).then_some(self.count);
+        let open = self.current(label)?;
+        open.lost = loss;
+        if focused {
+            open.reminder = None;
         }
+        loss
     }
 
-    /// Closes the widget if the focus is still elsewhere.
-    fn settle(&mut self, number: u64) -> Option<W> {
-        let open = self.current(number)?;
-        if open.focused || open.form || open.reminder.is_some() {
+    /// Returns the focus loss to settle, when a form that held the widget open is gone.
+    fn set_form(&mut self, label: &str, form: bool) -> Option<u64> {
+        let open = self.current(label)?;
+        open.form = form;
+        open.lost.filter(|_| !form)
+    }
+
+    /// Closes the widget if this focus loss still lasts.
+    fn settle(&mut self, loss: u64) -> Option<String> {
+        let open = self.open.as_ref()?;
+        if open.lost != Some(loss) || open.form || open.reminder.is_some() {
             return None;
         }
-        self.close()
+        self.close_any()
     }
 
     fn press(&mut self) {
-        self.press_closes = self.open.as_ref().is_some_and(|open| open.visible);
+        let open = self.open.as_ref().filter(|open| open.visible);
+        self.pressed = open.map(|open| open.label.clone());
     }
 
-    /// Returns true when the widget should open. The second release of a double click comes
+    /// Returns the widget to close. `None` opens one. The second release of a double click comes
     /// without a press on Windows, so it opens too.
-    fn release(&mut self) -> bool {
-        !std::mem::take(&mut self.press_closes)
+    fn release(&mut self) -> Option<String> {
+        self.pressed.take()
     }
 }
 
@@ -297,42 +292,39 @@ pub fn open_as_reminder(app: &AppHandle, notice_id: &str) -> tauri::Result<bool>
 
 /// Closes the widget if it only stands in for this reminder and the user has not touched it.
 pub fn close_reminder(app: &AppHandle, notice_id: &str) {
-    destroy(
-        app.state::<Windows>()
-            .widget(|widget| widget.close_reminder(notice_id)),
-    );
+    let label = app
+        .state::<Windows>()
+        .widget(|widget| widget.close_reminder(notice_id));
+    destroy(app, label);
 }
 
 fn open_widget(app: &AppHandle, reminder: Option<&str>) -> tauri::Result<bool> {
     let windows = app.state::<Windows>();
     let _opening = lock(&windows.opening);
-    if let Some(window) = windows.widget(|widget| widget.reuse(reminder)) {
-        if reminder.is_none() {
+    if let Some(label) = windows.widget(|widget| widget.reuse(reminder)) {
+        if reminder.is_none()
+            && let Some(window) = app.get_webview_window(&label)
+        {
             window.set_focus()?;
         }
         return Ok(true);
     }
-
-    // A closed window keeps its label until the main thread has removed it.
-    let started = Instant::now();
-    while app.get_webview_window(WIDGET).is_some() && started.elapsed() < CLOSES_WITHIN {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let number = windows.widget(|widget| widget.begin(reminder));
-    let shown = build_widget(app, number, reminder.is_none());
-    if shown.is_err() {
-        // A hidden window left behind would block every later one.
-        destroy(windows.widget(|widget| widget.close_number(number)));
+    let label = windows.widget(|widget| widget.begin(reminder));
+    let shown = build_widget(app, &label, reminder.is_none());
+    if !matches!(shown, Ok(true)) {
+        // Failed, or closed meanwhile. A window that nobody sees must not stay.
+        windows.widget(|widget| widget.close(&label));
+        destroy(app, Some(label));
     }
     shown
 }
 
-fn build_widget(app: &AppHandle, number: u64, focus: bool) -> tauri::Result<bool> {
+fn build_widget(app: &AppHandle, label: &str, focus: bool) -> tauri::Result<bool> {
     let windows = app.state::<Windows>();
     let icon = app.try_state::<Tray>().and_then(|tray| icon_area(&tray));
     *lock(&windows.icon) = icon;
 
-    let window = WebviewWindowBuilder::new(app, WIDGET, WebviewUrl::App("widget.html".into()))
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("widget.html".into()))
         .title("Wavy")
         .inner_size(WIDGET_WIDTH, WIDGET_HEIGHT)
         .transparent(true)
@@ -347,31 +339,25 @@ fn build_widget(app: &AppHandle, number: u64, focus: bool) -> tauri::Result<bool
         // `focused(false)` covers only the creation. The later `show` would still activate it.
         .focusable(focus)
         .build()?;
-    let handle = app.clone();
-    window.on_window_event(move |event| on_event(&handle, number, event));
-    if !windows.widget(|widget| widget.built(number, &window)) {
-        window.destroy()?;
+    fit_widget(&window, icon, WIDGET_HEIGHT)?;
+    if !windows.widget(|widget| widget.shown(label)) {
         return Ok(false);
     }
-    fit_widget(&window, icon, WIDGET_HEIGHT)?;
     window.show()?;
     if focus {
         window.set_focus()?;
     } else {
         window.set_focusable(true)?;
     }
-    Ok(windows.widget(|widget| widget.shown(number)))
+    Ok(true)
 }
 
 /// Fits the widget to its content.
 pub fn resize_widget(window: &WebviewWindow, height: f64) -> tauri::Result<()> {
     let windows = window.state::<Windows>();
     let height = height.clamp(WIDGET_HEIGHT, WIDGET_MAX_HEIGHT);
-    windows.widget(|widget| {
-        if let Some(open) = &mut widget.open {
-            open.form = height > WIDGET_HEIGHT;
-        }
-    });
+    let loss = windows.widget(|widget| widget.set_form(window.label(), height > WIDGET_HEIGHT));
+    settle(window.app_handle(), loss);
     let icon = *lock(&windows.icon);
     fit_widget(window, icon, height)
 }
@@ -451,10 +437,13 @@ pub fn icon_pressed(app: &AppHandle) {
 
 /// The mouse button came up again: open the widget, or close the one that was open.
 pub fn icon_released(app: &AppHandle) {
-    if app.state::<Windows>().widget(Widget::release) {
-        show_widget(app);
-    } else {
-        close_widget(app);
+    let windows = app.state::<Windows>();
+    match windows.widget(Widget::release) {
+        None => show_widget(app),
+        Some(label) => {
+            windows.widget(|widget| widget.close(&label));
+            destroy(app, Some(label));
+        }
     }
 }
 
@@ -473,7 +462,7 @@ pub fn open_panel(app: &AppHandle, panel: Panel) -> tauri::Result<()> {
     let windows = app.state::<Windows>();
     let _opening = lock(&windows.opening);
     // The widget stays on top, so it would cover the panel.
-    close_widget(app);
+    destroy(app, windows.widget(Widget::close_any));
     *lock(&windows.panel) = Some(panel);
     let title = panel_title(crate::locale(app), panel);
 
@@ -510,42 +499,40 @@ fn panel_title(locale: Locale, panel: Panel) -> String {
 
 /// Closes the window that asked for it.
 pub fn close(window: &WebviewWindow) -> tauri::Result<()> {
-    if window.label() == WIDGET {
-        // A late request may come from a widget that was replaced already. Closing both keeps the
-        // state and the screen the same.
-        close_widget(window.app_handle());
-    }
+    let windows = window.state::<Windows>();
+    windows.widget(|widget| widget.close(window.label()));
     window.destroy()
 }
 
-fn close_widget(app: &AppHandle) {
-    destroy(app.state::<Windows>().widget(Widget::close));
-}
-
-fn destroy(window: Option<WebviewWindow>) {
-    if let Some(window) = window {
+fn destroy(app: &AppHandle, label: Option<String>) {
+    if let Some(window) = label.and_then(|label| app.get_webview_window(&label)) {
         // Fails only when the window is gone already.
         let _ = window.destroy();
     }
 }
 
-fn on_event(app: &AppHandle, number: u64, event: &WindowEvent) {
-    let windows = app.state::<Windows>();
+/// Closes the widget unless the focus comes back in time.
+fn settle(app: &AppHandle, loss: Option<u64>) {
+    let Some(loss) = loss else {
+        return;
+    };
+    let app = app.clone();
+    spawn_blocking(move || {
+        std::thread::sleep(FOCUS_SETTLES);
+        let label = app.state::<Windows>().widget(|widget| widget.settle(loss));
+        destroy(&app, label);
+    });
+}
+
+/// The panel's events arrive here too and match no widget.
+pub fn on_event(window: &Window, event: &WindowEvent) {
+    let windows = window.state::<Windows>();
     match event {
         WindowEvent::Focused(focused) => {
-            windows.widget(|widget| widget.focus(number, *focused));
-            if !focused {
-                let app = app.clone();
-                spawn_blocking(move || {
-                    std::thread::sleep(FOCUS_SETTLES);
-                    let windows = app.state::<Windows>();
-                    destroy(windows.widget(|widget| widget.settle(number)));
-                });
-            }
+            let loss = windows.widget(|widget| widget.focus(window.label(), *focused));
+            settle(window.app_handle(), loss);
         }
-        WindowEvent::Destroyed => {
-            windows.widget(|widget| widget.close_number(number));
-        }
+        WindowEvent::Destroyed => windows.widget(|widget| widget.close(window.label())),
         _ => {}
     }
 }
@@ -670,117 +657,153 @@ mod tests {
         assert_eq!((placed.x, placed.y), (470.0, 0.0));
     }
 
-    /// A widget on screen, whose window is called `name`.
-    fn on_screen(name: &'static str, reminder: Option<&str>) -> (Widget<&'static str>, u64) {
+    fn on_screen(reminder: Option<&str>) -> (Widget, String) {
         let mut widget = Widget::default();
-        let number = widget.begin(reminder);
-        assert!(widget.built(number, &name) && widget.shown(number));
-        (widget, number)
+        let label = open(&mut widget, reminder);
+        (widget, label)
+    }
+
+    fn open(widget: &mut Widget, reminder: Option<&str>) -> String {
+        let label = widget.begin(reminder);
+        assert!(widget.shown(&label));
+        label
     }
 
     #[test]
     fn a_click_on_the_icon_toggles_the_widget() {
-        let mut widget = Widget::<&str>::default();
+        let mut widget = Widget::default();
         widget.press();
-        assert!(widget.release(), "closed: opens");
+        assert_eq!(widget.release(), None, "closed: opens");
 
-        let (mut widget, number) = on_screen("a", None);
+        let (mut widget, label) = on_screen(None);
         widget.press();
-        assert!(!widget.release(), "open: closes");
+        assert_eq!(widget.release(), Some(label.clone()), "open: closes");
 
         // The press took the focus, and a long one outlasts the time the focus settles in.
-        widget.focus(number, false);
+        let loss = widget.focus(&label, false).unwrap();
         widget.press();
-        assert_eq!(widget.settle(number), Some("a"));
-        assert!(!widget.release(), "closed by this press: stays closed");
-        assert!(widget.release());
+        assert_eq!(widget.settle(loss), Some(label.clone()));
+        assert_eq!(widget.release(), Some(label), "must not open it again");
+        assert_eq!(widget.release(), None);
+    }
+
+    #[test]
+    fn a_release_never_closes_a_widget_the_press_did_not_see() {
+        let (mut widget, old) = on_screen(Some("n"));
+        widget.press();
+        assert_eq!(widget.close_reminder("n"), Some(old.clone()));
+        let new = open(&mut widget, None);
+        let pressed = widget.release().unwrap();
+        assert_eq!(pressed, old);
+        widget.close(&pressed);
+        assert_eq!(widget.close_any(), Some(new));
     }
 
     #[test]
     fn a_focus_loss_before_the_click_does_not_eat_it() {
-        let (mut widget, number) = on_screen("a", None);
-        widget.focus(number, false);
-        assert_eq!(widget.settle(number), Some("a"));
+        let (mut widget, label) = on_screen(None);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(loss), Some(label));
         widget.press();
-        assert!(widget.release());
+        assert_eq!(widget.release(), None);
     }
 
     #[test]
     fn a_double_click_opens_on_both_systems() {
         // Windows reports the second press as a double click, which is not a press.
-        let mut widget = Widget::<&str>::default();
+        let mut widget = Widget::default();
         widget.press();
-        assert!(widget.release());
-        assert!(widget.release());
+        assert_eq!(widget.release(), None);
+        assert_eq!(widget.release(), None);
 
         // macOS may report it as a press while the widget is still being built.
-        let mut widget = Widget::<&str>::default();
+        let mut widget = Widget::default();
         widget.press();
-        assert!(widget.release());
+        assert_eq!(widget.release(), None);
         widget.begin(None);
         widget.press();
-        assert!(widget.release());
+        assert_eq!(widget.release(), None);
+    }
+
+    #[test]
+    fn only_a_focus_loss_that_lasts_closes_the_widget() {
+        let (mut widget, label) = on_screen(None);
+        let first = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.focus(&label, true), None);
+        let second = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(first), None, "the second loss is newer");
+        assert_eq!(widget.settle(second), Some(label));
+    }
+
+    #[test]
+    fn a_form_that_closes_without_the_focus_takes_the_widget_along() {
+        let (mut widget, label) = on_screen(None);
+        assert_eq!(widget.set_form(&label, true), None);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(loss), None);
+        assert_eq!(widget.set_form(&label, false), Some(loss));
+        assert_eq!(widget.settle(loss), Some(label.clone()));
+
+        // With the focus, it stays.
+        let (mut widget, label) = on_screen(None);
+        widget.set_form(&label, true);
+        assert_eq!(widget.set_form(&label, false), None);
     }
 
     #[test]
     fn a_widget_closed_while_it_is_built_never_counts_as_shown() {
         let mut widget = Widget::default();
-        let number = widget.begin(Some("n"));
-        assert_eq!(widget.close(), None);
-        assert!(!widget.built(number, &"a"));
-
-        let number = widget.begin(Some("n"));
-        assert!(widget.built(number, &"b"));
+        let label = widget.begin(Some("n"));
         assert_eq!(widget.reuse(Some("n")), None, "still hidden");
-        assert_eq!(widget.close(), Some("b"));
-        assert!(!widget.shown(number));
-        assert_eq!(widget.reuse(Some("n")), None, "closing");
+        assert_eq!(widget.close_reminder("n"), Some(label.clone()));
+        assert!(!widget.shown(&label));
+        assert_eq!(widget.reuse(Some("n")), None);
     }
 
     #[test]
-    fn late_events_of_a_closed_widget_leave_the_next_one_alone() {
-        let (mut widget, old) = on_screen("a", None);
-        widget.focus(old, false);
-        assert_eq!(widget.close(), Some("a"));
-        let new = widget.begin(Some("n"));
-        assert!(widget.built(new, &"b") && widget.shown(new));
+    fn late_requests_of_a_closed_widget_leave_the_next_one_alone() {
+        let (mut widget, old) = on_screen(None);
+        let loss = widget.focus(&old, false).unwrap();
+        widget.close(&old);
+        let new = open(&mut widget, Some("n"));
 
-        widget.focus(old, true);
-        assert_eq!(widget.settle(old), None);
-        assert_eq!(widget.close_number(old), None);
-        assert_eq!(widget.close_reminder("n"), Some("b"));
+        assert_eq!(widget.focus(&old, true), None);
+        assert_eq!(widget.settle(loss), None);
+        assert_eq!(widget.set_form(&old, true), None);
+        widget.close(&old);
+        assert_eq!(widget.close_reminder("n"), Some(new));
     }
 
     #[test]
     fn an_answered_reminder_closes_only_a_widget_nobody_uses() {
-        let (mut widget, _) = on_screen("a", Some("n"));
+        let (mut widget, label) = on_screen(Some("n"));
         assert_eq!(widget.close_reminder("other"), None);
-        assert_eq!(widget.close_reminder("n"), Some("a"));
+        assert_eq!(widget.close_reminder("n"), Some(label));
 
         // The user focused it first.
-        let (mut widget, number) = on_screen("a", Some("n"));
-        widget.focus(number, true);
+        let (mut widget, label) = on_screen(Some("n"));
+        widget.focus(&label, true);
         assert_eq!(widget.close_reminder("n"), None);
 
         // The user asked for it while it was being built, before any focus event.
         let mut widget = Widget::default();
-        let number = widget.begin(Some("n"));
+        let label = widget.begin(Some("n"));
         widget.claim();
         assert_eq!(widget.close_reminder("n"), None);
-        assert!(widget.built(number, &"a") && widget.shown(number));
+        assert!(widget.shown(&label));
     }
 
     #[test]
     fn a_reminder_keeps_a_widget_that_was_about_to_close() {
-        let (mut widget, number) = on_screen("a", None);
-        widget.focus(number, false);
-        assert_eq!(widget.reuse(Some("n")), Some("a"));
-        assert_eq!(widget.settle(number), None);
-        assert_eq!(widget.close_reminder("n"), Some("a"));
+        let (mut widget, label) = on_screen(None);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.reuse(Some("n")), Some(label.clone()));
+        assert_eq!(widget.settle(loss), None);
+        assert_eq!(widget.close_reminder("n"), Some(label));
 
         // One the user is typing in is not the reminder's to close.
-        let (mut widget, _) = on_screen("a", None);
-        assert_eq!(widget.reuse(Some("n")), Some("a"));
+        let (mut widget, label) = on_screen(None);
+        assert_eq!(widget.reuse(Some("n")), Some(label));
         assert_eq!(widget.close_reminder("n"), None);
     }
 }
