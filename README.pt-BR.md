@@ -21,7 +21,8 @@
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-24C8D8?logo=tauri&logoColor=fff&style=flat" alt="Tauri"></a>
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=fff&style=flat" alt="TypeScript"></a>
   <a href="https://sqlite.org/"><img src="https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=fff&style=flat" alt="SQLite"></a>
-  <a href="https://github.com/vncsmnl/wavy/actions/workflows/ci.yml"><img src="https://github.com/vncsmnl/wavy/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/vncsmnl/wavy/issues"><img src="https://img.shields.io/github/issues/vncsmnl/wavy?logo=github&logoColor=fff&label=Issues&color=2DA44E&style=flat" alt="Issues"></a>
+  <a href="https://github.com/vncsmnl/wavy/pulls"><img src="https://img.shields.io/github/issues-pr/vncsmnl/wavy?logo=github&logoColor=fff&label=PRs&color=8250DF&style=flat" alt="Pull requests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licen%C3%A7a_MIT-1D6A99?style=flat" alt="Licença MIT"></a>
 </p>
 
