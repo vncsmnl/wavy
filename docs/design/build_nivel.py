@@ -182,7 +182,7 @@ panel("Editar registro", 1900, Y + 60, t("Editar registro", 17, 700), gap(16), s
 
 # settings
 Y = 2510; head("Ajustes", Y)
-panel("Ajustes", 60, Y + 60, t("Ajustes", 17, 700), gap(14), t("Como o Wavy começa o dia", 13, 600), gap(8), seg(["Educado", "Irônico", "Bravo", "Mórbido"], 2), gap(8), t("“O botão de registrar não morde. Eu, talvez.”", 12, 400, SEC, fill=True), gap(6), rows(inst("on", fill=True, Label="Som"), inst("row", fill=True, Label="Pausa", Value="Desligada"), inst("row", fill=True, Label="Adiar por", Value="10 min"), inst("row", fill=True, Label="Copo rápido", Value="250 ml"), inst("row", fill=True, Label="Meta e perfil", Value="2.000 ml"), inst("row", fill=True, Label="Acordar e dormir", Value="07:00 às 23:00"), inst("row", fill=True, Label="Idioma", Value="O do sistema"), inst("on", fill=True, Label="Abrir com o sistema"), inst("row", fill=True, Label="Seus dados", Value="")), grow(), inst("second", fill=True, Label="Testar aviso"), h=590, lab="Principal")
+panel("Ajustes", 60, Y + 60, t("Ajustes", 17, 700), gap(14), t("Como o Wavy começa o dia", 13, 600), gap(8), seg(["Educado", "Irônico", "Bravo", "Mórbido"], 2), gap(8), t("“O botão de registrar não morde. Eu, talvez.”", 12, 400, SEC, fill=True), gap(6), rows(inst("on", fill=True, Label="Som"), inst("row", fill=True, Label="Pausa", Value="Desligada"), inst("row", fill=True, Label="Adiar por", Value="10 min"), inst("row", fill=True, Label="Copo rápido", Value="250 ml"), inst("row", fill=True, Label="Meta e perfil", Value="2.000 ml"), inst("row", fill=True, Label="Acordar e dormir", Value="07:00 às 23:00"), inst("row", fill=True, Label="Idioma", Value="O do sistema"), box("Appearance", t("Aparência", name="Label"), sp(), box("Options", seg(["Sistema", "Claro", "Escuro"], 0), w=204, h=34), h=38, sh="fill"), inst("on", fill=True, Label="Abrir com o sistema"), inst("row", fill=True, Label="Seus dados", Value="")), grow(), inst("second", fill=True, Label="Testar aviso"), h=612, lab="Principal")
 panel("Meta e perfil", 460, Y + 60, t("Meta e perfil", 17, 700), gap(14), seg(["Calculada", "Escolhida por mim"], 0), gap(14), box("Goal", t("2.000", 40, 700), t("ml por dia", 13, 400, SEC), gap=6, cross="max"), gap(8), rows(inst("row", fill=True, Label="Idade", Value="30 anos"), inst("row", fill=True, Label="Sexo de referência", Value="Masculino"), inst("row", fill=True, Label="Outras bebidas", Value="Quase nada"), inst("row", fill=True, Label="Atividade", Value="Moderada"), inst("row", fill=True, Label="Calor", Value="Moderado"), inst("row", fill=True, Label="Peso e altura", Value="Opcional"), inst("row", fill=True, Label="Saúde", Value="Nenhuma situação")), gap(8), t("Peso e altura não mudam a meta de adultos.", 12, 400, SEC, fill=True), grow(), acts("Cancelar", "Salvar"), h=590, lab="Meta e perfil")
 panel("Seus dados", 860, Y + 60, t("Seus dados", 17, 700), gap(8), t("Tudo fica neste computador. O Wavy não coleta nem envia nada.", 13, 400, SEC, fill=True), gap(10), rows(inst("row", fill=True, Label="Fazer backup agora", Value=""), inst("row", fill=True, Label="Exportar JSON", Value=""), inst("row", fill=True, Label="Exportar CSV", Value=""), inst("row", fill=True, Label="Restaurar de um JSON", Value="")), gap(12), t("Banco e arquivos exportados não têm senha nem criptografia. Quem acessar sua conta neste computador pode ler. Criptografar o disco ajuda.", 12, 400, SEC, fill=True), gap(10), t("No Windows, a interface usa o Microsoft Edge WebView2, componente do sistema com política de privacidade da Microsoft.", 12, 400, SEC, fill=True), grow(), box("Delete", t("Apagar todos os dados…", 13, 600, WARN), h=34, r=17, sh="fill", main="center", fill="#3A1F1F"), h=590, lab="Seus dados")
 panel("Apagar", 1260, Y + 60, t("Apagar tudo?", 17, 700), gap(8), t("Isto remove perfil, meta, registros e avisos deste computador. Não dá para desfazer. Arquivos que você exportou continuam onde estão.", 13, 400, SEC, fill=True), grow(), box("Delete", t("Apagar tudo", 13, 600, "#FFFFFF"), h=34, r=17, sh="fill", main="center", fill="#C9302C"), gap(8), inst("second", fill=True, Label="Cancelar"), h=250, lab="Confirmação")
@@ -193,6 +193,54 @@ mi = lambda s, v="", c=TXT: box("Item", t(s, 13, c=c), sp(), t(v, 13, 400, SEC) 
 def native(name, x, *c, w=300, h=330): draw(col(name, *c, w=w, h=h, pad=[12, 16, 12, 16], fill="#262628", r=12, stroke="#48484B"), None, x, Y + 60)
 native("Menu", 60, mi("1.000 de 2.000 ml", c=SEC), mi("Próximo lembrete às 18:00", c=SEC), ln(), mi("Abrir o Wavy"), mi("Registrar 250 ml"), mi("Registrar outro volume", "›"), mi("Adiar 10 min"), mi("Pausar", "›"), ln(), mi("Histórico"), mi("Ajustes"), mi("Sair do Wavy")); label("Menu do ícone (botão direito; no Linux, também é a entrada do widget)", 62, Y + 400)
 native("Notificação", 620, t("Wavy", 13, 600), gap(4), t("O copo tirou férias ou você esqueceu de me avisar?", 13, fill=True), gap(12), box("Buttons", inst("second", fill=True, Label="Registrar 250 ml"), inst("second", fill=True, Label="Adiar 10 min"), sh="fill", gap=8), w=360, h=120); label("Notificação. Onde o sistema não aceita botões, clicar abre o widget.", 622, Y + 190)
+
+# ================================================================= theme
+# Colours become variables of one collection with a Dark (default) and a Light mode, named as the tokens of src/styles/base.css.
+# The last six are design-only roles without a token there.
+THEME = {"bg-tile": ("#1B1B1D", "#FFFFFF"), "bg-el": ("#2C2C2F", "#ECECF0"), "bg-el-hover": ("#36363A", "#E0E0E5"), "line": ("#303033", "#D9D9DE"), "txt": ("#F5F5F7", "#1D1D1F"), "sec": ("#A1A1A6", "#5F5F66"),
+         "blue": ("#0071E3", "#0071E3"), "blue-hover": ("#147CE5", "#0064C8"), "link": ("#4DA3FF", "#0062C4"), "w1": ("#1D6A99", "#8CCBEE"), "w2": ("#1C4058", "#C3E3F6"), "w1-paused": ("#3A3A3D", "#CFCFD5"), "w2-paused": ("#2A2A2D", "#E4E4E8"),
+         "water-btn-bg": ("#F5F5F7", "#FFFFFF"), "water-btn-txt": ("#0B4F78", "#0B4F78"), "orange": ("#FF9F0A", "#A85400"), "switch-on": ("#248A3D", "#248A3D"), "switch-off": ("#636367", "#85858B"),
+         "warn": ("#FF6961", "#C0271F"), "danger-soft": ("#3A1F1F", "#FBE3E1"), "danger-solid": ("#C9302C", "#C9302C"), "danger-solid-hover": ("#D83B36", "#B32823"), "bar-met": ("#2A86BD", "#2A86BD"), "bar-below": ("#1D5475", "#5A9BC0"),
+         "month-met": ("#23739F", "#23739F"), "month-below": ("#5B8FAF", "#4B7F9F"), "resume-bg": ("#48484B", "#FFFFFF"), "seg-active": ("#636367", "#FFFFFF"), "check-border": ("#7C7C82", "#7C7C82"),
+         "canvas": ("#000000", "#F2F2F7"), "native-bg": ("#262628", "#FFFFFF"), "native-line": ("#48484B", "#D9D9DE"), "scrim": ("#00000040", "#00000040"), "on-accent": ("#FFFFFF", "#FFFFFF"), "month-met-txt": ("#F5F5F7", "#FFFFFF")}
+f.cmd("variable.createCollection", name="Theme", modes=["Dark", "Light"])
+for n, (dark, light) in THEME.items(): f.cmd("variable.create", collection="Theme", name=n, type="color", values={"Dark": dark, "Light": light})
+
+# one dark value can serve several roles, so these are told apart by the layer; the rest map by value
+BY_VALUE = {THEME[n][0]: n for n in ("bg-tile", "bg-el", "line", "txt", "sec", "blue", "link", "w1", "w2", "w1-paused", "w2-paused", "water-btn-txt", "orange", "switch-on", "warn", "danger-soft", "danger-solid",
+            "bar-met", "bar-below", "month-met", "month-below", "seg-active", "check-border", "native-bg", "native-line", "on-accent")}
+BY_LAYER = {("Button/On water", "fill", "#F5F5F7"): "water-btn-bg", ("Button/Resume", "fill", "#48484B"): "resume-bg", ("Switch", "fill", "#636367"): "switch-off", ("Button/More", "fill", "#000000"): "scrim", ("Button/Less", "fill", "#000000"): "scrim"}
+
+def bind(n, mark=False):
+    if n["type"] == "INSTANCE": return  # follows its main component
+    for field, key in (("fill", "fills"), ("stroke", "strokes")):
+        for p in n.get(key, [])[:1]:
+            c = p["color"].upper()
+            var = "month-met-txt" if mark and n["type"] == "TEXT" and c == THEME["txt"][0] else BY_LAYER.get((n["name"], field, c)) or BY_VALUE[c]
+            f.cmd("variable.bind", ids=[n["id"]], field=field, variable=var)
+    met = n["name"] == "Mark" and any(p["color"].upper() == THEME["month-met"][0] for p in n.get("fills", []))
+    for c in n.get("children", []): bind(c, met)
+
+def pages():
+    d = f.tool("inspect_document", depth=30, allPages=True, maxBytes=200_000_000); assert "truncated" not in d
+    return {p["name"]: p for p in d.get("document", d)["pages"]}
+
+P = pages()
+for name in ("Components", "Nível"):
+    for n in P[name]["children"]: bind(n)
+
+# light pages: the screens are a copy; the components are instances, so each main stays unique
+nivel = P["Nível"]["id"]
+f.cmd("page.duplicate", id=nivel)
+light = next(p for n, p in pages().items() if n not in P)["id"]
+f.cmd("page.rename", id=light, name="Nível · Light")
+f.cmd("page.add", name="Components · Light"); parts = pages()["Components · Light"]["id"]
+for m in P["Components"]["children"]:
+    i = f.cmd("instance.create", component=m["id"])["id"]; f.tool("set_properties", ids=[i], props={"x": m["x"], "y": m["y"]}, fields=[])
+f.cmd("page.move", id=parts, index=2)
+for i in (light, parts): f.cmd("variable.setMode", ids=[i], collection="Theme", mode="Light")
+for i in (P["Components"]["id"], nivel, light, parts): f.cmd("page.setBackground", id=i, color={"$var": "canvas"})
+f.cmd("page.select", id=nivel)
 
 out = str(HERE / "wavy-nivel.figcraft"); f.tool("save_file", path=out)
 a = f.cmd("design.audit", scope="page"); print(a.get("score"), a.get("counts"), a.get("byRule"))
