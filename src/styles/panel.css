@@ -95,7 +95,7 @@
 }
 
 .back-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover);
 }
 
 .gap-6 {
@@ -206,7 +206,7 @@
 }
 
 .check-row__input:focus-visible + .check-row__box {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -420,7 +420,7 @@
 }
 
 .entry-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--hover-faint);
 }
 
 .entry-row__time {
@@ -476,7 +476,7 @@
 }
 
 .month-nav__btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover);
   color: var(--txt);
 }
 
@@ -537,7 +537,7 @@
 }
 
 .cal-day:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover);
 }
 
 .cal-day.is-met {
