@@ -94,30 +94,11 @@ Example from 3: four ignored → 4. One entry → 3. A fifth ignored → stays 3
 7. No personal volume or health detail. Notifications can appear on a lock screen.
 8. Avoid the last three messages shown. Store the message id, never the text.
 
-### Starting catalogue
+### Catalogue
 
-`*` = `afterMissed`. Lines come from the approved brief, the interface study (revised to follow the rules) and the consolidation. Tone approved on 2026-12-30.
+The lines live in [`locales/en/messages.json`](../locales/en/messages.json) and [`locales/pt-BR/messages.json`](../locales/pt-BR/messages.json): eight per level and language. Keys ending in `.missed` need an ignored reminder that day. Each language is written on its own, with the same ids.
 
-| Level | pt-BR | en |
-|---|---|---|
-| 1 | Seu corpo agradeceria se você bebesse um pouco de água. | Your body would appreciate a little water. |
-| 1 | Lembrete tranquilo: que tal um pouco de água antes da próxima tarefa? | Quiet reminder: some water before the next task? |
-| 1 | Sem pressa, mas já passou um tempinho desde o último registro. | No rush, but it has been a while since your last entry. |
-| 1 | Hora de uma pausa. Se já bebeu, é só registrar. | Time for a break. Already had some? Just log it. |
-| 2 | Água. Uma invenção fantástica que você insiste em ignorar. * | Water. A brilliant invention you keep ignoring. * |
-| 2 | O copo tirou férias ou você esqueceu de me avisar? | Did the glass quit, or did you forget to tell me? |
-| 2 | Seu histórico está tão parado que parece feriado. | Your log is so quiet I assumed it was a holiday. |
-| 2 | O café deve estar em dia. O contador de água aguarda novidades. | I'm sure the coffee is on schedule. The water counter would like news. |
-| 3 | Um rim novo custa caro. Cuide dos que você tem. | A new kidney is expensive. Look after the ones you have. |
-| 3 | O botão de registrar não morde. Eu, talvez. | The log button doesn't bite. I might. |
-| 3 | Chega de empurrar o copo para "daqui a pouco". | "In a minute" was several minutes ago. |
-| 3 | Outro lembrete no vácuo. Eu tenho o dia inteiro. * | Left on read again. I have all day. * |
-| 4 | PARABÉNS. VOCÊ IGNOROU MAIS UM LEMBRETE. SEUS RINS NÃO TÊM BOTÃO DE DESFAZER. * | CONGRATULATIONS. ANOTHER REMINDER IGNORED. YOUR KIDNEYS HAVE NO UNDO BUTTON. * |
-| 4 | Sem registro no sistema, para fins de auditoria, este copo não existiu. | With no entry on file, for audit purposes this glass never existed. |
-| 4 | A ausência de registro foi encaminhada ao comitê de decisões questionáveis. | Your missing entry has been escalated to the Questionable Decisions Committee. |
-| 4 | Continuarei aqui, com a calma de uma reunião recorrente sem pauta. | I will remain here, calm as a recurring meeting with no agenda. |
-
-Widget lines are a separate set of at most 22 characters.
+Widget lines have at most 22 characters (24 when the goal is met), so they fit beside the buttons.
 
 ## Platform behaviour
 
