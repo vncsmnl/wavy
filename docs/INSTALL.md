@@ -5,7 +5,7 @@ Wavy is free and open source. Its builds are not signed with paid certificates, 
 | System | File | Needs |
 |---|---|---|
 | Windows 10 or 11, x64 | `x64-setup.exe` | WebView2, already present on current versions |
-| Windows 10, 32-bit | `x86-setup.exe` | WebView2. Built automatically, not yet tested by hand |
+| Windows 10, 32-bit | `x86-setup.exe` | WebView2. Setup downloads it when missing. Built automatically, not yet tested by hand |
 | Windows 11, ARM | `arm64-setup.exe` | Built automatically, not yet tested by hand |
 | macOS 13 or newer, Intel | `x64.dmg` | |
 | macOS 13 or newer, Apple Silicon | `aarch64.dmg` | Built automatically, not yet tested by hand |
