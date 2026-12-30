@@ -1,0 +1,22 @@
+name: New line for Wavy to say
+description: Suggest a reminder or a widget line
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read the [copy rules](../blob/main/docs/NOTIFICATION_ENGINE.md#copy-rules) first. In short: joke about the missing entry, never about the body, never name an amount, never tell anyone to catch up.
+  - type: dropdown
+    id: level
+    attributes:
+      label: Tone
+      options: [Polite, Sarcastic, Blunt, Morbid, Widget line (22 characters at most)]
+    validations: { required: true }
+  - type: input
+    id: en
+    attributes:
+      label: In English
+  - type: input
+    id: pt
+    attributes:
+      label: Em português do Brasil
+      description: Um dos dois idiomas basta. Humor não se traduz ao pé da letra.

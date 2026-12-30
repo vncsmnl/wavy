@@ -1,0 +1,58 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Leave out your health answers, weight and drink history, and check screenshots for them.
+        For a security problem, follow [SECURITY.md](../blob/main/SECURITY.md) instead. English or Portuguese, as you prefer.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the widget
+        2. ...
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options: [Tray icon or menu, Widget, Reminders, Setup, History, Settings, Backup or restore, Installing or updating, Other]
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, macOS on Intel, macOS on Apple Silicon, Linux]
+    validations: { required: true }
+  - type: input
+    id: details
+    attributes:
+      label: System version
+      description: On Linux, add the desktop and whether it runs Wayland or X11.
+      placeholder: Windows 11 25H2, or Ubuntu 24.04 with GNOME on Wayland
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Wavy version
+      description: Settings → Your data shows it at the bottom.
+      placeholder: 0.1.0
+    validations: { required: true }
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Optional. `wavy.log` never contains amounts, health answers or messages.
+        Windows: `%LOCALAPPDATA%\io.github.vncsmnl.wavy\logs`
+        macOS: `~/Library/Application Support/io.github.vncsmnl.wavy/logs`
+        Linux: `~/.local/share/io.github.vncsmnl.wavy/logs`
+      render: text

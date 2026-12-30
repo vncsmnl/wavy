@@ -1,0 +1,24 @@
+name: Idea
+description: Suggest a change
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Wavy stays small, offline and free of accounts and telemetry. English or Portuguese, as you prefer.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What bothers you today?
+      description: The situation, before the solution.
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations: { required: true }
+  - type: input
+    id: source
+    attributes:
+      label: Published source
+      description: Only for changes to goals, limits or health questions. Link a peer-reviewed paper or an official reference.
