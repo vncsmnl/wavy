@@ -518,35 +518,42 @@ button:disabled {
 @media (forced-colors: active) {
   .widget-tile,
   .btn,
+  .btn-circle,
   .chip,
   .field,
   .segmented,
   .segmented__btn.is-active,
   .tool-btn,
-  .switch::before,
-  .check__box {
+  .switch::before {
     border: 1px solid ButtonText;
   }
 
   .btn--primary,
   .chip.is-active,
-  .segmented__btn.is-active,
-  .check__box.is-checked {
+  .segmented__btn.is-active {
+    forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
     border-color: Highlight;
   }
 
-  .water {
-    border-top: 2px solid Highlight;
+  .field:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 
   .switch__knob {
+    forced-color-adjust: none;
     background: ButtonText;
   }
 
   .switch.is-on::before {
+    forced-color-adjust: none;
     background: Highlight;
+  }
+
+  .switch.is-on .switch__knob {
+    background: HighlightText;
   }
 
   :focus-visible {

@@ -720,3 +720,61 @@
 .callout + .callout {
   margin-top: 8px;
 }
+
+@media (forced-colors: active) {
+  .back-btn,
+  .month-nav__btn,
+  .row-select,
+  .row-number,
+  .time-input,
+  .check-row__box {
+    border: 1px solid ButtonText;
+  }
+
+  .callout,
+  .panel-error-box,
+  .week-day__glass {
+    border: 1px solid CanvasText;
+  }
+
+  .row-number:focus,
+  .check-row__input:focus-visible + .check-row__box {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .check-row__input:checked + .check-row__box,
+  .cal-day.is-met {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  .week-day__fill {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .week-day__fill--met,
+  .legend__dot--met {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .cal-day.is-below,
+  .legend__dot--below {
+    border-color: CanvasText;
+  }
+
+  .week-day.is-selected .week-day__glass,
+  .cal-day.is-selected,
+  .cal-day.is-today.is-selected {
+    border: 2px solid CanvasText;
+  }
+
+  .cal-day.is-today.is-selected {
+    border-style: double;
+    border-width: 3px;
+  }
+}

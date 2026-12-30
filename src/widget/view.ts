@@ -133,11 +133,13 @@ export class WidgetView {
     if (showWater && ratio > 0) {
       this.waterEl.hidden = false;
       this.waterEl.classList.toggle("water--paused", hold === "paused");
-      this.waterLevelEl.style.transform =
-        ratio >= 1 ? "translateY(-24px)" : `translateY(calc(${(1 - ratio) * 100}% - 10px))`;
+      this.waterLevelEl.style.setProperty(
+        "--water-offset",
+        ratio >= 1 ? "-24px" : `calc(${(1 - ratio) * 100}% - 10px)`,
+      );
     } else {
       this.waterEl.hidden = true;
-      this.waterLevelEl.style.transform = "translateY(112%)";
+      this.waterLevelEl.style.removeProperty("--water-offset");
     }
 
     // Progressbar lives on a non-interactive sibling so buttons never nest inside it.
