@@ -59,4 +59,6 @@ Version 0.1.0, 2026-12-30. **Auto**: automated tests with a fake clock and a fak
 | 19 | Idle: 28 MB working set, 3.3 MB private. Widget in about 0.4 s | Idle: about 170 MB resident, mostly shared WebKitGTK libraries | | |
 | 20 | Live: database, backups and autostart gone, log emptied | Auto | | |
 
+Version 0.2.0, 2026-12-30: the automated checks passed again on the same systems. On Windows 11, the released x64 installer installed, opened in the light appearance of the system, updated a new 0.1.0 install with an automatic backup, and uninstalled. The rest of the table was not repeated.
+
 The remaining checks are in [MANUAL_TESTS.md](MANUAL_TESTS.md) and in the [issues labelled testing](https://github.com/vncsmnl/wavy/issues?q=label%3Atesting).
