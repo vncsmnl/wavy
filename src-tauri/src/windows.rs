@@ -381,13 +381,14 @@ fn fit_widget(window: &WebviewWindow, icon: Option<Area>, height: f64) -> tauri:
 #[cfg(not(target_os = "macos"))]
 fn move_to(window: &WebviewWindow, area: Area, _scale: f64) -> tauri::Result<()> {
     let position = tauri::PhysicalPosition::new(area.x as i32, area.y as i32);
+    let size = tauri::PhysicalSize::new(area.width as u32, area.height as u32);
     window.set_position(position)?;
-    window.set_size(tauri::PhysicalSize::new(
-        area.width as u32,
-        area.height as u32,
-    ))?;
+    window.set_size(size)?;
     // Entering a monitor with another scale makes the system resize and shift the window.
-    window.set_position(position)
+    window.set_position(position)?;
+    #[cfg(target_os = "windows")]
+    window.set_size(size)?;
+    Ok(())
 }
 
 /// macOS works in logical points. tao converts physical ones with the scale of the monitor the
