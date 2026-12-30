@@ -669,6 +669,7 @@ button[aria-disabled="true"] {
   }
 
   .btn--primary,
+  .btn--primary:hover:not(:disabled, [aria-disabled="true"]),
   .chip.is-active,
   .segmented__btn.is-active {
     forced-color-adjust: none;
