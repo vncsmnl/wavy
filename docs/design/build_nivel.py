@@ -201,7 +201,7 @@ THEME = {"bg-tile": ("#1B1B1D", "#FFFFFF"), "bg-el": ("#2C2C2F", "#ECECF0"), "bg
          "blue": ("#0071E3", "#0071E3"), "blue-hover": ("#147CE5", "#0064C8"), "link": ("#4DA3FF", "#0062C4"), "w1": ("#1D6A99", "#8CCBEE"), "w2": ("#1C4058", "#C3E3F6"), "w1-paused": ("#3A3A3D", "#CFCFD5"), "w2-paused": ("#2A2A2D", "#E4E4E8"),
          "water-btn-bg": ("#F5F5F7", "#0B4F78"), "water-btn-txt": ("#0B4F78", "#FFFFFF"), "orange": ("#FF9F0A", "#7A3D00"), "switch-on": ("#248A3D", "#248A3D"), "switch-off": ("#636367", "#85858B"),
          "warn": ("#FF6961", "#9A1C16"), "danger-soft": ("#3A1F1F", "#FBE3E1"), "danger-solid": ("#C9302C", "#C9302C"), "danger-solid-hover": ("#D83B36", "#B32823"), "bar-met": ("#2A86BD", "#23739F"), "bar-below": ("#1D5475", "#5A9BC0"),
-         "month-met": ("#23739F", "#23739F"), "month-below": ("#5B8FAF", "#4B7F9F"), "resume-bg": ("#48484B", "#FFFFFF"), "seg-active": ("#636367", "#FFFFFF"), "check-border": ("#7C7C82", "#7C7C82"),
+         "month-met": ("#23739F", "#23739F"), "month-below": ("#5B8FAF", "#4B7F9F"), "resume-bg": ("#48484B", "#48484B"), "resume-txt": ("#F5F5F7", "#FFFFFF"), "seg-active": ("#636367", "#FFFFFF"), "check-border": ("#7C7C82", "#7C7C82"),
          "canvas": ("#000000", "#F2F2F7"), "native-bg": ("#262628", "#FFFFFF"), "native-line": ("#48484B", "#D9D9DE"), "scrim": ("#00000040", "#0000001A"), "on-accent": ("#FFFFFF", "#FFFFFF"), "month-met-txt": ("#F5F5F7", "#FFFFFF")}
 f.cmd("variable.createCollection", name="Theme", modes=["Dark", "Light"])
 for n, (dark, light) in THEME.items(): f.cmd("variable.create", collection="Theme", name=n, type="color", values={"Dark": dark, "Light": light})
@@ -211,15 +211,15 @@ BY_VALUE = {THEME[n][0]: n for n in ("bg-tile", "bg-el", "line", "txt", "sec", "
             "bar-met", "bar-below", "month-met", "month-below", "seg-active", "check-border", "native-bg", "native-line", "on-accent")}
 BY_LAYER = {("Button/On water", "fill", "#F5F5F7"): "water-btn-bg", ("Button/Resume", "fill", "#48484B"): "resume-bg", ("Switch", "fill", "#636367"): "switch-off", ("Button/More", "fill", "#000000"): "scrim", ("Button/Less", "fill", "#000000"): "scrim"}
 
-def bind(n, mark=False):
+def bind(n, mark=False, resume=False):
     if n["type"] == "INSTANCE": return  # follows its main component
     for field, key in (("fill", "fills"), ("stroke", "strokes")):
         for p in n.get(key, [])[:1]:
             c = p["color"].upper()
-            var = "month-met-txt" if mark and n["type"] == "TEXT" and c == THEME["txt"][0] else BY_LAYER.get((n["name"], field, c)) or BY_VALUE[c]
+            var = "resume-txt" if resume and c == THEME["txt"][0] else "month-met-txt" if mark and n["type"] == "TEXT" and c == THEME["txt"][0] else BY_LAYER.get((n["name"], field, c)) or BY_VALUE[c]
             f.cmd("variable.bind", ids=[n["id"]], field=field, variable=var)
     met = n["name"] == "Mark" and any(p["color"].upper() == THEME["month-met"][0] for p in n.get("fills", []))
-    for c in n.get("children", []): bind(c, met)
+    for c in n.get("children", []): bind(c, met, resume or n["name"] == "Button/Resume")
 
 def pages():
     d = f.tool("inspect_document", depth=30, allPages=True, maxBytes=200_000_000); assert "truncated" not in d
