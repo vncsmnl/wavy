@@ -4,14 +4,25 @@ mod backup;
 mod operations;
 mod scheduler;
 mod storage;
+#[cfg(test)]
+mod tests;
+mod work;
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::ZonedDateTime;
-use wavy_core::{ErrorCode, Locale, Snapshot};
+use jiff::tz::TimeZone;
+use rusqlite::Connection;
+use wavy_core::{ErrorCode, Locale, Ms, Snapshot};
 
+pub use operations::ExportFormat;
 pub use scheduler::Scheduler;
+
+use storage::Everything;
+use work::Work;
 
 pub type Result<T> = std::result::Result<T, ErrorCode>;
 
@@ -22,6 +33,13 @@ pub trait Clock: Send + Sync {
 
 /// Reads the system clock and forgets jiff's cached time zone first, so zone changes apply at once.
 pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> ZonedDateTime {
+        jiff::tz::reset_system_time_zone_cache();
+        ZonedDateTime::now()
+    }
+}
 
 /// Shows a reminder. Called without the engine lock held.
 pub trait Notifier: Send + Sync {
@@ -51,9 +69,160 @@ pub struct Config {
 }
 
 /// Called after every commit, without the lock held.
+/// Commits that happen while it runs are merged: it always gets the newest snapshot last.
 pub type OnChange = Arc<dyn Fn(&Snapshot) + Send + Sync>;
 
 /// Thread-safe. Share it as `Arc<Engine>`.
 pub struct Engine {
-    _todo: (),
+    config: Config,
+    clock: Arc<dyn Clock>,
+    notifier: Arc<dyn Notifier>,
+    on_change: OnChange,
+    state: Mutex<State>,
+    outbox: Mutex<Outbox>,
+    pending_import: Mutex<Option<PendingImport>>,
+    waker: Mutex<Option<Sender<()>>>,
+}
+
+struct State {
+    conn: Connection,
+    /// Kept in memory, so an idle tick does not write to disk every 30 s.
+    last_seen_ms: Ms,
+    zone: Option<TimeZone>,
+    last_snapshot: Option<Snapshot>,
+    /// Orders snapshots that leave the lock at the same time.
+    sequence: u64,
+}
+
+#[derive(Default)]
+struct Outbox {
+    newest: u64,
+    waiting: Option<Snapshot>,
+    delivering: bool,
+}
+
+struct PendingImport {
+    token: String,
+    data: Everything,
+}
+
+/// What a committed transaction leaves to do after unlocking.
+struct Done<T> {
+    value: T,
+    snapshot: Snapshot,
+    sequence: u64,
+    changed: bool,
+    dismissed: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    /// Always published: history changes even when the snapshot does not.
+    Operation,
+    Read,
+    /// Never wakes the scheduler, which is the one calling.
+    Tick,
+}
+
+/// Transactions keep the data consistent, so a panic elsewhere does not spoil what the lock protects.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl State {
+    /// One transaction: catch up with the clock, do the work, build the snapshot, commit.
+    fn run<T>(
+        &mut self,
+        clock: &dyn Clock,
+        languages: &[String],
+        action: impl FnOnce(&mut Work) -> Result<T>,
+    ) -> Result<Done<T>> {
+        // Read inside the lock: a time taken before waiting could look like a clock moving back.
+        let now = clock.now();
+        let zone = now.time_zone().clone();
+        let transaction = storage::begin(&mut self.conn)?;
+        let mut work = Work::load(&transaction, now, languages)?;
+        work.catch_up(self.last_seen_ms, self.zone.as_ref() != Some(&zone))?;
+        let value = action(&mut work)?;
+        let snapshot = work.snapshot()?;
+        let now_ms = work.now_ms;
+        let dismissed = work.finish()?;
+        storage::commit(transaction)?;
+
+        self.last_seen_ms = now_ms;
+        self.zone = Some(zone);
+        self.sequence += 1;
+        let changed = self.last_snapshot.as_ref() != Some(&snapshot);
+        self.last_snapshot = Some(snapshot.clone());
+        Ok(Done {
+            value,
+            snapshot,
+            sequence: self.sequence,
+            changed,
+            dismissed,
+        })
+    }
+}
+
+impl Engine {
+    fn run<T>(
+        &self,
+        caller: Caller,
+        action: impl FnOnce(&mut Work) -> Result<T>,
+    ) -> Result<(T, Snapshot)> {
+        let done = lock(&self.state).run(&*self.clock, &self.config.system_languages, action)?;
+        Ok(self.after(caller, done))
+    }
+
+    /// Runs with the state lock released: these calls may come back into the engine.
+    fn after<T>(&self, caller: Caller, done: Done<T>) -> (T, Snapshot) {
+        for id in &done.dismissed {
+            self.notifier.dismiss(id);
+        }
+        if done.changed || caller == Caller::Operation {
+            self.publish(done.sequence, &done.snapshot);
+            if caller != Caller::Tick {
+                self.wake();
+            }
+        }
+        (done.value, done.snapshot)
+    }
+
+    /// Whoever is already delivering also delivers what arrives meanwhile. Nobody waits for the
+    /// callback, so it may call the engine or block on another thread that does.
+    fn publish(&self, sequence: u64, snapshot: &Snapshot) {
+        let mut outbox = lock(&self.outbox);
+        if sequence <= outbox.newest {
+            return;
+        }
+        outbox.newest = sequence;
+        outbox.waiting = Some(snapshot.clone());
+        if outbox.delivering {
+            return;
+        }
+        outbox.delivering = true;
+        while let Some(next) = outbox.waiting.take() {
+            drop(outbox);
+            if catch_unwind(AssertUnwindSafe(|| (self.on_change)(&next))).is_err() {
+                tracing::error!("on_change panicked");
+            }
+            outbox = lock(&self.outbox);
+        }
+        outbox.delivering = false;
+    }
+
+    fn wake(&self) {
+        if let Some(waker) = &*lock(&self.waker) {
+            // Fails only when the scheduler has stopped, and then there is nothing to wake.
+            let _ = waker.send(());
+        }
+    }
+
+    fn database(&self) -> PathBuf {
+        self.config.data_dir.join("wavy.db")
+    }
+
+    fn backups(&self) -> PathBuf {
+        self.config.data_dir.join("backups")
+    }
 }

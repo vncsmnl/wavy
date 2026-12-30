@@ -1,0 +1,361 @@
+//! Acceptance rows 4 and 20, backup, export and import.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+use rusqlite_migration::M;
+use serde_json::{Value, json};
+use wavy_core::{Mode, PauseFor};
+
+use super::*;
+use crate::{ExportFormat, storage};
+
+fn file(rig: &Rig, name: &str) -> PathBuf {
+    rig.dir.path().join(name)
+}
+
+fn export(rig: &Rig, name: &str) -> Value {
+    let path = file(rig, name);
+    rig.engine.export(ExportFormat::Json, &path).unwrap();
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+fn import(rig: &Rig, content: &Value) -> Result<Snapshot> {
+    let path = file(rig, "import.json");
+    fs::write(&path, content.to_string()).unwrap();
+    let preview = rig.engine.preview_import(&path)?;
+    rig.engine.apply_import(&preview.token)
+}
+
+fn backups(rig: &Rig) -> Vec<PathBuf> {
+    fs::read_dir(rig.dir.path().join("data/backups"))
+        .map(|items| items.map(|item| item.unwrap().path()).collect())
+        .unwrap_or_default()
+}
+
+/// Two days with every kind of row.
+fn lived_in() -> Rig {
+    let rig = Rig::ready("2026-12-29 07:00");
+    rig.run_until("2026-12-29 08:11");
+    let tea = NewEntry {
+        label: Some("  =Chá, \"verde\" ".into()),
+        ..entry(Kind::Other, 200, None)
+    };
+    rig.engine.add_entry(tea).unwrap();
+    rig.engine.test_notification().unwrap();
+    rig.jump("2026-12-30 09:00");
+    rig.log(250);
+    rig.engine.save_goal(manual(1800)).unwrap();
+    rig
+}
+
+#[test]
+fn an_entry_survives_a_crash() {
+    let rig = Rig::ready("2026-12-30 09:00");
+    rig.log(250);
+    let snapshot = rig.restart().snapshot();
+    assert_eq!((snapshot.pure_ml, snapshot.goal_ml), (250, Some(2000)));
+}
+
+#[test]
+fn a_newer_database_is_left_untouched() {
+    let rig = lived_in();
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("data");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("wavy.db");
+    fs::copy(rig.engine.backup_now().unwrap(), &path).unwrap();
+    // WAL mode is written in the file header, so opening it carelessly would change it.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("PRAGMA journal_mode = WAL; PRAGMA user_version = 99;")
+        .unwrap();
+    let before = fs::read(&path).unwrap();
+
+    let opened = Engine::open(
+        config(&dir),
+        rig.clock.clone(),
+        rig.notifier.clone(),
+        Arc::new(|_| {}),
+    );
+    assert_eq!(opened.err(), Some(ErrorCode::NewerSchema));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    // Nothing new beside it either: no backup and no side files.
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+}
+
+#[test]
+fn a_newer_version_still_in_the_log_is_noticed() {
+    let rig = lived_in();
+    let before = fs::read(rig.database()).unwrap();
+    // The engine is still open, so this change stays in the `-wal` file.
+    rig.sql("PRAGMA user_version = 99");
+    assert_eq!(fs::read(rig.database()).unwrap(), before);
+    let opened = Engine::open(
+        config(&rig.dir),
+        rig.clock.clone(),
+        rig.notifier.clone(),
+        Arc::new(|_| {}),
+    );
+    assert_eq!(opened.err(), Some(ErrorCode::NewerSchema));
+    assert_eq!(fs::read(rig.database()).unwrap(), before);
+}
+
+#[test]
+fn a_damaged_file_is_an_error_and_not_a_fresh_start() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("data")).unwrap();
+    let path = dir.path().join("data/wavy.db");
+    fs::write(&path, "not a database".repeat(100)).unwrap();
+    let before = fs::read(&path).unwrap();
+    let clock = Arc::new(FakeClock(Mutex::new(at("2026-12-30 09:00"))));
+    let opened = Engine::open(
+        config(&dir),
+        clock,
+        Arc::new(FakeNotifier::default()),
+        Arc::new(|_| {}),
+    );
+    assert_eq!(opened.err(), Some(ErrorCode::Storage));
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+static GOOD_UPGRADE: &[M<'static>] = &[
+    M::up(include_str!("../../migrations/001_initial.sql")),
+    M::up("ALTER TABLE entry ADD COLUMN note TEXT;"),
+];
+static BAD_UPGRADE: &[M<'static>] = &[
+    M::up(include_str!("../../migrations/001_initial.sql")),
+    M::up("DELETE FROM entry; ALTER TABLE missing ADD COLUMN note TEXT;"),
+];
+
+#[test]
+fn migrating_backs_up_first_and_a_failure_changes_nothing() {
+    let rig = lived_in();
+    let source = rig.engine.backup_now().unwrap();
+    let entries = |conn: &Connection| storage::entries(conn).unwrap().len();
+    for (migrations, works) in [(BAD_UPGRADE, false), (GOOD_UPGRADE, true)] {
+        let dir = TempDir::new().unwrap();
+        let (path, folder) = (dir.path().join("wavy.db"), dir.path().join("backups"));
+        fs::copy(&source, &path).unwrap();
+        let opened = storage::open(&path, &folder, migrations);
+        assert_eq!(opened.is_ok(), works);
+        drop(opened);
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(entries(&conn), 2);
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, if works { 2 } else { 1 });
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn a_backup_is_one_complete_file() {
+    let rig = lived_in();
+    let path = rig.engine.backup_now().unwrap();
+    assert_eq!(
+        backups(&rig),
+        std::slice::from_ref(&path),
+        "no temporary or side file stays"
+    );
+    let alone = file(&rig, "alone.db");
+    fs::copy(path, &alone).unwrap();
+    let conn = Connection::open(alone).unwrap();
+    assert_eq!(storage::entries(&conn).unwrap().len(), 2);
+}
+
+#[test]
+fn json_round_trip_loses_nothing() {
+    let rig = lived_in();
+    // Already paused, which is the one thing an import changes on purpose.
+    rig.engine.pause(PauseFor::Forever).unwrap();
+    let before = export(&rig, "one.json");
+    let other = Rig::empty(rig.clock.now());
+    let after = import(&other, &before).unwrap();
+    assert_eq!(export(&other, "two.json"), before);
+    assert_eq!(after.next_ms, None);
+    assert!(after.paused.is_some_and(|paused| paused.until_ms.is_none()));
+    assert_eq!(after.pure_ml, 250);
+    assert_eq!(before["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(before["notices"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn import_pauses_and_settles_what_was_open() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 08:01");
+    let id = rig.notifier.last().notice_id;
+    let open = export(&rig, "open.json");
+    let after = import(&rig, &open).unwrap();
+    assert_eq!((after.open_notice_id, after.next_ms), (None, None));
+    assert!(lock(&rig.notifier.dismissed).contains(&id));
+    assert_eq!(backups(&rig).len(), 1);
+    let resumed = rig.engine.pause(PauseFor::Off).unwrap();
+    assert_eq!(resumed.next_ms, Some(ms("2026-12-30 10:00")));
+}
+
+#[test]
+fn an_import_that_fails_half_way_keeps_the_old_data() {
+    let rig = lived_in();
+    let incoming = export(&rig, "incoming.json");
+    rig.log(300);
+    let before = export(&rig, "before.json");
+    rig.sql(
+        "CREATE TRIGGER broken BEFORE INSERT ON notice
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+    );
+    let path = file(&rig, "incoming.json");
+    let token = rig.engine.preview_import(&path).unwrap().token;
+    assert_eq!(rig.engine.apply_import(&token), Err(ErrorCode::Storage));
+    assert_eq!(export(&rig, "after.json"), before);
+
+    rig.sql("DROP TRIGGER broken");
+    assert_eq!(rig.engine.apply_import(&token).unwrap().pure_ml, 250);
+    assert_eq!(rig.engine.apply_import(&token), Err(ErrorCode::NotFound));
+    assert_eq!(export(&rig, "last.json")["entries"], incoming["entries"]);
+}
+
+#[test]
+fn a_bad_file_is_refused_before_anything_changes() {
+    let rig = lived_in();
+    let good = export(&rig, "good.json");
+    let changed = |pointer: &str, value: Value| {
+        let mut content = good.clone();
+        *content
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("{pointer}")) = value;
+        content
+    };
+    let mut repeated = good.clone();
+    let first = repeated["entries"][0].clone();
+    repeated["entries"].as_array_mut().unwrap().push(first);
+    let mut unknown = good.clone();
+    unknown["entries"][0]["extra"] = json!(1);
+    let future = ms("2027-01-05 09:00");
+    // 9000 ml in 12 hours is refused today, so it cannot wait in the file for tomorrow either.
+    let mut tomorrow = good.clone();
+    tomorrow["goals"][0]["effectiveDay"] = json!("2026-12-31");
+    tomorrow["goals"][0]["pureMl"] = json!(9000);
+    tomorrow["preferences"]["wakeMin"] = json!(600);
+    tomorrow["preferences"]["sleepMin"] = json!(1320);
+    let bad = [
+        repeated,
+        unknown,
+        changed("/format", json!("other")),
+        changed("/entries/0/ml", json!(0)),
+        changed("/entries/0/ml", json!(5001)),
+        changed("/entries/0/kind", json!("beer")),
+        changed("/entries/0/day", json!("2026-12-28")),
+        changed("/entries/0/occurredMs", json!(future)),
+        changed("/entries/0/label", json!("two\nlines")),
+        changed("/entries/0/id", json!("")),
+        changed("/goals/0/pureMl", json!(null)),
+        changed("/goals/0/effectiveDay", json!("-009999-01-01")),
+        changed("/notices/0/goalId", json!("missing")),
+        changed("/notices/0/level", json!(5)),
+        changed("/notices/0/slot", json!("whenever")),
+        changed("/notices/0/slot", json!("9999-12-30T00:00:00Z")),
+        changed("/goals/0/createdMs", json!(future)),
+        changed("/goals/0/effectiveDay", json!("2027-01-05")),
+        tomorrow,
+        changed("/entries/0/createdMs", json!(future)),
+        changed("/preferences/wakeMin", json!(1380)),
+        changed("/preferences/snoozeMin", json!(5)),
+        changed("/profile/age", json!(0)),
+        // A file must not turn reminders on for someone the health rules protect.
+        changed("/profile/screening", json!("yes")),
+        changed("/profile/age", json!(17)),
+    ];
+    for content in &bad {
+        assert_eq!(import(&rig, content), Err(ErrorCode::InvalidBackup));
+    }
+    let newer = changed("/schemaVersion", json!(2));
+    assert_eq!(import(&rig, &newer), Err(ErrorCode::NewerSchema));
+    assert_eq!(export(&rig, "after.json"), good);
+    assert!(backups(&rig).is_empty());
+}
+
+#[test]
+fn an_oversized_file_is_refused() {
+    let rig = Rig::ready("2026-12-30 09:00");
+    let path = file(&rig, "big.json");
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(50 * 1024 * 1024 + 1)
+        .unwrap();
+    assert_eq!(
+        rig.engine.preview_import(&path).err(),
+        Some(ErrorCode::InvalidBackup)
+    );
+}
+
+#[test]
+fn csv_is_readable_and_runs_no_formula() {
+    let rig = lived_in();
+    let path = file(&rig, "entries.csv");
+    fs::write(&path, "old content").unwrap();
+    assert_eq!(rig.engine.export(ExportFormat::Csv, &path), Ok(2));
+    let text = fs::read_to_string(&path).unwrap();
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines[0], "id,day,occurred_at,zone,kind,label,ml");
+    let row = lines[1].split_once(',').unwrap().1;
+    assert_eq!(
+        row,
+        "2026-12-29,2026-12-29T08:11:00-03:00,America/Sao_Paulo,other,\"'=Chá, \"\"verde\"\"\",200"
+    );
+    let names = fs::read_dir(rig.dir.path())
+        .unwrap()
+        .map(|item| item.unwrap().file_name());
+    assert_eq!(names.count(), 2, "only the data folder and the export");
+}
+
+#[test]
+fn a_failed_export_leaves_nothing() {
+    let rig = lived_in();
+    let target = file(&rig, "folder");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("mine.txt"), "").unwrap();
+    assert!(rig.engine.export(ExportFormat::Json, &target).is_err());
+    assert_eq!(fs::read_dir(rig.dir.path()).unwrap().count(), 2);
+    let missing = Path::new("missing/folder/file.json");
+    assert!(
+        rig.engine
+            .export(ExportFormat::Json, &rig.dir.path().join(missing))
+            .is_err()
+    );
+}
+
+#[test]
+fn erasing_leaves_an_empty_database_and_foreign_files() {
+    let rig = lived_in();
+    rig.jump("2026-12-30 10:00");
+    export(&rig, "mine.json");
+    let token = rig
+        .engine
+        .preview_import(&file(&rig, "mine.json"))
+        .unwrap()
+        .token;
+    let backup = rig.engine.backup_now().unwrap();
+    let foreign = backup.with_file_name("holiday.txt");
+    fs::write(&foreign, "").unwrap();
+
+    let after = rig.engine.erase_all().unwrap();
+    assert_eq!(
+        (after.pure_ml, after.mode, after.onboarded),
+        (0, Mode::NoGoal, false)
+    );
+    assert_eq!(after.next_ms, None);
+    assert!(!backup.exists());
+    assert!(foreign.exists() && file(&rig, "mine.json").exists());
+    assert_eq!(rig.engine.settings().unwrap().profile, Profile::default());
+    assert_eq!(rig.engine.apply_import(&token), Err(ErrorCode::NotFound));
+    let day = at("2026-12-30 12:00").date();
+    let history = rig.engine.history(day.yesterday().unwrap(), day).unwrap();
+    assert!(history.entries.is_empty() && history.notices.is_empty());
+
+    // The new database works and keeps its data.
+    rig.log(250);
+    assert_eq!(rig.restart().snapshot().pure_ml, 250);
+}

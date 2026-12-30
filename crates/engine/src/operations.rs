@@ -1,15 +1,32 @@
 //! One method per command. Each locks, loads, asks `wavy_core`, commits, then publishes.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use jiff::Timestamp;
 use jiff::civil::Date;
+use wavy_core::hydration::{
+    self, resolve_goal, validate_preferences, validate_profile, validate_volume,
+};
+use wavy_core::schedule::next_wake;
+use wavy_core::tone::Tone;
 use wavy_core::{
-    Entry, EntryEdit, Evaluation, GoalInput, History, ImportPreview, NewEntry, Notice, PauseFor,
-    Preferences, Profile, Settings, Snapshot,
+    Entry, EntryEdit, ErrorCode, Evaluation, Goal, GoalInput, History, ImportPreview, Kind, Method,
+    Mode, Ms, NewEntry, Notice, NoticeKind, NoticeResponse, PauseFor, Preferences, Profile,
+    Settings, Snapshot, statistics,
 };
 
-use crate::{Clock, Config, Engine, Notifier, OnChange, Result};
+use crate::storage::{self, EntryRow, Flags};
+use crate::work::{MINUTE_MS, Work};
+use crate::{
+    Caller, Clock, Config, Engine, Notifier, OnChange, Outbox, PendingImport, Result, State,
+    backup, lock,
+};
+
+const MAX_AGE_MS: Ms = 366 * 24 * 60 * MINUTE_MS;
+const TEST_PAUSE_MS: Ms = 3_000;
+const MAX_HISTORY_DAYS: i64 = 62;
+const MAX_LABEL_CHARS: usize = 80;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
@@ -17,7 +34,6 @@ pub enum ExportFormat {
     Csv,
 }
 
-#[allow(unused_variables)]
 impl Engine {
     /// Opens or creates the database. `NewerSchema` leaves the file untouched.
     pub fn open(
@@ -26,36 +42,125 @@ impl Engine {
         notifier: Arc<dyn Notifier>,
         on_change: OnChange,
     ) -> Result<Self> {
-        todo!()
+        create_private_folder(&config.data_dir)?;
+        let engine = Self {
+            // Replaced below, once the paths can be read from the engine itself.
+            state: Mutex::new(State::new(storage::placeholder()?)),
+            config,
+            clock,
+            notifier,
+            on_change,
+            outbox: Mutex::new(Outbox::default()),
+            pending_import: Mutex::new(None),
+            waker: Mutex::new(None),
+        };
+        let mut state = State::new(engine.open_database()?);
+
+        // Whatever was on screen before the restart can no longer be answered. This comes before
+        // the clock catches up, which would count it as ignored.
+        storage::forget_reserved(&state.conn)?;
+        let now_ms = engine.clock.now().timestamp().as_millisecond();
+        let mut left_open = Vec::new();
+        while let Some(open) = storage::open_notice(&state.conn)? {
+            let id = open.notice.id;
+            storage::answer(&state.conn, &id, NoticeResponse::Cancelled, now_ms)?;
+            left_open.push(id);
+        }
+        state.last_seen_ms = storage::schedule(&state.conn)?.last_seen_ms;
+        state.run(&*engine.clock, &engine.config.system_languages, |_| Ok(()))?;
+
+        *lock(&engine.state) = state;
+        for id in left_open {
+            engine.notifier.dismiss(&id);
+        }
+        Ok(engine)
+    }
+
+    fn open_database(&self) -> Result<rusqlite::Connection> {
+        storage::open(&self.database(), &self.backups(), storage::MIGRATIONS)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
-        todo!()
+        Ok(self.run(Caller::Read, |_| Ok(()))?.1)
     }
 
     pub fn settings(&self) -> Result<Settings> {
-        todo!()
+        let read = |work: &mut Work| {
+            let profile = work.profile()?;
+            let preferences = work.preferences()?;
+            let goal = work.goal()?;
+            let (food_ml, drinks_ml) = goal
+                .as_ref()
+                .filter(|goal| goal.method == Method::Efsa)
+                .map_or((None, None), |goal| (goal.food_ml, goal.drinks_ml));
+            Ok(Settings {
+                evaluation: hydration::evaluate(&profile, &preferences, food_ml, drinks_ml),
+                profile,
+                preferences,
+                goal,
+            })
+        };
+        Ok(self.run(Caller::Read, read)?.0)
     }
 
     pub fn add_entry(&self, entry: NewEntry) -> Result<Snapshot> {
-        todo!()
+        Ok(self.run(Caller::Operation, |work| add(work, entry))?.1)
     }
 
     /// Log from a notification or the menu: quick volume, water, now. `notice_id` marks it as answered.
     pub fn add_quick(&self, notice_id: Option<&str>) -> Result<Snapshot> {
-        todo!()
+        // A notification button pressed twice sends the same notice id, so it logs only once.
+        let id = notice_id.map_or_else(new_id, str::to_owned);
+        let log = |work: &mut Work| {
+            let ml = work.preferences()?.quick_ml;
+            add(
+                work,
+                NewEntry {
+                    id,
+                    kind: Kind::Water,
+                    ml,
+                    label: None,
+                    occurred_ms: None,
+                },
+            )
+        };
+        Ok(self.run(Caller::Operation, log)?.1)
     }
 
     pub fn edit_entry(&self, edit: EntryEdit) -> Result<Snapshot> {
-        todo!()
+        let change = |work: &mut Work| {
+            validate_volume(edit.ml)?;
+            let label = clean_label(edit.label)?;
+            let mut row = storage::entry(work.conn, &edit.id)?.ok_or(ErrorCode::NotFound)?;
+            // An untouched time is not checked: an entry older than a year can still be corrected.
+            if edit.occurred_ms != row.entry.occurred_ms {
+                set_time(&mut row, edit.occurred_ms, work)?;
+            }
+            row.entry.kind = edit.kind;
+            row.entry.ml = edit.ml;
+            row.entry.label = label;
+            row.updated_ms = work.now_ms;
+            let was_met = work.goal_met()?;
+            storage::update_entry(work.conn, &row)?;
+            work.totals_changed(was_met)
+        };
+        Ok(self.run(Caller::Operation, change)?.1)
     }
 
     pub fn delete_entry(&self, id: &str) -> Result<Snapshot> {
-        todo!()
+        let delete = |work: &mut Work| {
+            let was_met = work.goal_met()?;
+            if !storage::delete_entry(work.conn, id)? {
+                return Err(ErrorCode::NotFound);
+            }
+            work.totals_changed(was_met)
+        };
+        Ok(self.run(Caller::Operation, delete)?.1)
     }
 
     pub fn entry(&self, id: &str) -> Result<Entry> {
-        todo!()
+        let row = storage::entry(&lock(&self.state).conn, id)?;
+        row.map(|row| row.entry).ok_or(ErrorCode::NotFound)
     }
 
     pub fn evaluate(
@@ -64,63 +169,415 @@ impl Engine {
         food_ml: Option<u32>,
         drinks_ml: Option<u32>,
     ) -> Result<Evaluation> {
-        todo!()
+        validate_profile(profile)?;
+        let (preferences, _) = storage::preferences(&lock(&self.state).conn)?;
+        Ok(hydration::evaluate(
+            profile,
+            &preferences,
+            food_ml,
+            drinks_ml,
+        ))
     }
 
     /// Saves profile and goal together and finishes onboarding.
     pub fn save_profile(&self, profile: Profile, goal: GoalInput) -> Result<Snapshot> {
-        todo!()
+        let save = |work: &mut Work| {
+            validate_profile(&profile)?;
+            // Refusing the whole request would keep the old profile, and its reminders, in force.
+            let passive = hydration::mode(&profile, None) == Mode::Passive;
+            let goal = if passive { GoalInput::Off } else { goal };
+            storage::save_profile(work.conn, &profile, work.now_ms)?;
+            storage::save_flags(
+                work.conn,
+                Flags {
+                    onboarded: true,
+                    ..work.flags()?
+                },
+            )?;
+            set_goal(work, &goal)
+        };
+        Ok(self.run(Caller::Operation, save)?.1)
     }
 
     pub fn save_goal(&self, goal: GoalInput) -> Result<Snapshot> {
-        todo!()
+        Ok(self.run(Caller::Operation, |work| set_goal(work, &goal))?.1)
     }
 
     pub fn save_preferences(&self, preferences: Preferences) -> Result<Snapshot> {
-        todo!()
+        let save = |work: &mut Work| {
+            validate_preferences(&preferences)?;
+            // A shorter day can make the goal in force unsafe.
+            if let Some(goal) = work.goal()? {
+                let checked = resolve_goal(&work.profile()?, &preferences, &goal_input(&goal));
+                if checked == Err(ErrorCode::UnsafeGoal) {
+                    return Err(ErrorCode::UnsafeGoal);
+                }
+            }
+            let old = work.preferences()?;
+            storage::save_preferences(work.conn, &preferences)?;
+            if preferences.initial_level != old.initial_level {
+                // Someone who asks for a softer voice should not have to wait until tomorrow.
+                work.set_tone(Tone {
+                    level: preferences.initial_level,
+                    ignored: work.schedule.ignored,
+                });
+            }
+            let grid = |value: &Preferences| (value.wake_min, value.sleep_min, value.quick_ml);
+            if grid(&preferences) != grid(&old) {
+                work.cancel_open()?;
+                work.plan()?;
+            }
+            Ok(())
+        };
+        Ok(self.run(Caller::Operation, save)?.1)
     }
 
     /// At most 62 days, both ends included.
     pub fn history(&self, from: Date, to: Date) -> Result<History> {
-        todo!()
+        let days = from.duration_until(to).as_hours() / 24;
+        if !(0..MAX_HISTORY_DAYS).contains(&days) {
+            return Err(ErrorCode::InvalidInput);
+        }
+        let read = |work: &mut Work| {
+            let today = work.today();
+            let start = storage::first_day(work.conn)?.map_or(today, |day| day.min(today));
+            let tracked = work.day_series(start, today)?;
+            let passive = hydration::mode(&work.profile()?, None) == Mode::Passive;
+            Ok(History {
+                days: work.day_series(from, to)?,
+                entries: storage::entries_between(work.conn, from, to)?,
+                notices: storage::notices_between(work.conn, from, to)?,
+                streak: if passive {
+                    0
+                } else {
+                    statistics::streak(&tracked)
+                },
+                average_ml: statistics::average_ml(&tracked),
+            })
+        };
+        Ok(self.run(Caller::Read, read)?.0)
     }
 
     pub fn pause(&self, duration: PauseFor) -> Result<Snapshot> {
-        todo!()
+        let pause = |work: &mut Work| {
+            let until = match duration {
+                PauseFor::OneHour => Some(work.now_ms + 60 * MINUTE_MS),
+                PauseFor::TwoHours => Some(work.now_ms + 120 * MINUTE_MS),
+                PauseFor::Tomorrow => {
+                    Some(next_wake(&work.now, &work.preferences()?).as_millisecond())
+                }
+                PauseFor::Forever | PauseFor::Off => None,
+            };
+            storage::save_flags(
+                work.conn,
+                Flags {
+                    paused_until_ms: until,
+                    paused_forever: duration == PauseFor::Forever,
+                    ..work.flags()?
+                },
+            )?;
+            if duration != PauseFor::Off {
+                work.cancel_open()?;
+            }
+            work.plan()
+        };
+        Ok(self.run(Caller::Operation, pause)?.1)
     }
 
     /// Snoozes the open reminder, or delays the next one when none is open.
     pub fn snooze(&self, notice_id: Option<&str>) -> Result<Snapshot> {
-        todo!()
+        Ok(self
+            .run(Caller::Operation, |work| snooze(work, notice_id))?
+            .1)
     }
 
     /// Shows a real reminder now. Never changes tone. At most one every 3 seconds.
     pub fn test_notification(&self) -> Result<Notice> {
-        todo!()
+        let reserve = |work: &mut Work| {
+            let last = storage::last_test(work.conn, work.now_ms)?;
+            if last.is_some_and(|at| work.now_ms - at < TEST_PAUSE_MS) {
+                return Err(ErrorCode::InvalidInput);
+            }
+            work.reserve_test()
+        };
+        let (reminder, _) = self.run(Caller::Operation, reserve)?;
+        let accepted = self.show(&reminder);
+        let record = |work: &mut Work| work.record_shown(&reminder.notice_id, accepted);
+        // Missing only if everything was erased while the reminder was being shown.
+        self.run(Caller::Operation, record)?
+            .0
+            .ok_or(ErrorCode::NotFound)
     }
 
     /// Consistent copy inside `backups/`. Returns its path.
     pub fn backup_now(&self) -> Result<std::path::PathBuf> {
-        todo!()
+        storage::backup(&lock(&self.state).conn, &self.backups())
     }
 
     /// Returns how many entries were written.
     pub fn export(&self, format: ExportFormat, path: &Path) -> Result<u32> {
-        todo!()
+        // One connection behind one lock: nothing can change between these reads.
+        let data = storage::read_all(&lock(&self.state).conn)?;
+        let count = count(data.entries.len());
+        let bytes = match format {
+            ExportFormat::Json => backup::to_json(data, self.clock.now().timestamp())?,
+            ExportFormat::Csv => backup::to_csv(&data.entries),
+        };
+        backup::write_file(path, &bytes)?;
+        Ok(count)
     }
 
     /// Validates a JSON export and keeps it in memory under a token.
     pub fn preview_import(&self, path: &Path) -> Result<ImportPreview> {
-        todo!()
+        let bytes = backup::read_file(path)?;
+        let (schema_version, data) = backup::from_json(&bytes, &self.clock.now())?;
+        let preview = ImportPreview {
+            token: new_id(),
+            schema_version,
+            entries: count(data.entries.len()),
+        };
+        *lock(&self.pending_import) = Some(PendingImport {
+            token: preview.token.clone(),
+            data,
+        });
+        Ok(preview)
     }
 
     /// Backs up, replaces everything in one transaction and pauses reminders.
     pub fn apply_import(&self, token: &str) -> Result<Snapshot> {
-        todo!()
+        let mut pending = lock(&self.pending_import);
+        let import = pending
+            .as_ref()
+            .filter(|import| import.token == token)
+            .ok_or(ErrorCode::NotFound)?;
+        let replace = |work: &mut Work| {
+            work.cancel_open()?;
+            storage::replace_all(work.conn, &import.data)?;
+            // The file may come from a computer that was showing a reminder at that moment.
+            storage::forget_reserved(work.conn)?;
+            work.cancel_open()?;
+            storage::save_flags(
+                work.conn,
+                Flags {
+                    paused_until_ms: None,
+                    paused_forever: true,
+                    ..work.flags()?
+                },
+            )?;
+            work.set_tone(Tone::start_of_day(work.preferences()?.initial_level));
+            work.plan()
+        };
+        let done = {
+            // One lock for both, so the backup holds exactly what is replaced.
+            let mut state = lock(&self.state);
+            storage::backup(&state.conn, &self.backups())?;
+            state.run(&*self.clock, &self.config.system_languages, replace)?
+        };
+        // Kept until here, so a failed import can be tried again.
+        *pending = None;
+        drop(pending);
+        Ok(self.after(Caller::Operation, done).1)
     }
 
     /// Removes the database, side files and backups, then starts an empty database.
     pub fn erase_all(&self) -> Result<Snapshot> {
-        todo!()
+        *lock(&self.pending_import) = None;
+        let done = {
+            let mut state = lock(&self.state);
+            let open = storage::open_notice(&state.conn)?;
+            let conn = std::mem::replace(&mut state.conn, storage::placeholder()?);
+            if let Err(conn) = storage::close(conn) {
+                state.conn = conn;
+                return Err(ErrorCode::Storage);
+            }
+            let removed = backup::remove_files(&self.database(), &self.backups());
+            // Reopened even after a failure: the app must keep working with what is left.
+            state.conn = self.open_database()?;
+            removed?;
+            let mut done = state.run(&*self.clock, &self.config.system_languages, |_| Ok(()))?;
+            done.dismissed.extend(open.map(|open| open.notice.id));
+            done
+        };
+        Ok(self.after(Caller::Operation, done).1)
+    }
+
+    /// Whether the system accepted the reminder.
+    pub(crate) fn show(&self, reminder: &crate::Reminder) -> bool {
+        self.notifier
+            .show(reminder)
+            .inspect_err(|code| tracing::warn!(?code, "reminder refused"))
+            .is_ok()
+    }
+}
+
+impl State {
+    fn new(conn: rusqlite::Connection) -> Self {
+        Self {
+            conn,
+            last_seen_ms: 0,
+            zone: None,
+            last_snapshot: None,
+            sequence: 0,
+        }
+    }
+}
+
+fn create_private_folder(path: &Path) -> Result<()> {
+    std::fs::create_dir_all(path).map_err(|error| backup::io(&error))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .map_err(|error| backup::io(&error))?;
+    }
+    Ok(())
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn count(entries: usize) -> u32 {
+    u32::try_from(entries).unwrap_or(u32::MAX)
+}
+
+pub fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// Trims, and turns an empty label into none.
+pub fn clean_label(label: Option<String>) -> Result<Option<String>> {
+    let label = label.map(|text| text.trim().to_owned()).unwrap_or_default();
+    if label.chars().count() > MAX_LABEL_CHARS || label.chars().any(char::is_control) {
+        return Err(ErrorCode::InvalidInput);
+    }
+    Ok(Some(label).filter(|text| !text.is_empty()))
+}
+
+/// The input that would produce this stored goal.
+pub fn goal_input(goal: &Goal) -> GoalInput {
+    match (goal.method, goal.pure_ml) {
+        (Method::Off, _) | (_, None) => GoalInput::Off,
+        (Method::Manual, Some(pure_ml)) => GoalInput::Manual { pure_ml },
+        (Method::Efsa, Some(_)) => GoalInput::Efsa {
+            food_ml: goal.food_ml.unwrap_or(0),
+            drinks_ml: goal.drinks_ml.unwrap_or(0),
+        },
+    }
+}
+
+/// Places an entry at `at`, in the zone the computer is in now.
+fn set_time(row: &mut EntryRow, at: Ms, work: &Work) -> Result<()> {
+    if at > work.now_ms || at < work.now_ms - MAX_AGE_MS {
+        return Err(ErrorCode::InvalidInput);
+    }
+    let zone = work.now.time_zone();
+    let local = Timestamp::from_millisecond(at)
+        .map_err(|_| ErrorCode::InvalidInput)?
+        .to_zoned_datetime(zone.clone());
+    row.entry.occurred_ms = at;
+    row.entry.day = local.date();
+    // A system without a named zone still has an offset, which is stored beside it.
+    row.entry.zone = zone.iana_name().unwrap_or("Etc/Unknown").to_owned();
+    row.offset_min = local.offset().seconds() / 60;
+    Ok(())
+}
+
+fn add(work: &mut Work, new: NewEntry) -> Result<()> {
+    validate_volume(new.ml)?;
+    if !valid_id(&new.id) {
+        return Err(ErrorCode::InvalidInput);
+    }
+    let live = new.occurred_ms.is_none();
+    let mut row = EntryRow {
+        entry: Entry {
+            id: new.id,
+            kind: new.kind,
+            label: clean_label(new.label)?,
+            ml: new.ml,
+            occurred_ms: 0,
+            zone: String::new(),
+            day: work.today(),
+        },
+        offset_min: 0,
+        live,
+        created_ms: work.now_ms,
+        updated_ms: work.now_ms,
+    };
+    set_time(&mut row, new.occurred_ms.unwrap_or(work.now_ms), work)?;
+    let was_met = work.goal_met()?;
+    if !storage::insert_entry(work.conn, &row)? {
+        return Ok(());
+    }
+    if !live {
+        return work.totals_changed(was_met);
+    }
+    if let Some(open) = storage::open_notice(work.conn)? {
+        work.answer(&open.notice.id, NoticeResponse::Logged)?;
+    }
+    work.soften();
+    work.plan()
+}
+
+/// Stores a goal that starts today and plans again.
+fn set_goal(work: &mut Work, input: &GoalInput) -> Result<()> {
+    let resolved = resolve_goal(&work.profile()?, &work.preferences()?, input)?;
+    let current = work.goal()?;
+    let goal = Goal {
+        id: new_id(),
+        effective_day: work.today(),
+        method: match input {
+            GoalInput::Off => Method::Off,
+            GoalInput::Manual { .. } => Method::Manual,
+            GoalInput::Efsa { .. } => Method::Efsa,
+        },
+        pure_ml: resolved.pure_ml,
+        total_ml: resolved.total_ml,
+        food_ml: resolved.food_ml,
+        drinks_ml: resolved.drinks_ml,
+        // The latest goal wins, even when the clock was moved back since the last one.
+        created_ms: current
+            .as_ref()
+            .map_or(work.now_ms, |old| old.created_ms.max(work.now_ms)),
+    };
+    let figures = |goal: &Goal| {
+        let parts = (goal.total_ml, goal.food_ml, goal.drinks_ml);
+        (goal.method, goal.pure_ml, parts)
+    };
+    if current.as_ref().map(figures) != Some(figures(&goal)) {
+        storage::insert_goal(work.conn, &goal)?;
+    }
+    work.cancel_open()?;
+    work.plan()
+}
+
+fn snooze(work: &mut Work, notice_id: Option<&str>) -> Result<()> {
+    let open = storage::open_notice(work.conn)?;
+    let open = match notice_id {
+        None => open,
+        Some(id) => match open.filter(|open| open.notice.id == id) {
+            Some(open) => Some(open),
+            // A second press, or an old notification: that reminder was already settled.
+            None if storage::notice(work.conn, id)?.is_some() => return Ok(()),
+            None => return Err(ErrorCode::NotFound),
+        },
+    };
+    let delay = i64::from(work.preferences()?.snooze_min) * MINUTE_MS;
+    match open {
+        Some(open) => {
+            work.answer(&open.notice.id, NoticeResponse::Snoozed)?;
+            // Snoozes do not chain: after a returned reminder, the regular plan goes on.
+            if open.notice.kind == NoticeKind::Normal {
+                work.plan_snooze(work.now_ms + delay)?;
+            }
+            Ok(())
+        }
+        None => match work.schedule.due_ms {
+            Some(due) => work.plan_snooze(due.max(work.now_ms) + delay),
+            None => Ok(()),
+        },
     }
 }
