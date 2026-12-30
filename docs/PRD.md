@@ -29,7 +29,7 @@ The design file is [`design/wavy-nivel.figcraft`](design/wavy-nivel.figcraft). R
 | Reminder | Native notification with "Log 250 ml" and "Snooze 10 min" where the system supports buttons | Scheduler, or "Test reminder" |
 | Panel window | Onboarding, History or Settings. One window, created on demand and destroyed on close | Widget or menu |
 
-The widget looks the same on every system: dark, compact, one accent of water. Notifications and the right-click menu stay native. macOS uses the system font. Windows and Linux ship Inter (OFL), because SF Pro cannot be redistributed.
+The widget looks the same on every system: compact, one accent of water. It is light or dark as the system is, and Settings can fix either one. Notifications and the right-click menu stay native. macOS uses the system font. Windows and Linux ship Inter (OFL), because SF Pro cannot be redistributed.
 
 ### Onboarding path
 

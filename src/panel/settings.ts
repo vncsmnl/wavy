@@ -555,6 +555,21 @@ export class SettingsView {
         selected: preferences.language,
         onChange: (language) => this.savePrefs({ ...preferences, language }),
       }),
+      el("div", { className: "row row--segmented" }, [
+        el("span", { className: "row__label", text: t(loc, "ui.settings.appearance") }),
+        createSegmented({
+          ariaLabel: t(loc, "ui.settings.appearance"),
+          focusKey: "settings-theme",
+          compact: true,
+          selected: preferences.theme,
+          items: [
+            { value: "system", label: t(loc, "ui.settings.themeSystem") },
+            { value: "light", label: t(loc, "ui.settings.themeLight") },
+            { value: "dark", label: t(loc, "ui.settings.themeDark") },
+          ],
+          onSelect: (theme) => this.savePrefs({ ...preferences, theme }),
+        }),
+      ]),
       el("div", { className: "row" }, [
         el("span", { className: "row__label", text: t(loc, "ui.settings.autostart") }),
         createSwitch(

@@ -501,6 +501,7 @@ impl<'a> Work<'a> {
             snooze_min: preferences.snooze_min,
             onboarded: flags.onboarded,
             locale: self.locale(&preferences),
+            theme: preferences.theme,
         };
         snapshot.message_id = tone::pick_widget_line(&snapshot).to_owned();
         Ok(snapshot)

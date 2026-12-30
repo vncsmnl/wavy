@@ -13,8 +13,8 @@ use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, Theme, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, Window, WindowEvent,
 };
-use wavy_core::Locale;
 use wavy_core::i18n::text;
+use wavy_core::{Locale, Theme as Appearance};
 
 use crate::lock;
 use crate::tray::Tray;
@@ -30,8 +30,9 @@ const GAP: f64 = 8.0;
 /// again when it arrives. Only a loss that lasts this long is real. A press on the icon takes the
 /// focus too, and has to arrive within this time to still find the widget open.
 const FOCUS_SETTLES: Duration = Duration::from_millis(100);
-/// The panel's own background, so opening it does not flash white.
-const PANEL_COLOR: Color = Color(0x1b, 0x1b, 0x1d, 0xff);
+/// `--bg-tile` of each appearance, so opening or resizing the panel does not flash the other one.
+const PANEL_DARK: Color = Color(0x1b, 0x1b, 0x1d, 0xff);
+const PANEL_LIGHT: Color = Color(0xff, 0xff, 0xff, 0xff);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -475,15 +476,53 @@ pub fn open_panel(app: &AppHandle, panel: Panel) -> tauri::Result<()> {
         return window.set_focus();
     }
     let url = format!("panel.html#{}", panel.as_str());
-    WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App(url.into()))
+    let window = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App(url.into()))
         .title(title)
         .inner_size(440.0, 640.0)
         .min_inner_size(400.0, 480.0)
         .center()
-        .theme(Some(Theme::Dark))
-        .background_color(PANEL_COLOR)
-        .build()?
-        .set_focus()
+        // Shown once the background is set: only the window knows the system's appearance.
+        .visible(false)
+        .build()?;
+    // Only cosmetic, so it must never leave the panel hidden.
+    if paint_panel(&window, crate::theme(app)).is_err() {
+        tracing::warn!("the panel background could not be set");
+    }
+    window.show()?;
+    window.set_focus()
+}
+
+fn native(theme: Appearance) -> Option<Theme> {
+    match theme {
+        Appearance::System => None,
+        Appearance::Light => Some(Theme::Light),
+        Appearance::Dark => Some(Theme::Dark),
+    }
+}
+
+fn panel_color(theme: Theme) -> Color {
+    match theme {
+        Theme::Light => PANEL_LIGHT,
+        _ => PANEL_DARK,
+    }
+}
+
+/// Sets the appearance of every window, open or still to come. The webview's
+/// `prefers-color-scheme`, the title bar and the native controls follow it.
+pub fn apply_theme(app: &AppHandle, theme: Appearance) {
+    app.set_theme(native(theme));
+    // macOS raises no `ThemeChanged` for this, so `on_event` would not repaint the panel there.
+    if let Some(window) = app.get_webview_window(PANEL) {
+        let _ = paint_panel(&window, theme);
+    }
+}
+
+fn paint_panel(window: &WebviewWindow, theme: Appearance) -> tauri::Result<()> {
+    let shown = match native(theme) {
+        Some(chosen) => chosen,
+        None => window.theme()?,
+    };
+    window.set_background_color(Some(panel_color(shown)))
 }
 
 /// Follows a language change.
@@ -534,6 +573,11 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             settle(window.app_handle(), loss);
         }
         WindowEvent::Destroyed => windows.widget(|widget| widget.close(window.label())),
+        WindowEvent::ThemeChanged(theme) if window.label() == PANEL => {
+            if let Some(panel) = window.app_handle().get_webview_window(PANEL) {
+                let _ = panel.set_background_color(Some(panel_color(*theme)));
+            }
+        }
         _ => {}
     }
 }

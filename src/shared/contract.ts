@@ -30,6 +30,7 @@ export interface Snapshot {
   snoozeMin: number;
   onboarded: boolean;
   locale: Locale;
+  theme: Preferences["theme"];
 }
 
 export interface Entry {
@@ -74,6 +75,7 @@ export interface Preferences {
   initialLevel: Level;
   sound: boolean;
   language: "system" | "pt-BR" | "en";
+  theme: "system" | "light" | "dark";
 }
 
 export type Reason =

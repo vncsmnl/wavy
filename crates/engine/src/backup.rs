@@ -14,7 +14,7 @@ use wavy_core::hydration::{
 };
 use wavy_core::{
     Activity, Entry, ErrorCode, Goal, Heat, Kind, Language, Method, Ms, Notice, NoticeKind,
-    NoticeResponse, NoticeStatus, Preferences, Profile, Screening, Sex,
+    NoticeResponse, NoticeStatus, Preferences, Profile, Screening, Sex, Theme,
 };
 
 use crate::Result;
@@ -23,7 +23,7 @@ use crate::storage::{EntryRow, Everything, Flags, NoticeRow};
 
 pub const BACKUP_PREFIX: &str = "wavy-";
 const FORMAT: &str = "wavy";
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
 /// Another computer's clock may be a little ahead of this one.
 const FUTURE_TOLERANCE_MS: Ms = 24 * 60 * 60 * 1000;
@@ -84,6 +84,8 @@ struct PreferencesFile {
     initial_level: u8,
     sound: bool,
     language: Language,
+    /// Since schema 2.
+    theme: Option<Theme>,
     paused_until_ms: Option<Ms>,
     paused_forever: bool,
     onboarded: bool,
@@ -169,6 +171,7 @@ impl Envelope {
                 initial_level: preferences.initial_level,
                 sound: preferences.sound,
                 language: preferences.language,
+                theme: Some(preferences.theme),
                 paused_until_ms: flags.paused_until_ms,
                 paused_forever: flags.paused_forever,
                 onboarded: flags.onboarded,
@@ -252,6 +255,7 @@ impl Envelope {
                         initial_level: file.initial_level,
                         sound: file.sound,
                         language: file.language,
+                        theme: file.theme.unwrap_or(Theme::System),
                     };
                     let flags = Flags {
                         paused_until_ms: file.paused_until_ms,
@@ -414,7 +418,13 @@ pub fn from_json(bytes: &[u8], now: &ZonedDateTime) -> Result<(u32, Everything)>
     if header.schema_version > SCHEMA_VERSION {
         return Err(ErrorCode::NewerSchema);
     }
-    let envelope: Envelope = serde_json::from_slice(bytes).map_err(invalid)?;
+    let mut envelope: Envelope = serde_json::from_slice(bytes).map_err(invalid)?;
+    match &mut envelope.preferences {
+        // Schema 1 had no appearance, so nothing in such a file can choose one.
+        Some(preferences) if header.schema_version == 1 => preferences.theme = None,
+        Some(preferences) if preferences.theme.is_none() => return Err(ErrorCode::InvalidBackup),
+        _ => {}
+    }
     let data = envelope.into_data();
     if is_valid(&data, now) {
         Ok((header.schema_version, data))

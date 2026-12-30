@@ -23,6 +23,8 @@ Before you start, set **Wake and sleep** so that now is inside the window. Remin
 | 12 | Restart the computer and log in | The icon is back. No window opens. Data is the same |
 | 13 | Quit from the menu | The icon and the process are gone |
 | 14 | Settings → Your data → Erase all data | Setup opens again. After quitting and logging in, Wavy does not start |
+| 15 | With **Appearance** on System, change the system between light and dark while the panel is open, then while the widget is open | Each window follows at once, title bar included |
+| 16 | Set **Appearance** to the opposite of the system, restart Wavy, open the panel and the widget, then choose System again | The choice holds, with no flash of the other colours. System follows the system again |
 
 Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or more. The shortest interval is 30 minutes and the first reminder comes half an interval after waking.
 
@@ -31,17 +33,21 @@ Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or mor
 - First open: **System Settings → Privacy & Security → Open Anyway**. Does it work without a paid certificate?
 - Does macOS ask for permission to notify? Does the reminder in step 5 arrive, or does the widget open in its place? Both are correct. Write down which one.
 - The menu bar icon follows light and dark mode. Wavy does not show in the Dock.
+- Step 16: the file dialogs of **Your data** have the chosen appearance too.
 - With **Open with the system** on, opening Wavy by hand shows only the icon.
 
 ## Linux
 
 - Write down the desktop and whether it is Wayland or X11.
 - GNOME without the AppIndicator extension: step 10 must open the widget, and Settings must have a **Quit Wavy** row.
+- Steps 15 and 16 with a GTK theme whose name ends in `-dark`, such as Yaru-dark: **Light** must still give a light panel and widget.
+- Known limit, on a desktop without the settings portal: choosing **System** after Light or Dark gives the light appearance, even where the GTK settings prefer dark.
 
 ## Windows
 
 - Two monitors with different scales, with the taskbar on each: step 3.
 - Log off with Wavy open: Windows does not wait for it.
+- Step 15 changes **Settings → Personalisation → Colours → Choose your default app mode**.
 
 ## Results
 

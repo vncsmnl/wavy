@@ -215,6 +215,8 @@ export class SnapshotStore {
 
   private commit(next: Snapshot): void {
     this.current = next;
+    // Read by the stylesheet where the webview cannot be told the appearance: see base.css.
+    if (typeof document !== "undefined") document.documentElement.dataset.theme = next.theme;
     for (const listener of this.listeners) listener(next);
   }
 }

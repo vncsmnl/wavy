@@ -168,7 +168,7 @@
 }
 
 .widget-status--scrim {
-  background: rgba(27, 27, 29, 0.84);
+  background: var(--status-scrim);
   padding: 0.1875rem 0.4375rem;
   border-radius: var(--radius-pill);
 }

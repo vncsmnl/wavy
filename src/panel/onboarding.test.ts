@@ -20,6 +20,7 @@ function makeSnap(): Snapshot {
     snoozeMin: 10,
     onboarded: true,
     locale: "en",
+    theme: "system",
   };
 }
 

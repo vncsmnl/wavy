@@ -31,6 +31,7 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     snoozeMin: 10,
     onboarded: true,
     locale: "en",
+    theme: "system",
     ...overrides,
   };
 }

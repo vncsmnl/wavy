@@ -40,6 +40,19 @@
   --seg-active: #636367;
   --check-border: #7c7c82;
   --scrim: rgba(0, 0, 0, 0.25);
+  --scrim-hover: rgba(0, 0, 0, 0.38);
+  --water-btn-bg: #f5f5f7;
+  --water-btn-hover: #ffffff;
+  --resume-txt: #f5f5f7;
+  --resume-hover: #555559;
+  --danger-soft-hover: #472525;
+  --status-scrim: rgba(27, 27, 29, 0.84);
+  --hover-faint: rgba(255, 255, 255, 0.04);
+  --hover-soft: rgba(255, 255, 255, 0.06);
+  --hover: rgba(255, 255, 255, 0.08);
+  --seg-shadow: transparent;
+  --focus: #ffffff;
+  --focus-gap: #0b4f78;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", system-ui, sans-serif;
   --radius-tile: 22px;
@@ -48,6 +61,106 @@
   --radius-seg: 10px;
   --radius-seg-btn: 8px;
   --radius-pill: 999px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    --bg-tile: #ffffff;
+    --bg-el: #ececf0;
+    --bg-el-hover: #e0e0e5;
+    --line: #d9d9de;
+    --txt: #1d1d1f;
+    --sec: #5f5f66;
+    --blue: #0071e3;
+    --blue-hover: #0064c8;
+    --link: #0062c4;
+    --w1: #8ccbee;
+    --w2: #c3e3f6;
+    --w1-paused: #cfcfd5;
+    --w2-paused: #e4e4e8;
+    --water-btn-txt: #ffffff;
+    --orange: #7a3d00;
+    --switch-on: #248a3d;
+    --switch-off: #85858b;
+    --warn: #9a1c16;
+    --danger-soft: #fbe3e1;
+    --danger-solid: #c9302c;
+    --danger-solid-hover: #b32823;
+    --bar-met: #23739f;
+    --bar-below: #4a89ad;
+    --month-met: #23739f;
+    --month-below: #4b7f9f;
+    --resume-bg: #48484b;
+    --seg-active: #ffffff;
+    --check-border: #7c7c82;
+    --scrim: rgba(0, 0, 0, 0.1);
+    --scrim-hover: rgba(0, 0, 0, 0.18);
+    --water-btn-bg: #0b4f78;
+    --water-btn-hover: #083d5e;
+    --resume-txt: #ffffff;
+    --resume-hover: #555559;
+    --danger-soft-hover: #f6d3d0;
+    --status-scrim: rgba(255, 255, 255, 0.84);
+    --hover-faint: rgba(0, 0, 0, 0.04);
+    --hover-soft: rgba(0, 0, 0, 0.05);
+    --hover: rgba(0, 0, 0, 0.06);
+    --seg-shadow: rgba(0, 0, 0, 0.3);
+    --focus: #0b4f78;
+    --focus-gap: #ffffff;
+  }
+}
+
+/* The same tokens again. WebKitGTK calls any GTK theme named "*-dark" dark, even after Light was
+   chosen. theme.test.ts keeps the two blocks equal. */
+@media (prefers-color-scheme: dark) {
+  :root:where([data-theme="light"]) {
+    color-scheme: light;
+
+    --bg-tile: #ffffff;
+    --bg-el: #ececf0;
+    --bg-el-hover: #e0e0e5;
+    --line: #d9d9de;
+    --txt: #1d1d1f;
+    --sec: #5f5f66;
+    --blue: #0071e3;
+    --blue-hover: #0064c8;
+    --link: #0062c4;
+    --w1: #8ccbee;
+    --w2: #c3e3f6;
+    --w1-paused: #cfcfd5;
+    --w2-paused: #e4e4e8;
+    --water-btn-txt: #ffffff;
+    --orange: #7a3d00;
+    --switch-on: #248a3d;
+    --switch-off: #85858b;
+    --warn: #9a1c16;
+    --danger-soft: #fbe3e1;
+    --danger-solid: #c9302c;
+    --danger-solid-hover: #b32823;
+    --bar-met: #23739f;
+    --bar-below: #4a89ad;
+    --month-met: #23739f;
+    --month-below: #4b7f9f;
+    --resume-bg: #48484b;
+    --seg-active: #ffffff;
+    --check-border: #7c7c82;
+    --scrim: rgba(0, 0, 0, 0.1);
+    --scrim-hover: rgba(0, 0, 0, 0.18);
+    --water-btn-bg: #0b4f78;
+    --water-btn-hover: #083d5e;
+    --resume-txt: #ffffff;
+    --resume-hover: #555559;
+    --danger-soft-hover: #f6d3d0;
+    --status-scrim: rgba(255, 255, 255, 0.84);
+    --hover-faint: rgba(0, 0, 0, 0.04);
+    --hover-soft: rgba(0, 0, 0, 0.05);
+    --hover: rgba(0, 0, 0, 0.06);
+    --seg-shadow: rgba(0, 0, 0, 0.3);
+    --focus: #0b4f78;
+    --focus-gap: #ffffff;
+  }
 }
 
 *,
@@ -92,7 +205,7 @@ button[aria-disabled="true"] {
 }
 
 :focus-visible {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -146,18 +259,18 @@ button[aria-disabled="true"] {
 }
 
 .btn--on-water {
-  background: var(--txt);
+  background: var(--water-btn-bg);
   color: var(--water-btn-txt);
   padding: 0 0.875rem 0 0.625rem;
 }
 
 .btn--on-water:hover:not(:disabled, [aria-disabled="true"]) {
-  background: #ffffff;
+  background: var(--water-btn-hover);
 }
 
 .btn--on-water:focus-visible {
-  outline-color: #ffffff;
-  box-shadow: 0 0 0 2px #0b4f78;
+  outline-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus-gap);
 }
 
 .btn--primary {
@@ -180,12 +293,12 @@ button[aria-disabled="true"] {
 
 .btn--resume {
   background: var(--resume-bg);
-  color: var(--txt);
+  color: var(--resume-txt);
   padding: 0 0.875rem 0 0.625rem;
 }
 
 .btn--resume:hover:not(:disabled, [aria-disabled="true"]) {
-  background: #555559;
+  background: var(--resume-hover);
 }
 
 .btn--danger-soft {
@@ -194,7 +307,7 @@ button[aria-disabled="true"] {
 }
 
 .btn--danger-soft:hover:not(:disabled, [aria-disabled="true"]) {
-  background: #472525;
+  background: var(--danger-soft-hover);
 }
 
 .btn--danger-solid {
@@ -237,7 +350,7 @@ button[aria-disabled="true"] {
 }
 
 .btn-circle:hover:not(:disabled, [aria-disabled="true"]) {
-  background: rgba(0, 0, 0, 0.38);
+  background: var(--scrim-hover);
 }
 
 /* Segmented control */
@@ -282,11 +395,12 @@ button[aria-disabled="true"] {
 
 .segmented__btn.is-active {
   background: var(--seg-active);
+  box-shadow: 0 1px 3px var(--seg-shadow);
   font-weight: 600;
 }
 
 .segmented__btn:hover:not(.is-active):not(:disabled, [aria-disabled="true"]) {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hover-soft);
 }
 
 /* Switch */
@@ -432,7 +546,7 @@ button[aria-disabled="true"] {
 }
 
 .row--button:hover:not(:disabled, [aria-disabled="true"]) {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--hover-faint);
 }
 
 .row__label {
@@ -516,6 +630,31 @@ button[aria-disabled="true"] {
   }
 }
 
+@media (prefers-contrast: more) and (prefers-color-scheme: light) {
+  :root {
+    --line: #6e6e73;
+    --sec: #3a3a3f;
+    --seg-active: #ffffff;
+    --seg-shadow: rgba(0, 0, 0, 0.7);
+    --check-border: #3a3a3f;
+    --scrim: rgba(0, 0, 0, 0.2);
+    --scrim-hover: rgba(0, 0, 0, 0.28);
+  }
+}
+
+/* For the fallback above. */
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:where([data-theme="light"]) {
+    --line: #6e6e73;
+    --sec: #3a3a3f;
+    --seg-active: #ffffff;
+    --seg-shadow: rgba(0, 0, 0, 0.7);
+    --check-border: #3a3a3f;
+    --scrim: rgba(0, 0, 0, 0.2);
+    --scrim-hover: rgba(0, 0, 0, 0.28);
+  }
+}
+
 @media (forced-colors: active) {
   .widget-tile,
   .btn,
@@ -530,6 +669,7 @@ button[aria-disabled="true"] {
   }
 
   .btn--primary,
+  .btn--primary:hover:not(:disabled, [aria-disabled="true"]),
   .chip.is-active,
   .segmented__btn.is-active {
     forced-color-adjust: none;

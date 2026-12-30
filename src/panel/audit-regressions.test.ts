@@ -57,6 +57,7 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     snoozeMin: 10,
     onboarded: true,
     locale: "en",
+    theme: "system",
     ...overrides,
   };
 }
@@ -81,6 +82,7 @@ function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
       initialLevel: 3,
       sound: true,
       language: "en",
+      theme: "system",
     },
     goal: {
       id: "g-1",

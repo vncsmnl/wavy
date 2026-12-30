@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use rusqlite_migration::M;
 use serde_json::{Value, json};
-use wavy_core::{Mode, PauseFor};
+use wavy_core::{Language, Mode, PauseFor, Preferences, Theme};
 
 use super::*;
 use crate::{ExportFormat, storage};
@@ -122,10 +122,12 @@ fn a_damaged_file_is_an_error_and_not_a_fresh_start() {
 
 static GOOD_UPGRADE: &[M<'static>] = &[
     M::up(include_str!("../../migrations/001_initial.sql")),
+    M::up(include_str!("../../migrations/002_theme.sql")),
     M::up("ALTER TABLE entry ADD COLUMN note TEXT;"),
 ];
 static BAD_UPGRADE: &[M<'static>] = &[
     M::up(include_str!("../../migrations/001_initial.sql")),
+    M::up(include_str!("../../migrations/002_theme.sql")),
     M::up("DELETE FROM entry; ALTER TABLE missing ADD COLUMN note TEXT;"),
 ];
 
@@ -146,7 +148,7 @@ fn migrating_backs_up_first_and_a_failure_changes_nothing() {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, if works { 2 } else { 1 });
+        assert_eq!(version, if works { 3 } else { 2 });
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     }
 }
@@ -271,7 +273,7 @@ fn a_bad_file_is_refused_before_anything_changes() {
     for content in &bad {
         assert_eq!(import(&rig, content), Err(ErrorCode::InvalidBackup));
     }
-    let newer = changed("/schemaVersion", json!(2));
+    let newer = changed("/schemaVersion", json!(3));
     assert_eq!(import(&rig, &newer), Err(ErrorCode::NewerSchema));
     assert_eq!(export(&rig, "after.json"), good);
     assert!(backups(&rig).is_empty());
@@ -472,4 +474,75 @@ fn looking_for_an_open_reminder_does_not_read_the_history() {
         )
         .unwrap();
     assert!(plan.contains("notice_open"), "{plan}");
+}
+
+static FIRST_RELEASE: &[M<'static>] = &[M::up(include_str!("../../migrations/001_initial.sql"))];
+
+#[test]
+fn a_database_without_the_appearance_follows_the_system() {
+    let dir = TempDir::new().unwrap();
+    let (path, folder) = (dir.path().join("wavy.db"), dir.path().join("backups"));
+    let old = storage::open(&path, &folder, FIRST_RELEASE).unwrap();
+    old.execute_batch("UPDATE preferences SET language = 'en', quick_ml = 350")
+        .unwrap();
+    drop(old);
+
+    let conn = storage::open(&path, &folder, storage::MIGRATIONS).unwrap();
+    let (preferences, _) = storage::preferences(&conn).unwrap();
+    assert_eq!(preferences.theme, Theme::System);
+    assert_eq!(
+        (preferences.language, preferences.quick_ml),
+        (Language::En, 350)
+    );
+}
+
+#[test]
+fn a_schema_1_backup_follows_the_system() {
+    let rig = lived_in();
+    let mut old = export(&rig, "new.json");
+    old["schemaVersion"] = json!(1);
+    old["preferences"].as_object_mut().unwrap().remove("theme");
+    let other = Rig::empty(rig.clock.now());
+    assert_eq!(import(&other, &old).unwrap().theme, Theme::System);
+    assert_eq!(
+        export(&other, "again.json")["preferences"]["theme"],
+        "system"
+    );
+}
+
+#[test]
+fn a_schema_1_backup_cannot_choose_the_appearance() {
+    let rig = lived_in();
+    let mut old = export(&rig, "new.json");
+    old["schemaVersion"] = json!(1);
+    old["preferences"]["theme"] = json!("dark");
+    assert_eq!(import(&rig, &old).unwrap().theme, Theme::System);
+}
+
+#[test]
+fn a_schema_2_backup_states_the_appearance_with_the_preferences() {
+    let rig = lived_in();
+    let mut file = export(&rig, "new.json");
+    file["preferences"].as_object_mut().unwrap().remove("theme");
+    assert_eq!(import(&rig, &file), Err(ErrorCode::InvalidBackup));
+    file["preferences"] = Value::Null;
+    assert_eq!(import(&rig, &file).unwrap().theme, Theme::System);
+}
+
+#[test]
+fn the_chosen_appearance_survives_a_round_trip() {
+    let rig = lived_in();
+    let preferences = Preferences {
+        theme: Theme::Light,
+        ..rig.engine.settings().unwrap().preferences
+    };
+    assert_eq!(
+        rig.engine.save_preferences(preferences).unwrap().theme,
+        Theme::Light
+    );
+    let saved = export(&rig, "light.json");
+    assert_eq!(saved["schemaVersion"], 2);
+    let other = Rig::empty(rig.clock.now());
+    assert_eq!(import(&other, &saved).unwrap().theme, Theme::Light);
+    assert_eq!(other.restart().snapshot().theme, Theme::Light);
 }

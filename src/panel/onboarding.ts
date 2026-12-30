@@ -99,6 +99,7 @@ export class OnboardingFlow {
     initialLevel: 3,
     sound: true,
     language: "system",
+    theme: "system",
   };
   tray = true;
   heatAnswer: "no" | "yes" | null = null;

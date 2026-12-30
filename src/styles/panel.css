@@ -95,7 +95,7 @@
 }
 
 .back-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover);
 }
 
 .gap-6 {
@@ -206,7 +206,7 @@
 }
 
 .check-row__input:focus-visible + .check-row__box {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -323,6 +323,18 @@
   margin-left: auto;
 }
 
+/* The control is taller than the others: less padding keeps Settings within the window. */
+.row--segmented {
+  padding-block: 0.125rem;
+}
+
+/* Forced colours give the control a border, which would make the screen scroll. */
+@media (forced-colors: active) {
+  .row--segmented {
+    padding-block: 0;
+  }
+}
+
 /* History: Week */
 .stats-row {
   display: flex;
@@ -420,7 +432,7 @@
 }
 
 .entry-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--hover-faint);
 }
 
 .entry-row__time {
@@ -476,7 +488,7 @@
 }
 
 .month-nav__btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover);
   color: var(--txt);
 }
 
@@ -537,7 +549,7 @@
 }
 
 .cal-day:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover);
 }
 
 .cal-day.is-met {

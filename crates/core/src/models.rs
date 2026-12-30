@@ -38,6 +38,7 @@ text_enum!(Heat { Moderate = "moderate", Hot = "hot", Cold = "cold", Unknown = "
 text_enum!(Screening { Yes = "yes", No = "no", Unsure = "unsure" });
 text_enum!(Language { System = "system", PtBr = "pt-BR", En = "en" });
 text_enum!(Locale { En = "en", PtBr = "pt-BR" });
+text_enum!(Theme { System = "system", Light = "light", Dark = "dark" });
 text_enum!(Mode { Active = "active", NoGoal = "noGoal", Passive = "passive" });
 text_enum!(
     /// Why no reminder will be sent right now.
@@ -86,6 +87,7 @@ pub struct Snapshot {
     pub snooze_min: u32,
     pub onboarded: bool,
     pub locale: Locale,
+    pub theme: Theme,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +171,7 @@ pub struct Preferences {
     pub initial_level: u8,
     pub sound: bool,
     pub language: Language,
+    pub theme: Theme,
 }
 
 impl Default for Preferences {
@@ -181,6 +184,7 @@ impl Default for Preferences {
             initial_level: 3,
             sound: true,
             language: Language::System,
+            theme: Theme::System,
         }
     }
 }
