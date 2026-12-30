@@ -20,5 +20,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts"],
+    // Vitest empties stylesheets unless told otherwise, and theme.test.ts reads this one.
+    css: { include: /base\.css/ },
   },
 });
