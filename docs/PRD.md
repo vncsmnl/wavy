@@ -1,0 +1,117 @@
+# Wavy: product requirements
+
+Status: approved on 2026-12-30.
+
+Wavy is a small tray app that reminds you to drink water, with attitude. It runs on Windows, macOS and Linux, works offline, and keeps everything on your computer. It is open source under the MIT license.
+
+## Goals
+
+1. Log a glass of water in two clicks.
+2. Remind at sensible times, in a voice nobody confuses with a health app.
+3. Suggest a daily goal only when there is a documented source for it, and say where it came from.
+4. Stay quiet when it should: asleep, paused, goal met, or when health conditions make a generic goal unsafe.
+
+## Not goals
+
+Accounts, sync, telemetry, remote backend, social features, challenges, medical advice, automatic updates, ounces, weather lookup, a permanent dashboard.
+
+It must not look like a health app, look like a little game, take much of the user's time, or hide its personality.
+
+## Surfaces
+
+The design file is [`design/wavy-nivel.figcraft`](design/wavy-nivel.figcraft). Rendered screens are in [`design/png/`](design/png/).
+
+| Surface | What it is | Opens from |
+|---|---|---|
+| Widget | 330 × 150 tile that fills with water. Shows amount, goal, next reminder, one short line and one main action | Left click on the tray icon (Windows, macOS); "Open Wavy" in the menu; second launch |
+| Expanded widget | Same tile plus other volumes, custom volume, other drink, snooze, pause, history, settings | "More" button |
+| Tray menu | Native menu with the same actions in text | Right click; on Linux, the click the desktop provides |
+| Reminder | Native notification with "Log 250 ml" and "Snooze 10 min" where the system supports buttons | Scheduler, or "Test reminder" |
+| Panel window | Onboarding, History or Settings. One window, created on demand and destroyed on close | Widget or menu |
+
+The widget looks the same on every system: dark, compact, one accent of water. Notifications and the right-click menu stay native. macOS uses the system font. Windows and Linux ship Inter (OFL), because SF Pro cannot be redistributed.
+
+### Onboarding path
+
+```text
+Health ─┬─ None of these ─► Profile ─┬─ enough data ─► Estimate ─► confirm or type another
+        │                            └─ missing or not moderate ─► Manual goal
+        └─ any box, or "Not sure" ─► Diary only (optional professional note)
+```
+
+The last step asks the system for notification permission (Phase 3) and turns on autostart. The diary-only path skips the permission.
+
+### Widget states
+
+| State | Top right | Main action | Rule |
+|---|---|---|---|
+| Normal | Next reminder | + quick volume | Water height = pure water ÷ goal |
+| Reminders unanswered | Next reminder, orange | + quick volume | Text also changes; colour is never the only signal |
+| Just logged | Next reminder | Undo, for 10 s | Then returns to normal |
+| Goal met | Check, "Tomorrow" | More | Water stops at 100%. No praise for drinking beyond it |
+| Paused | "Paused" | Resume | Water turns gray |
+| Asleep | Wake time | More | Logging still works |
+| No goal | Empty | Set goal | Amount only, no reminders |
+| Passive (health) | Empty | + quick volume | Amount only: no fill, percent, streak or reminders |
+| Save failed | "Not saved" | Retry | Neutral text. The amount on screen never includes the unsaved entry |
+
+## Functional requirements
+
+| ID | Requirement | Phase |
+|---|---|---|
+| F1 | Stay in the tray with no window open; one instance per user | 1 |
+| F2 | Open the widget from the tray icon; fall back to the native menu | 1 |
+| F3 | Log pure water: 150, 250, 350, 500, 750, 1000 ml or custom | 1 |
+| F4 | Log other drinks separately; they never count toward the goal | 1 |
+| F5 | Undo the last entry | 1 |
+| F6 | Manual goal, quick volume, language, start with the system | 1 |
+| F7 | Interface follows the system language: pt-BR or English | 1 |
+| F8 | Health screening before any estimate | 2 |
+| F9 | Partial profile; explained estimate; manual goal when data is missing | 2 |
+| F10 | View, edit and delete individual entries, in a day list. Phase 4 adds the week, month and reminder tabs around it | 2 |
+| F11 | Automatic interval from goal and waking hours | 3 |
+| F12 | Four tones, escalation, cooldown, snooze, timed pause, sleep silence, sound on/off | 3 |
+| F13 | Test reminder button | 3 |
+| F14 | Week, month, streak and reminder history | 4 |
+| F15 | CSV and JSON export, JSON import, local backup, delete everything | 4 |
+| F16 | Installers for three systems | 5 |
+
+A basic "delete everything" ships with Phase 1, because the app stores personal data from its first build.
+
+## Defaults
+
+Wake 07:00, sleep 23:00, every day. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
+
+Snooze choices are 10, 15, 20 and 30 min. The 10-minute floor matches the cooldown.
+
+## Language
+
+- Languages in v1: `pt-BR` and `en`.
+- The first entry in the system's preferred language list decides. Any `pt*` selects pt-BR. Everything else selects English.
+- Settings has a manual override: System, Português, English.
+- Humour is written separately for each language, never translated literally.
+- Times use 24 h. Volumes use ml.
+
+## Accessibility
+
+Target is WCAG 2.2 AA: full keyboard use, visible focus, live region after logging, `role="progressbar"` with a text value, text usable at 200%, targets of at least 32 px, no meaning carried by colour alone, `prefers-reduced-motion` stops the wave, `forced-colors` and `prefers-contrast` supported. `Esc` closes the widget and returns focus.
+
+## Privacy statement
+
+> Wavy does not collect, receive or send your data. Everything stays on this computer.
+> On Windows, the interface uses Microsoft Edge WebView2, a system component with Microsoft's own privacy policy.
+
+The second line is necessary: WebView2 has required diagnostic data an app cannot turn off ([Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)).
+
+## Decisions approved on 2026-12-30
+
+| # | Decision |
+|---|---|
+| Q1 | **No paid Apple account.** macOS builds use free ad hoc signing. Users approve the app once in System Settings → Privacy & Security → Open Anyway ([Apple](https://support.apple.com/en-us/102445)) |
+| Q2 | Windows v1 is unsigned and shows a SmartScreen warning. Apply to SignPath after the first release |
+| Q3 | The v1 database is not encrypted, and the app says so |
+| Q4 | The privacy text mentions WebView2 |
+| Q5 | pt-PT systems get pt-BR. Settings has a language override |
+| Q6 | Minimum: Windows 10, macOS 13, Linux with WebKitGTK 4.1 |
+| Q7 | The project owner tests on real Windows, Linux and macOS machines. The Mac is **Intel**. Apple Silicon builds are released as untested by hand until someone with that hardware reports |
+| Q8 | No clinician is available. Health rules rest on peer-reviewed sources, and the app and README state that no health professional reviewed Wavy itself |

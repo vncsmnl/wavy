@@ -1,0 +1,82 @@
+# Database
+
+Status: approved on 2026-12-30. SQLite through `rusqlite` 0.43 (`bundled`, `backup`) and `rusqlite_migration` 2.9.
+
+## Principles
+
+- The database is the only source of truth. Widget, menu and notifications are views of it.
+- Instants are UTC milliseconds. Each entry also keeps its IANA zone, offset and local day, so travelling never moves an old entry to another day.
+- Daily summaries are queries, not a table.
+- Volumes are integers in ml. Ids are UUID text.
+- Enum columns, booleans and ranges have `CHECK` constraints. `foreign_keys` is on for every connection.
+
+## Tables
+
+`?` = nullable.
+
+| Table | Columns |
+|---|---|
+| `profile` (one row) | `id=1`, `age?`, `sex?` m/f, `weight_g?`, `height_mm?`, `activity` low/moderate/high/unknown, `heat` moderate/hot/cold/unknown, `screening?` yes/no/unsure (null = not asked yet), `professional_ml?`, `reviewed_ms` |
+| `preferences` (one row) | `id=1`, `wake_min`, `sleep_min`, `quick_ml`, `snooze_min` 10–30, `initial_level` 1–4, `sound`, `language` system/pt-BR/en, `paused_until_ms?`, `paused_forever`, `onboarded` |
+| `goal` | `id`, `effective_day`, `method` manual/efsa2010-v1/off, `pure_ml?`, `total_ml?`, `food_ml?`, `drinks_ml?`, `created_ms` |
+| `entry` | `id`, `kind` water/other, `label?`, `ml` > 0, `occurred_ms`, `zone`, `offset_min`, `day`, `live`, `created_ms`, `updated_ms` |
+| `notice` | `id`, `slot` unique, `kind` normal/snooze/test, `goal_id?` → goal, `day`, `level`, `message_id`, `status` reserved/accepted/failed/unknown, `response?` logged/snoozed/ignored/cancelled, `attempted_ms`, `deadline_ms?`, `resolved_ms?` |
+| `schedule` (one row) | `id=1`, `due_ms?`, `due_kind`, `day`, `level`, `ignored` 0–4, `last_seen_ms` |
+
+Indexes: `entry(day)`, `entry(occurred_ms)`, `notice(day)`, `notice(attempted_ms)`, `goal(effective_day, created_ms)`.
+
+Constraints between columns:
+
+- `goal`: `method = 'off'` exactly when `pure_ml` is null; `efsa2010-v1` needs total, food and drinks.
+- `profile` starts with `activity = moderate`, `heat = unknown` and `screening` null.
+- `preferences`: `wake_min ≠ sleep_min`.
+- `entry.id` is created by the caller. Repeating an insert with the same id does nothing, which makes double clicks and retries safe.
+
+`rusqlite_migration` records the version in `user_version`, which covers the brief's `SchemaMigrations`. Whether autostart is on is read from the system, not stored.
+
+| Brief | Here |
+|---|---|
+| UserProfile, UserPreferences | `profile`, `preferences` |
+| HydrationGoal, ConsumptionEntry | `goal`, `entry` |
+| NotificationSchedule, NotificationHistory | `schedule`, `notice` |
+| DailySummary | Query over `entry` and `goal` |
+| SchemaMigrations | `user_version` |
+
+## Rules
+
+- Goal for a day: the latest row with `effective_day` ≤ that day. A new goal applies to the whole current day.
+- A day counts as met when pure water ≥ its goal. Days with no goal do not count and do not break a streak. Today breaks a streak only after it ends.
+- The weekly average uses the last seven finished days since tracking started, with days without entries as 0 ml **logged**.
+- Editing or deleting an entry changes history and streaks. Entries in the future are rejected.
+
+## Durability
+
+`journal_mode=WAL`, `synchronous=FULL`, `busy_timeout=5000`. Few writes happen, so safety costs little. The file sits in the local (not roaming) app data folder, mode `0700` on Unix.
+
+## Migrations
+
+Numbered SQL files, embedded, forward only, each in one transaction. Wavy backs up before migrating. A database newer than the app opens nothing and changes nothing: it shows a clear message. CI migrates a fixture from every released version.
+
+## Backup, export and import
+
+- **Local backup:** SQLite backup API to a temporary file, `integrity_check`, then rename. Never copy only the `.db`, because recent data may be in `-wal`.
+- **JSON:** complete, readable, versioned.
+
+```json
+{"format":"wavy","schemaVersion":1,"exportedAt":"2026-12-30T12:00:00Z",
+ "profile":null,"preferences":null,"goals":[],"entries":[],"notices":[]}
+```
+
+- **CSV:** entries only. `id,day,occurred_at,zone,kind,label,ml`, UTF-8, ISO 8601, cells that start with `=`, `+`, `-` or `@` escaped.
+- **Import** replaces, it does not merge. Validate size, version, ranges and references first, show a count, confirm, back up the current data, then write in one transaction. Reminders come back paused. A failure leaves the old data untouched.
+- Older schema versions are upgraded in memory with tests. Newer ones are refused.
+
+## Deleting everything
+
+Asks for confirmation, stops the scheduler, closes connections, removes the database, `-wal`, `-shm`, logs and Wavy's own backups, and turns off autostart. Files the user exported stay where they are, and the dialog says so. This is not forensic erasure.
+
+## Encryption
+
+v1 is **not encrypted**. Anyone who can read the user's files can read the database. Settings says so and suggests BitLocker, FileVault or LUKS.
+
+SQLCipher was considered. It needs a key vault on each system, Secret Service may not exist on Linux, losing the key loses the data, and it does not stop programs running as the same user. Review in Phase 4. If adopted, never fall back silently to plain text or to an empty database.
