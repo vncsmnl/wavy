@@ -323,6 +323,11 @@
   margin-left: auto;
 }
 
+/* The control is taller than the others: less padding keeps Settings within the window. */
+.row--segmented {
+  padding-block: 0.125rem;
+}
+
 /* History: Week */
 .stats-row {
   display: flex;

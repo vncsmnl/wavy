@@ -555,7 +555,7 @@ export class SettingsView {
         selected: preferences.language,
         onChange: (language) => this.savePrefs({ ...preferences, language }),
       }),
-      el("div", { className: "row" }, [
+      el("div", { className: "row row--segmented" }, [
         el("span", { className: "row__label", text: t(loc, "ui.settings.appearance") }),
         createSegmented({
           ariaLabel: t(loc, "ui.settings.appearance"),
