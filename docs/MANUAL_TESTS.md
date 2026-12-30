@@ -41,6 +41,7 @@ Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or mor
 - Write down the desktop and whether it is Wayland or X11.
 - GNOME without the AppIndicator extension: step 10 must open the widget, and Settings must have a **Quit Wavy** row.
 - Steps 15 and 16 with a GTK theme whose name ends in `-dark`, such as Yaru-dark: **Light** must still give a light panel and widget.
+- Known limit, on a desktop without the settings portal: choosing **System** after Light or Dark gives the light appearance, even where the GTK settings prefer dark.
 
 ## Windows
 
