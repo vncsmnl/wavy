@@ -328,5 +328,6 @@ fn test_snapshot() -> Snapshot {
         snooze_min: 10,
         onboarded: true,
         locale: Locale::PtBr,
+        theme: wavy_core::Theme::System,
     }
 }

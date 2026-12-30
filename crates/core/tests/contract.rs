@@ -48,6 +48,7 @@ fn typescript_fixtures_match() {
         snooze_min: 10,
         onboarded: true,
         locale: Locale::En,
+        theme: Theme::System,
     };
     let entry = Entry {
         id: "sample-entry".into(),
@@ -134,7 +135,7 @@ fn typescript_fixtures_match() {
         }
     );
     let profile_json = json!({"age":35,"sex":"f","weightG":60000,"heightMm":1650,"activity":"moderate","heat":"moderate","screening":"no","professionalMl":null});
-    let preferences_json = json!({"wakeMin":420,"sleepMin":1380,"quickMl":250,"snoozeMin":10,"initialLevel":3,"sound":true,"language":"system"});
+    let preferences_json = json!({"wakeMin":420,"sleepMin":1380,"quickMl":250,"snoozeMin":10,"initialLevel":3,"sound":true,"language":"system","theme":"system"});
     assert_eq!(read_input::<Profile>(&profile_json), profile);
     assert_eq!(read_input::<Preferences>(&preferences_json), preferences);
     let goal_inputs = [
@@ -212,6 +213,12 @@ fn typescript_fixtures_match() {
         "languages",
         "Preferences[\"language\"][]",
         Language::ALL,
+    );
+    fixture(
+        &mut fixtures,
+        "themes",
+        "Preferences[\"theme\"][]",
+        Theme::ALL,
     );
     fixture(
         &mut fixtures,

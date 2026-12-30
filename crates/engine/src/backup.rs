@@ -14,7 +14,7 @@ use wavy_core::hydration::{
 };
 use wavy_core::{
     Activity, Entry, ErrorCode, Goal, Heat, Kind, Language, Method, Ms, Notice, NoticeKind,
-    NoticeResponse, NoticeStatus, Preferences, Profile, Screening, Sex,
+    NoticeResponse, NoticeStatus, Preferences, Profile, Screening, Sex, Theme,
 };
 
 use crate::Result;
@@ -23,7 +23,7 @@ use crate::storage::{EntryRow, Everything, Flags, NoticeRow};
 
 pub const BACKUP_PREFIX: &str = "wavy-";
 const FORMAT: &str = "wavy";
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
 /// Another computer's clock may be a little ahead of this one.
 const FUTURE_TOLERANCE_MS: Ms = 24 * 60 * 60 * 1000;
@@ -84,9 +84,16 @@ struct PreferencesFile {
     initial_level: u8,
     sound: bool,
     language: Language,
+    /// Not in schema 1.
+    #[serde(default = "system_theme")]
+    theme: Theme,
     paused_until_ms: Option<Ms>,
     paused_forever: bool,
     onboarded: bool,
+}
+
+fn system_theme() -> Theme {
+    Theme::System
 }
 
 #[derive(Serialize, Deserialize)]
@@ -169,6 +176,7 @@ impl Envelope {
                 initial_level: preferences.initial_level,
                 sound: preferences.sound,
                 language: preferences.language,
+                theme: preferences.theme,
                 paused_until_ms: flags.paused_until_ms,
                 paused_forever: flags.paused_forever,
                 onboarded: flags.onboarded,
@@ -252,6 +260,7 @@ impl Envelope {
                         initial_level: file.initial_level,
                         sound: file.sound,
                         language: file.language,
+                        theme: file.theme,
                     };
                     let flags = Flags {
                         paused_until_ms: file.paused_until_ms,

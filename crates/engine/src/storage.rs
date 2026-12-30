@@ -20,7 +20,10 @@ use wavy_core::{
 
 use crate::Result;
 
-pub const MIGRATIONS: &[M<'static>] = &[M::up(include_str!("../migrations/001_initial.sql"))];
+pub const MIGRATIONS: &[M<'static>] = &[
+    M::up(include_str!("../migrations/001_initial.sql")),
+    M::up(include_str!("../migrations/002_theme.sql")),
+];
 
 /// Pause and onboarding live beside the preferences the user edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -347,6 +350,7 @@ pub fn preferences(conn: &Connection) -> Result<(Preferences, Flags)> {
             initial_level: row.get("initial_level")?,
             sound: row.get("sound")?,
             language: parse(row, "language")?,
+            theme: parse(row, "theme")?,
         };
         let flags = Flags {
             paused_until_ms: row.get("paused_until_ms")?,
@@ -362,7 +366,7 @@ pub fn save_preferences(conn: &Connection, preferences: &Preferences) -> Result<
     run(
         conn,
         "UPDATE preferences SET wake_min = ?1, sleep_min = ?2, quick_ml = ?3, snooze_min = ?4,
-         initial_level = ?5, sound = ?6, language = ?7",
+         initial_level = ?5, sound = ?6, language = ?7, theme = ?8",
         params![
             preferences.wake_min,
             preferences.sleep_min,
@@ -371,6 +375,7 @@ pub fn save_preferences(conn: &Connection, preferences: &Preferences) -> Result<
             preferences.initial_level,
             preferences.sound,
             preferences.language.as_str(),
+            preferences.theme.as_str(),
         ],
     )
     .map(drop)

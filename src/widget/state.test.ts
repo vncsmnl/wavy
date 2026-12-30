@@ -21,6 +21,7 @@ function makeSnap(pureMl: number): Snapshot {
     snoozeMin: 10,
     onboarded: true,
     locale: "en",
+    theme: "system",
   };
 }
 

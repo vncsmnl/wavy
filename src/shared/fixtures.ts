@@ -19,7 +19,8 @@ export const snapshot = {
   },
   "pureMl": 250,
   "quickMl": 250,
-  "snoozeMin": 10
+  "snoozeMin": 10,
+  "theme": "system"
 } satisfies Snapshot;
 
 export const paused = {
@@ -54,6 +55,7 @@ export const preferences = {
   "sleepMin": 1380,
   "snoozeMin": 10,
   "sound": true,
+  "theme": "system",
   "wakeMin": 420
 } satisfies Preferences;
 
@@ -105,6 +107,7 @@ export const settings = {
     "sleepMin": 1380,
     "snoozeMin": 10,
     "sound": true,
+    "theme": "system",
     "wakeMin": 420
   },
   "profile": {
@@ -305,6 +308,12 @@ export const languages = [
   "pt-BR",
   "en"
 ] satisfies Preferences["language"][];
+
+export const themes = [
+  "system",
+  "light",
+  "dark"
+] satisfies Preferences["theme"][];
 
 export const evaluationStatuses = [
   "complete",

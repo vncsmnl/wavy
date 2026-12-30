@@ -323,6 +323,7 @@ fn widget_lines_follow_state_and_rotate_on_regular_logs() {
         snooze_min: 10,
         onboarded: true,
         locale: Locale::En,
+        theme: Theme::System,
     };
     let initial = pick_widget_line(&snapshot);
     snapshot.pure_ml += snapshot.quick_ml;

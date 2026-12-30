@@ -190,6 +190,7 @@ function buildInitialState(): MockState {
     initialLevel: 3,
     sound: true,
     language: langParam === "en" ? "en" : langParam === "pt-BR" ? "pt-BR" : "system",
+    theme: "system",
   };
 
   const profile: Profile = {
@@ -464,6 +465,7 @@ function buildSnapshot(): Snapshot {
     snoozeMin: state.preferences.snoozeMin,
     onboarded: state.onboarded,
     locale: state.locale,
+    theme: state.preferences.theme,
   };
 }
 
