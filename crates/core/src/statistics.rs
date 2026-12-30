@@ -1,21 +1,40 @@
 //! Streaks and averages over finished days.
-
+use crate::DayStats;
 use jiff::civil::Date;
 
-use crate::DayStats;
-
-/// Builds one day. A day without a goal is never met.
-pub fn day_stats(_day: Date, _pure_ml: u32, _other_ml: u32, _goal_ml: Option<u32>) -> DayStats {
-    todo!()
+pub fn day_stats(day: Date, pure_ml: u32, other_ml: u32, goal_ml: Option<u32>) -> DayStats {
+    DayStats {
+        day,
+        pure_ml,
+        other_ml,
+        goal_ml,
+        met: goal_ml.is_some_and(|goal| pure_ml >= goal),
+    }
 }
 
-/// Consecutive met days ending today or yesterday. `days` is oldest first and ends today.
-/// Days without a goal are skipped. An unfinished today never breaks the streak.
-pub fn streak(_days: &[DayStats]) -> u32 {
-    todo!()
+/// An unfinished today never breaks the streak. Days without a goal are skipped.
+pub fn streak(days: &[DayStats]) -> u32 {
+    days.iter()
+        .rev()
+        .skip(usize::from(days.last().is_some_and(|today| !today.met)))
+        .filter(|day| day.goal_ml.is_some())
+        .take_while(|day| day.met)
+        .count() as u32
 }
 
-/// Mean pure water of up to seven finished days, rounded to 10 ml. `days` ends today and starts when tracking started.
-pub fn average_ml(_days: &[DayStats]) -> Option<u32> {
-    todo!()
+/// Mean logged water across up to seven finished days, rounded to 10 ml.
+pub fn average_ml(days: &[DayStats]) -> Option<u32> {
+    let count = days.len().saturating_sub(1).min(7) as u64;
+    if count == 0 {
+        return None;
+    }
+    let sum: u64 = days
+        .iter()
+        .rev()
+        .skip(1)
+        .take(count as usize)
+        .map(|day| u64::from(day.pure_ml))
+        .sum();
+    let rounded = (sum + 5 * count) / (10 * count) * 10;
+    Some(u32::try_from(rounded).unwrap_or(u32::MAX / 10 * 10))
 }

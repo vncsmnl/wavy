@@ -1,41 +1,153 @@
 //! Profile evaluation and goal rules. See docs/SCIENTIFIC_REFERENCES.md.
-
-use crate::{ErrorCode, Evaluation, GoalInput, Mode, Preferences, Profile};
+use crate::{
+    Activity, ErrorCode, Evaluation, EvaluationStatus, GoalInput, Heat, Mode, Preferences, Profile,
+    Reason, Screening, Sex, schedule,
+};
 
 /// Logged volume in 60 minutes, or goal per waking hour, that stops reminders.
+/// Logged volume in 60 minutes, or goal per waking hour, that stops reminders.
 pub const MAX_ML_PER_HOUR: u32 = 700;
+/// Typing guard for a single entry.
 /// Largest volume accepted in one entry. A typing guard, not a safe amount.
 pub const MAX_ENTRY_ML: u32 = 5_000;
+/// Typing guard for a goal.
 /// Largest goal accepted. A typing guard, not a safe amount.
 pub const MAX_GOAL_ML: u32 = 10_000;
 
-/// Explains what can be estimated. `food_ml: None` uses 20% of the total.
+fn blocked_reason(profile: &Profile) -> Option<Reason> {
+    if profile.screening == Some(Screening::Yes) {
+        Some(Reason::Health)
+    } else if profile.age.is_some_and(|age| age < 18) {
+        Some(Reason::Underage)
+    } else if profile.screening == Some(Screening::Unsure) {
+        Some(Reason::Unsure)
+    } else {
+        None
+    }
+}
+
+/// Explains what can be estimated. An absent food deduction uses 20% of the total.
 pub fn evaluate(
-    _profile: &Profile,
-    _preferences: &Preferences,
-    _food_ml: Option<u32>,
-    _drinks_ml: Option<u32>,
+    profile: &Profile,
+    preferences: &Preferences,
+    food_ml: Option<u32>,
+    drinks_ml: Option<u32>,
 ) -> Evaluation {
-    todo!()
+    use EvaluationStatus::{Blocked, Complete, Insufficient, Partial};
+    let mut result = Evaluation {
+        status: Insufficient,
+        reason: Reason::MissingData,
+        total_ml: None,
+        food_ml: None,
+        drinks_ml: None,
+        pure_ml: None,
+        interval_min: None,
+    };
+    if let Some(reason) = blocked_reason(profile) {
+        result.reason = reason;
+        if reason != Reason::Unsure {
+            result.status = Blocked;
+        }
+        return result;
+    }
+    if profile.screening.is_none() {
+        result.reason = Reason::NotAsked;
+        return result;
+    }
+    let total: u32 = match profile.sex {
+        Some(Sex::Male) => 2500,
+        Some(Sex::Female) => 2000,
+        None => return result,
+    };
+    if profile.age.is_none() || profile.heat == Heat::Unknown {
+        return result;
+    }
+    if profile.activity != Activity::Moderate || profile.heat != Heat::Moderate {
+        result.reason = Reason::OutsideReference;
+        return result;
+    }
+    let food = food_ml.unwrap_or(total / 5);
+    result.total_ml = Some(total);
+    result.food_ml = Some(food);
+    result.drinks_ml = drinks_ml;
+    let Some(drinks) = drinks_ml else {
+        result.reason = Reason::MissingDrinks;
+        return result;
+    };
+    let Some(pure) = total
+        .checked_sub(food)
+        .and_then(|left| left.checked_sub(drinks))
+        .filter(|&left| left > 0)
+    else {
+        result.reason = Reason::NothingLeft;
+        return result;
+    };
+    let rounded = ((pure + 25) / 50 * 50).max(50);
+    result.status = if profile.weight_g.is_some() && profile.height_mm.is_some() {
+        Complete
+    } else {
+        Partial
+    };
+    result.reason = Reason::Ready;
+    result.pure_ml = Some(rounded);
+    result.interval_min = Some(schedule::interval_min(preferences, rounded));
+    result
 }
 
-/// Whether reminders may ever be sent for this profile: "none of these" answered, and no known age under 18.
-pub fn may_remind(_profile: &Profile) -> bool {
-    todo!()
+/// Reminders require an affirmative completion of screening and an eligible profile.
+pub fn may_remind(profile: &Profile) -> bool {
+    profile.screening == Some(Screening::No) && blocked_reason(profile).is_none()
 }
 
-/// `Passive` when a goal is not allowed, `NoGoal` when none is set.
-pub fn mode(_profile: &Profile, _goal_ml: Option<u32>) -> Mode {
-    todo!()
+pub fn mode(profile: &Profile, goal_ml: Option<u32>) -> Mode {
+    if blocked_reason(profile).is_some() {
+        Mode::Passive
+    } else if goal_ml.is_none() {
+        Mode::NoGoal
+    } else {
+        Mode::Active
+    }
 }
 
-/// Checks a goal and returns its evaluation figures: (total, food, drinks, pure). `Off` returns all `None`.
+/// Recomputes estimate inputs and checks the goal against the waking window.
 pub fn resolve_goal(
-    _profile: &Profile,
-    _preferences: &Preferences,
-    _input: &GoalInput,
+    profile: &Profile,
+    preferences: &Preferences,
+    input: &GoalInput,
 ) -> Result<ResolvedGoal, ErrorCode> {
-    todo!()
+    if matches!(input, GoalInput::Off) {
+        return Ok(ResolvedGoal::default());
+    }
+    if blocked_reason(profile).is_some()
+        || (profile.screening.is_none() && matches!(input, GoalInput::Efsa { .. }))
+    {
+        return Err(ErrorCode::HealthBlocked);
+    }
+    validate_preferences(preferences)?;
+    let goal = match *input {
+        GoalInput::Off => ResolvedGoal::default(),
+        GoalInput::Manual { pure_ml } => ResolvedGoal {
+            pure_ml: Some(pure_ml),
+            ..ResolvedGoal::default()
+        },
+        GoalInput::Efsa { food_ml, drinks_ml } => {
+            let result = evaluate(profile, preferences, Some(food_ml), Some(drinks_ml));
+            ResolvedGoal {
+                total_ml: result.total_ml,
+                food_ml: result.food_ml,
+                drinks_ml: result.drinks_ml,
+                pure_ml: result.pure_ml,
+            }
+        }
+    };
+    let pure = goal
+        .pure_ml
+        .filter(|ml| (1..=MAX_GOAL_ML).contains(ml))
+        .ok_or(ErrorCode::InvalidInput)?;
+    if pure * 60 >= MAX_ML_PER_HOUR * schedule::waking_min(preferences) {
+        return Err(ErrorCode::UnsafeGoal);
+    }
+    Ok(goal)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,15 +158,38 @@ pub struct ResolvedGoal {
     pub pure_ml: Option<u32>,
 }
 
-pub fn validate_profile(_profile: &Profile) -> Result<(), ErrorCode> {
-    todo!()
+pub fn validate_profile(profile: &Profile) -> Result<(), ErrorCode> {
+    if profile.age.is_some_and(|age| !(1..=120).contains(&age))
+        || profile
+            .weight_g
+            .is_some_and(|weight| !(20_000..=400_000).contains(&weight))
+        || profile
+            .height_mm
+            .is_some_and(|height| !(500..=2600).contains(&height))
+        || profile
+            .professional_ml
+            .is_some_and(|ml| !(1..=10_000).contains(&ml))
+    {
+        return Err(ErrorCode::InvalidInput);
+    }
+    Ok(())
 }
 
-pub fn validate_preferences(_preferences: &Preferences) -> Result<(), ErrorCode> {
-    todo!()
+pub fn validate_preferences(preferences: &Preferences) -> Result<(), ErrorCode> {
+    if !(120..=1320).contains(&schedule::waking_min(preferences))
+        || !matches!(preferences.snooze_min, 10 | 15 | 20 | 30)
+        || !(1..=4).contains(&preferences.initial_level)
+    {
+        return Err(ErrorCode::InvalidInput);
+    }
+    validate_volume(preferences.quick_ml)
 }
 
 /// Accepts 1..=MAX_ENTRY_ML.
-pub fn validate_volume(_ml: u32) -> Result<(), ErrorCode> {
-    todo!()
+pub fn validate_volume(ml: u32) -> Result<(), ErrorCode> {
+    if (1..=MAX_ENTRY_ML).contains(&ml) {
+        Ok(())
+    } else {
+        Err(ErrorCode::InvalidInput)
+    }
 }
