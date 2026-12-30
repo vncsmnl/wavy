@@ -1,0 +1,85 @@
+[English](README.md) · **Português**
+
+<h1 align="center">
+  <img width="112" alt="" src="src-tauri/icons/128x128@2x.png"><br>
+  Wavy
+</h1>
+
+<p align="center">
+  Um app pequeno que lembra você de beber água enquanto trabalha.<br>
+  Se for ignorado, fica um pouco sarcástico.
+</p>
+
+<p align="center">
+  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/baixar-Windows%20%7C%20macOS%20%7C%20Linux-1d6a99?style=for-the-badge" alt="Baixar para Windows, macOS ou Linux"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/gr%C3%A1tis-c%C3%B3digo%20aberto-111827?style=for-the-badge" alt="Grátis e de código aberto"></a>
+</p>
+
+![O Wavy com a meta pela metade, com a meta cumprida e com o menu para registrar uma bebida](docs/images/widget.pt-BR.png)
+
+> A primeira versão pública ainda está em preparação. Os instaladores vão aparecer na [página de versões](https://github.com/vncsmnl/wavy/releases) quando ela ficar pronta.
+
+## O que dá para fazer
+
+- **Receber lembretes no seu horário.** Diga ao Wavy quando você acorda e dorme. Adie ou pause quando estiver sem tempo.
+- **Registrar um copo com um clique.** Use o botão do lembrete ou da janelinha. Clicou sem querer? É só desfazer.
+- **Ver como você está indo.** A água sobe conforme você bebe, e o histórico mostra a semana e o mês.
+
+  <img width="380" src="docs/images/history.pt-BR.png" alt="O histórico: sete dias como copos enchendo e as bebidas de hoje">
+
+- **Ter uma meta que faz sentido.** Responda a poucas perguntas para receber uma sugestão ou escolha a sua própria meta.
+
+## Como são os lembretes
+
+O primeiro é educado. Continue ignorando e o tom muda:
+
+> Seu corpo agradeceria se você bebesse um pouco de água.
+
+> O copo tirou férias ou você esqueceu de me avisar?
+
+> "Daqui a pouco" já faz tempo.
+
+> A ausência de registro foi encaminhada ao comitê de decisões questionáveis.
+
+## Baixar
+
+Abra a [página de versões](https://github.com/vncsmnl/wavy/releases) e, em **Assets**, escolha o arquivo do seu computador. Na dúvida, no Windows, pegue o primeiro da tabela.
+
+| Seu computador | Arquivo |
+| --- | --- |
+| Windows 10 ou 11, a maioria dos PCs | `x64-setup.exe` |
+| Windows 11 em PC com chip ARM | `arm64-setup.exe` |
+| Windows 10 de 32 bits | `x86-setup.exe` |
+| Mac com chip Apple (M1 ou mais novo) | `aarch64.dmg` |
+| Mac com processador Intel | `x64.dmg` |
+| Debian ou Ubuntu | `amd64.deb`, ou `arm64.deb` para ARM |
+| Fedora | `x86_64.rpm`, ou `aarch64.rpm` para ARM |
+
+**O Windows e o Mac mostram um aviso na primeira vez que você abre o Wavy.** Isso acontece porque o Wavy não tem um certificado pago.
+
+- **Windows:** clique em **Mais informações** e depois em **Executar assim mesmo**.
+- **Mac:** feche o aviso, abra **Ajustes do Sistema → Privacidade e Segurança**, desça a página e clique em **Abrir Mesmo Assim**.
+
+O [guia de instalação](docs/INSTALL.md), em inglês, tem mais detalhes.
+
+Depois de configurar, procure o ícone do Wavy perto do relógio no Windows ou na barra de menus no Mac. No Linux, escolha **Abrir o Wavy** no menu do ícone. Se não aparecer ícone, abra o Wavy de novo pela lista de aplicativos.
+
+## Perguntas
+
+**É grátis?** Sim, tudo.
+
+**Preciso de conta ou internet?** Não. O Wavy funciona sem internet.
+
+**Quem vê os meus dados?** Ninguém. Eles ficam no seu computador, e você pode exportar ou apagar tudo nos Ajustes. No Windows, a interface usa o Microsoft Edge WebView2, um componente do sistema com política de privacidade própria da Microsoft.
+
+**Quais idiomas?** Português do Brasil e inglês. O Wavy segue o idioma do computador, e dá para trocar nos Ajustes.
+
+**Café conta?** Você pode registrar, mas só a água conta para a meta.
+
+**Isso é orientação médica?** Não. A meta sugerida é uma estimativa geral baseada em [referências publicadas](docs/SCIENTIFIC_REFERENCES.md). O Wavy não foi revisado por um profissional de saúde e não substitui um.
+
+**Deu problema. E agora?** [Conte para a gente](https://github.com/vncsmnl/wavy/issues/new/choose). Pode escrever em português.
+
+---
+
+Quer ajudar ou compilar o app? Comece pelo [CONTRIBUTING](CONTRIBUTING.md), em inglês. O Wavy usa a [licença MIT](LICENSE).

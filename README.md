@@ -1,50 +1,80 @@
-# Wavy
+**English** · [Português](README.pt-BR.md)
 
-A small tray app that reminds you to drink water, with attitude. For Windows, macOS and Linux.
+<h1 align="center">
+  <img width="112" alt="" src="src-tauri/icons/128x128@2x.png"><br>
+  Wavy
+</h1>
 
-![The Wavy widget: halfway, goal met, and expanded](docs/images/widget.png)
+<p align="center">
+  A small app that reminds you to drink water while you work.<br>
+  It gets a little sarcastic when you ignore it.
+</p>
 
-**Status: 0.1, feature complete, not released yet.** Tested on Windows 11 and, in a container, on Debian 12. Nobody has run it on macOS yet. See [what was checked](docs/ACCEPTANCE_CRITERIA.md) and [how to install](docs/INSTALL.md).
+<p align="center">
+  <a href="https://github.com/vncsmnl/wavy/releases"><img src="https://img.shields.io/badge/download-Windows%20%7C%20macOS%20%7C%20Linux-1d6a99?style=for-the-badge" alt="Download for Windows, macOS or Linux"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/free-open%20source-111827?style=for-the-badge" alt="Free and open source"></a>
+</p>
 
-- Works offline. No account, no telemetry, no server.
-- Your data stays on your computer. On Windows, the interface uses Microsoft Edge WebView2, a system component with Microsoft's own privacy policy.
-- English and Brazilian Portuguese, following your system language.
+![Wavy showing progress toward a water goal, a completed goal, and the menu for logging a drink](docs/images/widget.png)
 
-## Health notice
+> The first public release is still in preparation. Installers will appear on the [Releases page](https://github.com/vncsmnl/wavy/releases) when it's ready.
 
-Wavy gives a general estimate based on [published references](docs/SCIENTIFIC_REFERENCES.md). It was not reviewed by a health professional and does not replace one.
+## What you can do
 
-## Release
+- **Get reminders on your schedule.** Tell Wavy when you wake and sleep. Snooze or pause it when you're busy.
+- **Log a glass in one click.** Press the button on the reminder or in the small window. Undo it if you tapped by mistake.
+- **See how you're doing.** The water rises as you drink, and the history shows your week and month.
 
-Every push to `main` runs the checks on Windows, macOS and Linux. A tag that matches the version in `Cargo.toml` runs them again, builds the installers and opens a draft release:
+  <img width="380" src="docs/images/history.png" alt="The history: seven days as filling glasses, and today's drinks">
 
-```sh
-git tag v0.1.0 && git push origin v0.1.0
-```
+- **Get a goal that makes sense.** Answer a few short questions for a suggestion, or set your own goal.
 
-## Build
+## What the reminders sound like
 
-You need Rust 1.94 or newer, Node.js, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
+The first one is polite. Keep ignoring them and the tone changes:
 
-```sh
-npm ci
-npm run tauri dev
-```
+> Your body would appreciate a little water.
 
-Checks:
+> Did the glass quit, or did you forget to tell me?
 
-```sh
-npm run build
-npm test
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
+> "In a minute" was several minutes ago.
 
-## Documentation
+> Your missing entry has been escalated to the Questionable Decisions Committee.
 
-[Product](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE.md) · [Reminders](docs/NOTIFICATION_ENGINE.md) · [Science](docs/SCIENTIFIC_REFERENCES.md) · [Plan](docs/DEVELOPMENT_PLAN.md) · [Acceptance](docs/ACCEPTANCE_CRITERIA.md) · [Manual tests](docs/MANUAL_TESTS.md)
+## Download
 
-## License
+Open the [Releases page](https://github.com/vncsmnl/wavy/releases) and, under **Assets**, pick the file for your computer. Not sure? On Windows, take the first one.
 
-[MIT](LICENSE)
+| Your computer | File to look for |
+| --- | --- |
+| Windows 10 or 11, most PCs | `x64-setup.exe` |
+| Windows 11 on an ARM PC | `arm64-setup.exe` |
+| Windows 10, 32-bit | `x86-setup.exe` |
+| Mac with an Apple M-series chip | `aarch64.dmg` |
+| Mac with an Intel processor | `x64.dmg` |
+| Debian or Ubuntu | `amd64.deb`, or `arm64.deb` for ARM |
+| Fedora | `x86_64.rpm`, or `aarch64.rpm` for ARM |
+
+**Windows and Mac show a warning the first time you open Wavy.** That happens because Wavy has no paid certificate. The [installation guide](docs/INSTALL.md) shows what to click.
+
+After setup, look for the Wavy icon near the clock on Windows, or in the menu bar on a Mac. On Linux, choose **Open Wavy** from the icon menu. If you see no icon there, open Wavy again from your apps.
+
+## Questions
+
+**Is it free?** Yes, all of it.
+
+**Do I need an account or the internet?** No. Wavy works offline.
+
+**Who sees my data?** Nobody. It stays on your computer, and you can export or erase it in Settings. On Windows, the interface uses Microsoft Edge WebView2, a system component with Microsoft's own privacy policy.
+
+**Which languages?** English and Brazilian Portuguese. Wavy follows your computer's language, and you can change it in Settings.
+
+**Does coffee count?** You can log it, but only water counts toward the goal.
+
+**Is this medical advice?** No. The suggested goal is a general estimate based on [published references](docs/SCIENTIFIC_REFERENCES.md). Wavy was not reviewed by a health professional and does not replace one.
+
+**Something went wrong. What now?** [Tell us about it](https://github.com/vncsmnl/wavy/issues/new/choose).
+
+---
+
+Want to help or build it yourself? Start with [CONTRIBUTING](CONTRIBUTING.md). Wavy uses the [MIT license](LICENSE).
