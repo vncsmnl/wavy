@@ -1,0 +1,383 @@
+//! Tray icon and native menu. On Linux the menu is the only way in.
+
+use std::sync::Mutex;
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, Rect, Wry};
+use wavy_core::i18n::{number, text};
+use wavy_core::{Hold, Kind, Locale, Mode, Ms, NewEntry, PauseFor, Snapshot};
+
+use crate::icon::Icon;
+use crate::windows::{self, Panel};
+use crate::{act, lock, quit};
+
+const AMOUNTS: [u32; 6] = [150, 250, 350, 500, 750, 1000];
+const DURATIONS: [PauseFor; 4] = [
+    PauseFor::OneHour,
+    PauseFor::TwoHours,
+    PauseFor::Tomorrow,
+    PauseFor::Forever,
+];
+/// Where "Pause" or "Resume" sits in the menu.
+const PAUSE_POSITION: usize = 7;
+
+pub struct Tray {
+    icon: TrayIcon,
+    menu: Menu<Wry>,
+    amount: MenuItem<Wry>,
+    status: MenuItem<Wry>,
+    open: MenuItem<Wry>,
+    log: MenuItem<Wry>,
+    log_other: Submenu<Wry>,
+    amounts: Vec<(u32, MenuItem<Wry>)>,
+    snooze: MenuItem<Wry>,
+    pause: Submenu<Wry>,
+    durations: Vec<(PauseFor, MenuItem<Wry>)>,
+    resume: MenuItem<Wry>,
+    history: MenuItem<Wry>,
+    settings: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+    shown: Mutex<Shown>,
+}
+
+/// What the system shows now, to change the icon and swap items only when needed.
+struct Shown {
+    icon: Icon,
+    paused: bool,
+}
+
+impl Tray {
+    /// Texts stay empty until the first `update`.
+    pub fn create(app: &AppHandle) -> tauri::Result<Self> {
+        let item = |id: &str| MenuItem::with_id(app, id, "", true, None::<&str>);
+        let amounts = AMOUNTS
+            .iter()
+            .map(|ml| Ok((*ml, item(&format!("log:{ml}"))?)))
+            .collect::<tauri::Result<Vec<_>>>()?;
+        let durations = DURATIONS
+            .iter()
+            .map(|duration| Ok((*duration, item(&format!("pause:{}", duration.as_str()))?)))
+            .collect::<tauri::Result<Vec<_>>>()?;
+
+        let amount = item("open")?;
+        let status = MenuItem::with_id(app, "status", "", false, None::<&str>)?;
+        let open = item("open")?;
+        let log = item("log")?;
+        let log_other = Submenu::with_id_and_items(app, "log-other", "", true, &refs(&amounts))?;
+        let snooze = item("snooze")?;
+        let pause = Submenu::with_id_and_items(app, "pause", "", true, &refs(&durations))?;
+        let resume = item("resume")?;
+        let history = item("history")?;
+        let settings = item("settings")?;
+        let quit = item("quit")?;
+        let menu = Menu::with_items(
+            app,
+            &[
+                &amount,
+                &status,
+                &PredefinedMenuItem::separator(app)?,
+                &open,
+                &log,
+                &log_other,
+                &snooze,
+                &pause,
+                &PredefinedMenuItem::separator(app)?,
+                &history,
+                &settings,
+                &quit,
+            ],
+        )?;
+
+        let shown = Shown {
+            icon: Icon::Water(0),
+            paused: false,
+        };
+        let icon = TrayIconBuilder::with_id("main")
+            .icon_templated(shown.icon.image())
+            .tooltip("Wavy")
+            .menu(&menu)
+            .show_menu_on_left_click(cfg!(target_os = "linux"))
+            .on_menu_event(on_menu)
+            .on_tray_icon_event(|tray, event| on_click(tray.app_handle(), &event))
+            .build(app)?;
+
+        Ok(Self {
+            icon,
+            menu,
+            amount,
+            status,
+            open,
+            log,
+            log_other,
+            amounts,
+            snooze,
+            pause,
+            durations,
+            resume,
+            history,
+            settings,
+            quit,
+            shown: Mutex::new(shown),
+        })
+    }
+
+    /// Where the icon is. Linux never says.
+    pub fn rect(&self) -> Option<Rect> {
+        self.icon.rect().ok().flatten()
+    }
+
+    /// Call on the main thread, which owns the menu.
+    pub fn update(&self, snapshot: &Snapshot) -> tauri::Result<()> {
+        let locale = snapshot.locale;
+        let say = |key: &str| text(locale, key, &[]);
+        let ml = |key: &str, ml: u32| text(locale, key, &[("amount", &number(locale, ml))]);
+        let minutes = snapshot.snooze_min.to_string();
+
+        self.amount.set_text(amount_line(snapshot))?;
+        self.status
+            .set_text(status_line(snapshot, &TimeZone::system()))?;
+        self.open.set_text(say("menu.open"))?;
+        self.log.set_text(ml("menu.log", snapshot.quick_ml))?;
+        self.log_other.set_text(say("menu.logOther"))?;
+        for (amount, item) in &self.amounts {
+            item.set_text(ml("menu.amount", *amount))?;
+        }
+        self.snooze
+            .set_text(text(locale, "menu.snooze", &[("minutes", &minutes)]))?;
+        self.pause.set_text(say("menu.pause"))?;
+        for (duration, item) in &self.durations {
+            item.set_text(say(&format!("menu.pause.{}", duration.as_str())))?;
+        }
+        self.resume.set_text(say("menu.resume"))?;
+        self.history.set_text(say("menu.history"))?;
+        self.settings.set_text(say("menu.settings"))?;
+        self.quit.set_text(say("menu.quit"))?;
+
+        let reminds = snapshot.mode == Mode::Active;
+        self.snooze.set_enabled(reminds)?;
+        self.pause.set_enabled(reminds)?;
+
+        let mut shown = lock(&self.shown);
+        let paused = snapshot.paused.is_some();
+        if paused != shown.paused {
+            let (old, new): (&dyn IsMenuItem<Wry>, &dyn IsMenuItem<Wry>) = if paused {
+                (&self.pause, &self.resume)
+            } else {
+                (&self.resume, &self.pause)
+            };
+            self.menu.remove(old)?;
+            self.menu.insert(new, PAUSE_POSITION)?;
+            shown.paused = paused;
+        }
+        let icon = Icon::of(snapshot);
+        if icon != shown.icon {
+            self.icon.set_icon_templated(Some(icon.image()))?;
+            shown.icon = icon;
+        }
+        Ok(())
+    }
+}
+
+fn refs<T>(items: &[(T, MenuItem<Wry>)]) -> Vec<&dyn IsMenuItem<Wry>> {
+    items
+        .iter()
+        .map(|(_, item)| item as &dyn IsMenuItem<Wry>)
+        .collect()
+}
+
+fn on_menu(app: &AppHandle, event: MenuEvent) {
+    let id = event.id().as_ref();
+    match id {
+        "open" => windows::show_widget(app),
+        "log" => act(app, |engine| engine.add_quick(None)),
+        "snooze" => act(app, |engine| engine.snooze(None)),
+        "resume" => act(app, |engine| engine.pause(PauseFor::Off)),
+        "history" => windows::show_panel(app, Panel::History),
+        "settings" => windows::show_panel(app, Panel::Settings),
+        "quit" => quit(app),
+        _ => {
+            if let Some(ml) = id.strip_prefix("log:").and_then(|ml| ml.parse().ok()) {
+                act(app, move |engine| engine.add_entry(water(ml)));
+            } else if let Some(Ok(duration)) = id.strip_prefix("pause:").map(str::parse) {
+                act(app, move |engine| engine.pause(duration));
+            }
+        }
+    }
+}
+
+fn water(ml: u32) -> NewEntry {
+    NewEntry {
+        id: uuid::Uuid::new_v4().to_string(),
+        kind: Kind::Water,
+        ml,
+        label: None,
+        occurred_ms: None,
+    }
+}
+
+fn on_click(app: &AppHandle, event: &TrayIconEvent) {
+    if let TrayIconEvent::Click {
+        button: MouseButton::Left,
+        button_state,
+        ..
+    } = event
+    {
+        match button_state {
+            MouseButtonState::Down => windows::icon_pressed(app),
+            MouseButtonState::Up => windows::icon_released(app),
+        }
+    }
+}
+
+/// Sends a snapshot to the menu, from any thread.
+pub fn refresh(app: &AppHandle, snapshot: &Snapshot) {
+    let handle = app.clone();
+    let snapshot = snapshot.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.try_state::<Tray>()
+            && tray.update(&snapshot).is_err()
+        {
+            tracing::warn!("the tray menu could not be updated");
+        }
+    });
+}
+
+fn amount_line(snapshot: &Snapshot) -> String {
+    let locale = snapshot.locale;
+    let amount = number(locale, snapshot.pure_ml);
+    match (snapshot.mode, snapshot.goal_ml) {
+        (Mode::Active, Some(goal)) => text(
+            locale,
+            "menu.amountOfGoal",
+            &[("amount", &amount), ("goal", &number(locale, goal))],
+        ),
+        _ => text(locale, "menu.amount", &[("amount", &amount)]),
+    }
+}
+
+fn status_line(snapshot: &Snapshot, zone: &TimeZone) -> String {
+    let locale = snapshot.locale;
+    let next = snapshot.next_ms;
+    match (snapshot.mode, snapshot.paused, snapshot.hold) {
+        (Mode::Passive, ..) => text(locale, "menu.passive", &[]),
+        (Mode::NoGoal, ..) => text(locale, "menu.noGoal", &[]),
+        (_, Some(paused), _) => timed(
+            locale,
+            zone,
+            paused.until_ms,
+            "menu.pausedUntil",
+            "menu.paused",
+        ),
+        (_, _, Some(Hold::GoalMet)) => text(locale, "menu.goalMet", &[]),
+        (_, _, Some(Hold::Asleep)) => timed(locale, zone, next, "menu.asleepNext", "menu.asleep"),
+        _ => timed(locale, zone, next, "menu.next", "menu.noNext"),
+    }
+}
+
+/// The text with a 24-hour time, or the plain one when there is no time to show.
+fn timed(locale: Locale, zone: &TimeZone, at: Option<Ms>, with: &str, without: &str) -> String {
+    match at.and_then(|ms| Timestamp::from_millisecond(ms).ok()) {
+        Some(at) => {
+            let time = at.to_zoned_datetime(zone.clone()).strftime("%H:%M");
+            text(locale, with, &[("time", &time.to_string())])
+        }
+        None => text(locale, without, &[]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wavy_core::Paused;
+
+    use super::*;
+    use crate::test_snapshot;
+
+    /// 2026-12-30 21:00 UTC.
+    const AT: Ms = 1_798_664_400_000;
+
+    fn sao_paulo() -> TimeZone {
+        TimeZone::fixed(jiff::tz::offset(-3))
+    }
+
+    #[test]
+    fn lines_follow_the_language_and_the_system_zone() {
+        let mut snapshot = Snapshot {
+            pure_ml: 1000,
+            goal_ml: Some(2000),
+            next_ms: Some(AT),
+            ..test_snapshot()
+        };
+        assert_eq!(amount_line(&snapshot), "1.000 de 2.000 ml");
+        assert_eq!(
+            status_line(&snapshot, &sao_paulo()),
+            "Próximo lembrete às 18:00"
+        );
+        snapshot.locale = Locale::En;
+        assert_eq!(amount_line(&snapshot), "1,000 of 2,000 ml");
+        assert_eq!(
+            status_line(&snapshot, &TimeZone::UTC),
+            "Next reminder at 21:00"
+        );
+    }
+
+    #[test]
+    fn a_passive_diary_never_shows_a_goal_or_a_reminder() {
+        let snapshot = Snapshot {
+            mode: Mode::Passive,
+            pure_ml: 500,
+            goal_ml: Some(2000),
+            next_ms: Some(AT),
+            ..test_snapshot()
+        };
+        assert_eq!(amount_line(&snapshot), "500 ml");
+        assert_eq!(
+            status_line(&snapshot, &sao_paulo()),
+            "Só diário, sem lembretes"
+        );
+    }
+
+    #[test]
+    fn a_pause_wins_over_the_next_reminder() {
+        let mut snapshot = Snapshot {
+            paused: Some(Paused { until_ms: Some(AT) }),
+            hold: Some(Hold::Paused),
+            next_ms: Some(AT + 3_600_000),
+            ..test_snapshot()
+        };
+        assert_eq!(status_line(&snapshot, &sao_paulo()), "Pausado até 18:00");
+        snapshot.paused = Some(Paused { until_ms: None });
+        assert_eq!(status_line(&snapshot, &sao_paulo()), "Pausado");
+    }
+
+    #[test]
+    fn every_catalogue_has_every_system_text() {
+        let parse = |json: &str| -> std::collections::BTreeMap<String, String> {
+            serde_json::from_str(json).unwrap()
+        };
+        let en = parse(include_str!("../../locales/en/system.json"));
+        let pt = parse(include_str!("../../locales/pt-BR/system.json"));
+        assert!(en.keys().eq(pt.keys()));
+        let parameters = |text: &str| -> Vec<String> {
+            let mut found: Vec<_> = text
+                .split('{')
+                .skip(1)
+                .filter_map(|rest| rest.split_once('}').map(|(name, _)| name.to_owned()))
+                .collect();
+            found.sort();
+            found
+        };
+        for (key, text) in &en {
+            assert!(!text.is_empty() && !pt[key].is_empty(), "{key}");
+            assert_eq!(parameters(text), parameters(&pt[key]), "{key}");
+        }
+        for duration in DURATIONS {
+            assert!(en.contains_key(&format!("menu.pause.{}", duration.as_str())));
+        }
+        for panel in [Panel::Onboarding, Panel::History, Panel::Settings] {
+            assert!(en.contains_key(&format!("window.{}", panel.as_str())));
+        }
+    }
+}

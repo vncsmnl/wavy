@@ -14,11 +14,28 @@ name = "wavy_lib"
 tauri-build = "2"
 
 [dependencies]
+auto-launch = "0.6.1"
+jiff.workspace = true
 serde.workspace = true
-tauri = { version = "2.13.1", features = ["tray-icon"] }
+serde_json.workspace = true
+sys-locale = "0.3.2"
+tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-single-instance = "2.5.5"
 tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+uuid = { version = "1", features = ["v4"] }
 wavy-core.workspace = true
 wavy-engine.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+notify-rust = "4.19"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6", default-features = false, features = ["default-rt"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+notify-rust = { version = "4.19", features = ["preview-macos-un"] }
 
 [lints]
 workspace = true

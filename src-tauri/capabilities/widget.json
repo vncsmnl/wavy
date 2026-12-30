@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "widget",
+  "description": "Log, undo, snooze and pause. No settings, files or deletion of everything",
+  "windows": ["widget"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-snapshot",
+    "allow-add-entry",
+    "allow-delete-entry",
+    "allow-snooze",
+    "allow-pause",
+    "allow-open-panel",
+    "allow-resize-widget",
+    "allow-close-window"
+  ]
+}

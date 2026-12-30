@@ -1,0 +1,33 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel",
+  "description": "Onboarding, history and settings",
+  "windows": ["panel"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-snapshot",
+    "allow-add-entry",
+    "allow-edit-entry",
+    "allow-delete-entry",
+    "allow-get-settings",
+    "allow-save-preferences",
+    "allow-set-autostart",
+    "allow-save-goal",
+    "allow-evaluate-profile",
+    "allow-save-profile",
+    "allow-get-history",
+    "allow-snooze",
+    "allow-pause",
+    "allow-request-notifications",
+    "allow-test-notification",
+    "allow-export-data",
+    "allow-backup-now",
+    "allow-preview-import",
+    "allow-apply-import",
+    "allow-erase-all",
+    "allow-open-panel",
+    "allow-close-window",
+    "allow-quit"
+  ]
+}

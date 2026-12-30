@@ -1,39 +1,294 @@
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{App, RunEvent};
+//! Wavy's shell: tray, windows, notifications and commands around `wavy_engine`.
 
-/// Runs Wavy until the user quits from the tray menu.
-pub fn run() {
-    tauri::Builder::default()
-        .setup(|app| Ok(create_tray(app)?))
-        .build(tauri::generate_context!())
-        .expect("failed to start Wavy")
-        .run(|_app, event| {
-            // Without a code, the request comes from the last window closing, not from Quit.
-            if let RunEvent::ExitRequested {
-                code: None, api, ..
-            } = event
-            {
-                api.prevent_exit();
-            }
-        });
+mod commands;
+mod icon;
+mod logging;
+mod platform;
+mod reminders;
+mod tray;
+mod windows;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use tauri::async_runtime::spawn_blocking;
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use wavy_core::i18n::{resolve_locale, text};
+use wavy_core::{ErrorCode, Language, Locale, Snapshot};
+use wavy_engine::{Config, Engine, Scheduler, SystemClock};
+
+use crate::logging::Log;
+use crate::platform::autostart;
+use crate::reminders::Reminders;
+use crate::tray::Tray;
+use crate::windows::{Panel, Windows};
+
+/// Exists once the database is open.
+struct Shell {
+    engine: Arc<Engine>,
+    reminders: Arc<Reminders>,
+    scheduler: Mutex<Option<Scheduler>>,
+    log: Option<Log>,
+    onboarded: AtomicBool,
+    locale: Mutex<Locale>,
 }
 
-fn create_tray(app: &mut App) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+/// Runs Wavy until the user quits.
+pub fn run() {
+    let app = tauri::Builder::default()
+        // First, so a second launch stops before it touches anything.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| open(app)))
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::get_snapshot,
+            commands::add_entry,
+            commands::edit_entry,
+            commands::delete_entry,
+            commands::get_settings,
+            commands::save_preferences,
+            commands::set_autostart,
+            commands::save_goal,
+            commands::evaluate_profile,
+            commands::save_profile,
+            commands::get_history,
+            commands::snooze,
+            commands::pause,
+            commands::request_notifications,
+            commands::test_notification,
+            commands::export_data,
+            commands::backup_now,
+            commands::preview_import,
+            commands::apply_import,
+            commands::erase_all,
+            commands::open_panel,
+            commands::resize_widget,
+            commands::close_window,
+            commands::quit,
+        ])
+        .on_window_event(windows::on_event)
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            start(app.handle())?;
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+    // No event loop means no window to explain it in, for example without a display on Linux.
+    let app = match app {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("Wavy could not start: {error}");
+            std::process::exit(1);
+        }
+    };
+    app.run(|_app, event| match event {
+        // Without a code, the request comes from the last window closing, not from Quit.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        // Opening the app again on macOS does not start a second process.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => open(_app),
+        _ => {}
+    });
+}
 
-    let quit = MenuItem::with_id(app, "quit", "Quit Wavy", true, None::<&str>)?;
-    let mut tray = TrayIconBuilder::with_id("main")
-        .menu(&Menu::with_items(app, &[&quit])?)
-        .on_menu_event(|app, event| {
-            if event.id() == "quit" {
-                app.exit(0);
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+fn start(app: &AppHandle) -> tauri::Result<()> {
+    app.manage(Windows::default());
+    let folder = data_folder(app)?;
+    create_private(&folder);
+    let log = Log::open(&folder.join("logs")).ok();
+    if let Some(log) = &log {
+        log.install();
     }
-    tray.build(app)?;
+
+    let system_languages: Vec<String> = sys_locale::get_locales().collect();
+    let locale = resolve_locale(Language::System, &system_languages);
+    let reminders = Arc::new(Reminders::new(app));
+    let handle = app.clone();
+    let opened = Engine::open(
+        Config {
+            data_dir: folder,
+            system_languages,
+        },
+        Arc::new(SystemClock),
+        reminders.clone(),
+        Arc::new(move |snapshot| publish(&handle, snapshot)),
+    )
+    .and_then(|engine| Ok((engine.snapshot()?, Arc::new(engine))));
+    let (snapshot, engine) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            explain_and_exit(app, locale, error);
+            return Ok(());
+        }
+    };
+
+    app.manage(Shell {
+        engine: engine.clone(),
+        reminders,
+        scheduler: Mutex::new(None),
+        log,
+        onboarded: AtomicBool::new(snapshot.onboarded),
+        locale: Mutex::new(snapshot.locale),
+    });
+    // Without a tray, a second launch still opens the widget.
+    match Tray::create(app) {
+        Ok(tray) => {
+            app.manage(tray);
+            tray::refresh(app, &snapshot);
+        }
+        Err(_) => tracing::error!("the tray icon could not be created"),
+    }
+    *lock(&app.state::<Shell>().scheduler) = Some(Scheduler::start(engine));
+    tracing::info!(version = %app.package_info().version, "started");
+
+    if !started_by_system() {
+        open(app);
+    }
     Ok(())
+}
+
+/// What a launch by the user shows.
+fn open(app: &AppHandle) {
+    // Missing only while an error message about the database is on screen.
+    let Some(shell) = app.try_state::<Shell>() else {
+        return;
+    };
+    if shell.onboarded.load(Ordering::Relaxed) {
+        windows::show_widget(app);
+    } else {
+        windows::show_panel(app, Panel::Onboarding);
+    }
+}
+
+fn started_by_system() -> bool {
+    std::env::args().any(|argument| argument == autostart::FLAG)
+        // macOS cannot pass the argument. A widget at every login would be worse than a click on
+        // the icon after a start by hand.
+        || (cfg!(target_os = "macos") && autostart::is_enabled())
+}
+
+/// Runs after every commit, on the thread that made it.
+fn publish(app: &AppHandle, snapshot: &Snapshot) {
+    let Some(shell) = app.try_state::<Shell>() else {
+        return;
+    };
+    let was_onboarded = shell.onboarded.swap(snapshot.onboarded, Ordering::Relaxed);
+    // Only here, never at start: repeating it would undo a choice made in the system's settings.
+    // A development build must not register itself.
+    if snapshot.onboarded && !was_onboarded && !cfg!(debug_assertions) {
+        autostart::set(true);
+    }
+    let old_locale = std::mem::replace(&mut *lock(&shell.locale), snapshot.locale);
+    if old_locale != snapshot.locale {
+        windows::retitle_panel(app, snapshot.locale);
+    }
+    tray::refresh(app, snapshot);
+    let _ = app.emit("wavy://changed", snapshot);
+}
+
+/// Runs a menu or notification action. A failure opens the widget, because nothing else on
+/// screen would show it.
+fn act(
+    app: &AppHandle,
+    work: impl FnOnce(&Engine) -> wavy_engine::Result<Snapshot> + Send + 'static,
+) {
+    let app = app.clone();
+    spawn_blocking(move || {
+        if let Err(error) = work(&app.state::<Shell>().engine) {
+            tracing::warn!(?error, "an action outside the windows failed");
+            let _ = app.emit("wavy://fault", error);
+            windows::show_widget(&app);
+        }
+    });
+}
+
+/// Stops the reminders, then the process. The wait happens off the main thread, because a
+/// reminder being shown may need it.
+fn quit(app: &AppHandle) {
+    let app = app.clone();
+    spawn_blocking(move || {
+        let scheduler = app
+            .try_state::<Shell>()
+            .and_then(|shell| lock(&shell.scheduler).take());
+        drop(scheduler);
+        tracing::info!("stopped");
+        app.exit(0);
+    });
+}
+
+fn explain_and_exit(app: &AppHandle, locale: Locale, error: ErrorCode) {
+    tracing::error!(?error, "the database could not be opened");
+    let key = match error {
+        ErrorCode::NewerSchema => "startup.newerSchema",
+        _ => "startup.failed",
+    };
+    let handle = app.clone();
+    app.dialog()
+        .message(text(locale, key, &[]))
+        .title("Wavy")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| handle.exit(1));
+}
+
+fn locale(app: &AppHandle) -> Locale {
+    *lock(&app.state::<Shell>().locale)
+}
+
+/// Whether the user can see the tray icon.
+fn tray_is_visible(app: &AppHandle) -> bool {
+    #[cfg(target_os = "linux")]
+    if !tauri::async_runtime::block_on(platform::tray_host::is_present()) {
+        return false;
+    }
+    app.try_state::<Tray>().is_some()
+}
+
+/// Local, not roaming: a database must not travel between computers while it is open.
+fn data_folder(app: &AppHandle) -> tauri::Result<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(folder) = std::env::var_os("WAVY_DATA_DIR") {
+        return Ok(folder.into());
+    }
+    app.path().app_local_data_dir()
+}
+
+/// The log is created before the engine runs, so the folder must be private from the start. A
+/// failure shows up right after, when the engine opens the database.
+fn create_private(folder: &Path) {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let _ = builder.create(folder);
+}
+
+/// The guarded values are plain data, so a panic elsewhere cannot leave them half written.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+fn test_snapshot() -> Snapshot {
+    Snapshot {
+        day: jiff::civil::date(2026, 12, 30),
+        pure_ml: 0,
+        other_ml: 0,
+        goal_ml: Some(2000),
+        mode: wavy_core::Mode::Active,
+        hold: None,
+        next_ms: None,
+        paused: None,
+        level: 3,
+        ignored: 0,
+        message_id: String::new(),
+        open_notice_id: None,
+        quick_ml: 250,
+        snooze_min: 10,
+        onboarded: true,
+        locale: Locale::PtBr,
+    }
 }
