@@ -166,10 +166,10 @@ mod toast {
             let setting = ToastNotificationManager::CreateToastNotifierWithId(&id)
                 .and_then(|notifier| notifier.Setting());
             match setting {
-                Ok(NotificationSetting::Enabled) => Permission::Granted,
-                Ok(_) => Permission::Denied,
-                // Windows does not know the app before its first toast.
-                Err(_) => Permission::Unknown,
+                Ok(setting) if setting != NotificationSetting::Enabled => Permission::Denied,
+                // The lookup fails before the first toast of a new install, when nothing can have
+                // been blocked yet.
+                _ => Permission::Granted,
             }
         }
 
