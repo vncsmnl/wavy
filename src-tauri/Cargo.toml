@@ -1,0 +1,24 @@
+[package]
+name = "wavy"
+description = "A tray app that reminds you to drink water, with attitude"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wavy_lib"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+serde.workspace = true
+tauri = { version = "2.13.1", features = ["tray-icon"] }
+tracing.workspace = true
+wavy-core.workspace = true
+wavy-engine.workspace = true
+
+[lints]
+workspace = true

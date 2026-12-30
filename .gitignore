@@ -1,0 +1,16 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+__pycache__/
+*.db
+*.db-wal
+*.db-shm
+
+# Internal planning notes, not part of the public project
+.impeccable/
+PROMPT.md
+PRODUCT.md
+docs/PROMPT.original.md
+docs/analysis/
+docs/ui/
