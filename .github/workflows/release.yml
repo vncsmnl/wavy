@@ -68,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - run: docker build -t wavy-build packaging/linux
+      - run: docker build -t wavy-build -f packaging/linux/Containerfile packaging/linux
       # Debian 12 is the oldest supported base, so the packages also run on newer systems.
       - run: >
           docker run --rm -v "$PWD:/work" wavy-build
