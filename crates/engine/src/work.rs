@@ -391,7 +391,7 @@ impl<'a> Work<'a> {
             message_id: row.notice.message_id,
             quick_ml: preferences.quick_ml,
             snooze_min: preferences.snooze_min,
-            can_snooze: row.notice.kind == NoticeKind::Normal,
+            can_snooze: row.notice.kind != NoticeKind::Snooze,
             sound: preferences.sound,
         }))
     }

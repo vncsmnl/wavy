@@ -561,9 +561,20 @@ fn snooze(work: &mut Work, notice_id: Option<&str>) -> Result<()> {
         None => open,
         Some(id) => match open.filter(|open| open.notice.id == id) {
             Some(open) => Some(open),
-            // A second press, or an old notification: that reminder was already settled.
-            None if storage::notice(work.conn, id)?.is_some() => return Ok(()),
-            None => return Err(ErrorCode::NotFound),
+            None => {
+                let row = storage::notice(work.conn, id)?.ok_or(ErrorCode::NotFound)?;
+                // Tests have no deadline and are excluded from open_notice.
+                if row.notice.kind == NoticeKind::Test
+                    && row.notice.response.is_none()
+                    && matches!(
+                        row.notice.status,
+                        NoticeStatus::Reserved | NoticeStatus::Accepted
+                    )
+                {
+                    return work.answer(id, NoticeResponse::Snoozed);
+                }
+                return Ok(());
+            }
         },
     };
     let delay = i64::from(work.preferences()?.snooze_min) * MINUTE_MS;

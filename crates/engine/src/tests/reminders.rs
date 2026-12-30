@@ -513,6 +513,21 @@ fn changing_the_schedule_cancels_but_changing_the_sound_does_not() {
 }
 
 #[test]
+fn snoozing_a_test_dismisses_it_without_logging_water_or_rescheduling() {
+    let rig = Rig::ready("2026-12-30 09:00");
+    let before = rig.snapshot();
+    let notice = rig.engine.test_notification().unwrap();
+    assert!(rig.notifier.last().can_snooze);
+
+    let after = rig.engine.snooze(Some(&notice.id)).unwrap();
+    assert_eq!(after.pure_ml, 0);
+    assert_eq!(rig.notices()[0].response, Some(NoticeResponse::Snoozed));
+    assert!(dismissed(&rig, &notice.id));
+    assert_eq!(after.next_ms, before.next_ms);
+    assert_eq!(rig.next(), before.next_ms);
+}
+
+#[test]
 fn a_test_changes_neither_tone_nor_schedule() {
     let rig = Rig::ready("2026-12-30 05:00");
     let before = rig.snapshot();
