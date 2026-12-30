@@ -484,7 +484,10 @@ pub fn open_panel(app: &AppHandle, panel: Panel) -> tauri::Result<()> {
         // Shown once the background is set: only the window knows the system's appearance.
         .visible(false)
         .build()?;
-    paint_panel(&window, crate::theme(app))?;
+    // Only cosmetic, so it must never leave the panel hidden.
+    if paint_panel(&window, crate::theme(app)).is_err() {
+        tracing::warn!("the panel background could not be set");
+    }
     window.show()?;
     window.set_focus()
 }
