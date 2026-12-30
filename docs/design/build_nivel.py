@@ -196,7 +196,7 @@ native("Notificação", 620, t("Wavy", 13, 600), gap(4), t("O copo tirou férias
 
 # ================================================================= theme
 # Colours become variables of one collection with a Dark (default) and a Light mode, named as the tokens of src/styles/base.css.
-# The last six are design-only roles without a token there.
+# scrim has no light value in the light palette; canvas, native-*, on-accent and month-met-txt are design-only roles.
 THEME = {"bg-tile": ("#1B1B1D", "#FFFFFF"), "bg-el": ("#2C2C2F", "#ECECF0"), "bg-el-hover": ("#36363A", "#E0E0E5"), "line": ("#303033", "#D9D9DE"), "txt": ("#F5F5F7", "#1D1D1F"), "sec": ("#A1A1A6", "#5F5F66"),
          "blue": ("#0071E3", "#0071E3"), "blue-hover": ("#147CE5", "#0064C8"), "link": ("#4DA3FF", "#0062C4"), "w1": ("#1D6A99", "#8CCBEE"), "w2": ("#1C4058", "#C3E3F6"), "w1-paused": ("#3A3A3D", "#CFCFD5"), "w2-paused": ("#2A2A2D", "#E4E4E8"),
          "water-btn-bg": ("#F5F5F7", "#FFFFFF"), "water-btn-txt": ("#0B4F78", "#0B4F78"), "orange": ("#FF9F0A", "#A85400"), "switch-on": ("#248A3D", "#248A3D"), "switch-off": ("#636367", "#85858B"),
