@@ -1,5 +1,6 @@
 //! Races, callbacks and the loop thread.
 
+use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
@@ -7,42 +8,136 @@ use std::time::Duration;
 use wavy_core::{NoticeResponse, NoticeStatus, PauseFor};
 
 use super::*;
-use crate::Scheduler;
+use crate::{Scheduler, storage};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// Slots of every reserved reminder, oldest first.
+fn slots(rig: &Rig) -> Vec<Timestamp> {
+    let conn = rusqlite::Connection::open(rig.database()).unwrap();
+    let rows = storage::read_all(&conn).unwrap().notices;
+    rows.iter().map(|row| row.slot.parse().unwrap()).collect()
+}
+
 #[test]
-fn ticks_and_entries_together_never_repeat_a_slot() {
+fn two_ticks_on_the_same_slot_show_exactly_one_reminder() {
     let rig = Rig::ready("2026-12-01 07:00");
+    let zone = rig.clock.now().time_zone().clone();
+    let mut expected = Vec::new();
+    // 25 days of 8 real points.
     for round in 0..200 {
-        // A new slot each round: 25 days of 8 points.
         let slot = ms("2026-12-01 08:00") + (round / 8 * 24 + round % 8 * 2) * 60 * MINUTE;
-        let now = Timestamp::from_millisecond(slot).unwrap();
-        rig.clock
-            .set(now.to_zoned_datetime(at("2026-12-30 08:00").time_zone().clone()));
-        rig.snapshot();
-        rig.sql(&format!("UPDATE schedule SET due_ms = {slot}"));
+        let slot = Timestamp::from_millisecond(slot).unwrap();
+        let before = slot - jiff::SignedDuration::from_secs(30);
+        rig.clock.set(before.to_zoned_datetime(zone.clone()));
+        assert_eq!(rig.next(), Some(slot.as_millisecond()), "{slot}");
+        rig.clock.set(slot.to_zoned_datetime(zone.clone()));
+        let start = Barrier::new(2);
         std::thread::scope(|scope| {
-            scope.spawn(|| rig.engine.tick().unwrap());
-            scope.spawn(|| rig.engine.tick().unwrap());
-            scope.spawn(|| rig.log(1));
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    start.wait();
+                    rig.engine.tick().unwrap();
+                });
+            }
         });
+        expected.push(slot);
+        assert_eq!(rig.notifier.count(), expected.len(), "{slot}");
     }
-    let (from, to) = (at("2026-12-01 12:00").date(), at("2026-12-25 12:00").date());
-    let history = rig.engine.history(from, to).unwrap();
-    assert_eq!(history.entries.len(), 200);
-    let notices = history.notices;
-    let mut times: Vec<_> = notices.iter().map(|notice| notice.attempted_ms).collect();
-    times.sort_unstable();
-    times.dedup();
-    assert_eq!(times.len(), notices.len(), "one reminder per slot");
-    assert_eq!(rig.notifier.count(), notices.len(), "each shown once");
-    assert!(!notices.is_empty());
-    assert!(
-        notices
-            .iter()
-            .all(|notice| notice.status == NoticeStatus::Accepted)
+    assert_eq!(slots(&rig), expected);
+}
+
+#[test]
+fn an_entry_and_a_tick_at_the_same_instant_agree() {
+    for _ in 0..25 {
+        let rig = Rig::ready("2026-12-30 07:00");
+        rig.run_until("2026-12-30 07:59:59");
+        rig.jump("2026-12-30 08:00");
+        let start = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                rig.engine.tick().unwrap();
+            });
+            scope.spawn(|| {
+                start.wait();
+                rig.log(250);
+            });
+        });
+        // Whoever came first, the entry answered the point and the next one is the same.
+        let notices = rig.notices();
+        assert!(notices.len() <= 1 && rig.notifier.count() <= notices.len());
+        for notice in notices {
+            assert_eq!(notice.response, Some(NoticeResponse::Logged));
+        }
+        assert_eq!(rig.snapshot().open_notice_id, None);
+        assert_eq!(rig.next(), Some(ms("2026-12-30 10:00")));
+    }
+}
+
+#[test]
+fn an_entry_just_before_the_tick_leaves_nothing_to_show() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 07:59:59");
+    rig.jump("2026-12-30 08:00");
+    rig.log(250);
+    rig.engine.tick().unwrap();
+    assert!(slots(&rig).is_empty());
+    assert_eq!(rig.next(), Some(ms("2026-12-30 10:00")));
+}
+
+#[test]
+fn a_pause_between_the_reservation_and_the_show_wins() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 07:59:30");
+    let target: Arc<Mutex<Option<Arc<Engine>>>> = Arc::default();
+    let inside = target.clone();
+    let notifier = Arc::new(FakeNotifier::default());
+    let engine = Engine::open(
+        config(&rig.dir),
+        rig.clock.clone(),
+        notifier.clone(),
+        Arc::new(move |snapshot| {
+            let engine = lock(&inside).clone();
+            if let Some(engine) = engine.filter(|_| snapshot.open_notice_id.is_some()) {
+                engine.pause(PauseFor::Forever).unwrap();
+            }
+        }),
     );
+    let engine = Arc::new(engine.unwrap());
+    *lock(&target) = Some(engine.clone());
+    rig.jump("2026-12-30 08:00");
+    engine.tick().unwrap();
+    assert_eq!(notifier.count(), 0);
+    assert!(engine.snapshot().unwrap().paused.is_some());
+    let notice = &rig.notices()[0];
+    assert_eq!(notice.status, NoticeStatus::Unknown);
+    assert_eq!(notice.response, Some(NoticeResponse::Cancelled));
+    *lock(&target) = None;
+}
+
+#[test]
+fn no_import_can_be_prepared_while_erasing() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    let state = lock(&rig.engine.state);
+    std::thread::scope(|scope| {
+        let erase = scope.spawn(|| rig.engine.erase_all().unwrap());
+        // The erase waits for the state, and must already hold the place where imports are kept.
+        let start = std::time::Instant::now();
+        let mut held = 0;
+        while held < 20 && start.elapsed() < PATIENCE / 5 {
+            held = if rig.engine.pending_import.try_lock().is_err() {
+                held + 1
+            } else {
+                0
+            };
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(state);
+        erase.join().unwrap();
+        assert_eq!(held, 20);
+    });
+    assert!(rig.engine.pending_import.try_lock().is_ok());
 }
 
 #[test]

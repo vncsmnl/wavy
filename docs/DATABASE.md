@@ -21,7 +21,7 @@ Status: approved on 2026-12-30. SQLite through `rusqlite` 0.43 (`bundled`, `back
 | `goal` | `id`, `effective_day`, `method` manual/efsa2010-v1/off, `pure_ml?`, `total_ml?`, `food_ml?`, `drinks_ml?`, `created_ms` |
 | `entry` | `id`, `kind` water/other, `label?`, `ml` > 0, `occurred_ms`, `zone`, `offset_min`, `day`, `live`, `created_ms`, `updated_ms` |
 | `notice` | `id`, `slot` unique, `kind` normal/snooze/test, `goal_id?` → goal, `day`, `level`, `message_id`, `status` reserved/accepted/failed/unknown, `response?` logged/snoozed/ignored/cancelled, `attempted_ms`, `deadline_ms?`, `resolved_ms?` |
-| `schedule` (one row) | `id=1`, `due_ms?`, `due_kind`, `day`, `level`, `ignored` 0–4, `last_seen_ms` |
+| `schedule` (one row) | `id=1`, `due_ms?`, `due_kind`, `day`, `level`, `ignored` 0–4 |
 
 Indexes: `entry(day)`, `entry(occurred_ms)`, `notice(day)`, `notice(attempted_ms)`, `goal(effective_day, created_ms)`.
 

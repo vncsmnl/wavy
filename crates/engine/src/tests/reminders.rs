@@ -536,3 +536,46 @@ fn the_last_three_messages_are_not_repeated() {
         assert!(!four[..3].contains(&four[3]), "{four:?}");
     }
 }
+
+#[test]
+fn a_brief_restart_at_a_due_point_still_reminds() {
+    // The stored schedule is an hour old in every case. Only lateness decides.
+    for (time, shown) in [("08:00:00", 1), ("08:01:00", 1), ("08:01:01", 0)] {
+        let rig = Rig::ready("2026-12-30 07:00");
+        rig.run_until("2026-12-30 07:59:58");
+        rig.jump(&format!("2026-12-30 {time}"));
+        let again = rig.restart();
+        again.engine.tick().unwrap();
+        assert_eq!(again.notifier.count(), shown, "{time}");
+        assert_eq!(again.next(), Some(ms("2026-12-30 10:00")), "{time}");
+    }
+}
+
+#[test]
+fn a_point_due_in_the_old_zone_is_dropped() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 07:59:59");
+    // One second later it is 09:00 in Noronha, which is not on the grid.
+    rig.clock
+        .set(at_zone("2026-12-30 09:00", "America/Noronha"));
+    rig.engine.tick().unwrap();
+    assert_eq!(rig.notifier.count(), 0);
+    let expected = at_zone("2026-12-30 10:00", "America/Noronha");
+    assert_eq!(rig.next(), Some(expected.timestamp().as_millisecond()));
+}
+
+#[test]
+fn a_clock_set_back_keeps_the_distance_between_reminders() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 08:00");
+    rig.jump("2026-12-30 07:57");
+    // The new grid has a point at 07:58, a minute of real time after the last reminder.
+    let earlier = hours(6 * 60 + 58, 22 * 60 + 58);
+    let after = rig.engine.save_preferences(earlier).unwrap();
+    assert_eq!(after.next_ms, Some(ms("2026-12-30 09:58")));
+
+    // A point that is already due meets the cooldown as well.
+    force_due(&rig);
+    rig.engine.tick().unwrap();
+    assert_eq!(rig.notifier.count(), 1);
+}

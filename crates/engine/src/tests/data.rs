@@ -359,3 +359,117 @@ fn erasing_leaves_an_empty_database_and_foreign_files() {
     rig.log(250);
     assert_eq!(rig.restart().snapshot().pure_ml, 250);
 }
+
+#[test]
+fn an_imported_estimate_must_match_its_profile() {
+    let rig = Rig::ready("2026-12-29 07:00");
+    let estimate = GoalInput::Efsa {
+        food_ml: 500,
+        drinks_ml: 300,
+    };
+    rig.engine.save_goal(estimate).unwrap();
+    let good = export(&rig, "good.json");
+    let last = good["goals"].as_array().unwrap().len() - 1;
+    for (figure, forged) in [("pureMl", 10_000), ("totalMl", 2600)] {
+        for day in ["2026-12-29", "2026-12-31"] {
+            let mut content = good.clone();
+            content["goals"][last]["effectiveDay"] = json!(day);
+            content["goals"][last][figure] = json!(forged);
+            assert_eq!(import(&rig, &content), Err(ErrorCode::InvalidBackup));
+        }
+    }
+    let mut incomplete = good.clone();
+    incomplete["profile"]["sex"] = json!(null);
+    assert_eq!(import(&rig, &incomplete), Err(ErrorCode::InvalidBackup));
+
+    // An estimate that is only history may come from an older profile.
+    rig.jump("2026-12-30 07:00");
+    rig.engine.save_goal(manual(1800)).unwrap();
+    let mut history = export(&rig, "history.json");
+    history["profile"]["sex"] = json!("f");
+    assert_eq!(import(&rig, &history).unwrap().goal_ml, Some(1800));
+}
+
+#[test]
+fn importing_settles_many_open_notices_without_touching_the_screen() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 08:01");
+    let mut content = export(&rig, "open.json");
+    for minute in 0..50 {
+        let mut copy = content["notices"][0].clone();
+        copy["id"] = json!(format!("copy-{minute}"));
+        copy["slot"] = json!(format!("2026-12-30T10:{minute:02}:00Z"));
+        content["notices"].as_array_mut().unwrap().push(copy);
+    }
+    let other = Rig::empty(rig.clock.now());
+    import(&other, &content).unwrap();
+    let notices = other.notices();
+    assert_eq!(notices.len(), 51);
+    let cancelled = Some(wavy_core::NoticeResponse::Cancelled);
+    assert!(notices.iter().all(|notice| notice.response == cancelled));
+    assert!(lock(&other.notifier.dismissed).is_empty());
+}
+
+#[test]
+fn an_old_notification_cannot_write_into_a_new_diary() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 08:00");
+    let id = rig.notifier.last().notice_id;
+    rig.engine.erase_all().unwrap();
+    let late = rig.engine.add_quick(Some(&id));
+    assert_eq!(late, Err(ErrorCode::NotFound));
+    assert_eq!(rig.snapshot().pure_ml, 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_failed_erase_keeps_the_diary_and_its_backups() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.log(250);
+    let backup = rig.engine.backup_now().unwrap();
+    // Shares reading and writing, but not deleting.
+    let holder = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(rig.database())
+        .unwrap();
+    assert!(rig.engine.erase_all().is_err());
+    assert!(backup.exists());
+    rig.log(250);
+    assert_eq!(rig.snapshot().pure_ml, 500);
+
+    drop(holder);
+    assert_eq!(rig.engine.erase_all().unwrap().pure_ml, 0);
+    assert!(!backup.exists());
+}
+
+#[test]
+fn without_a_database_every_call_fails_until_it_opens_again() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    // What an erase leaves when the new database cannot be opened.
+    drop(lock(&rig.engine.state).conn.take());
+    fs::write(rig.database(), "not a database".repeat(100)).unwrap();
+    assert_eq!(rig.engine.snapshot(), Err(ErrorCode::Storage));
+    assert_eq!(rig.engine.tick(), Err(ErrorCode::Storage));
+    assert_eq!(rig.engine.backup_now(), Err(ErrorCode::Storage));
+    assert!(backups(&rig).is_empty());
+
+    fs::remove_file(rig.database()).unwrap();
+    rig.log(250);
+    assert_eq!(rig.snapshot().pure_ml, 250);
+}
+
+#[test]
+fn looking_for_an_open_reminder_does_not_read_the_history() {
+    let rig = lived_in();
+    let plan: String = Connection::open(rig.database())
+        .unwrap()
+        .query_row(
+            &format!("EXPLAIN QUERY PLAN {}", storage::OPEN_NOTICE),
+            [],
+            |row| row.get("detail"),
+        )
+        .unwrap();
+    assert!(plan.contains("notice_open"), "{plan}");
+}

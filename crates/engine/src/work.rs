@@ -3,17 +3,18 @@
 use std::time::Duration;
 
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use rusqlite::Connection;
 use wavy_core::hydration::{self, MAX_ML_PER_HOUR};
 use wavy_core::schedule::{self, ANSWER_MIN, LATE_SECS};
 use wavy_core::tone::{self, Tone};
 use wavy_core::{
-    DayStats, ErrorCode, Goal, Hold, Kind, Locale, Mode, Ms, Notice, NoticeKind, NoticeResponse,
-    NoticeStatus, Paused, Preferences, Profile, Snapshot, i18n, statistics,
+    DayStats, ErrorCode, Goal, GoalInput, Hold, Kind, Locale, Mode, Ms, Notice, NoticeKind,
+    NoticeResponse, NoticeStatus, Paused, Preferences, Profile, Snapshot, i18n, statistics,
 };
 
-use crate::storage::{self, Flags, NoticeRow, Schedule};
+use crate::storage::{self, DaySum, Flags, NoticeRow, Schedule};
 use crate::{Reminder, Result};
 
 pub const MINUTE_MS: Ms = 60_000;
@@ -52,9 +53,8 @@ impl<'a> Work<'a> {
     }
 
     /// Stores the schedule if it changed. Returns the reminders to take off the screen.
-    pub fn finish(mut self) -> Result<Vec<String>> {
+    pub fn finish(self) -> Result<Vec<String>> {
         if self.schedule != self.stored {
-            self.schedule.last_seen_ms = self.now_ms;
             storage::save_schedule(self.conn, &self.schedule)?;
         }
         Ok(self.dismissed)
@@ -80,18 +80,28 @@ impl<'a> Work<'a> {
         storage::goal_for(self.conn, self.today())
     }
 
-    /// Goal id and volume, when reminders may be sent for it.
+    /// Goal id and volume, when reminders may be sent for it. The goal is checked again because the
+    /// waking hours may have changed since it was saved, before the day it starts.
     fn reminder_goal(&self) -> Result<Option<(String, u32)>> {
-        if !hydration::may_remind(&self.profile()?) {
+        let profile = self.profile()?;
+        if !hydration::may_remind(&profile) {
             return Ok(None);
         }
-        let goal = self.goal()?;
-        Ok(goal.and_then(|goal| goal.pure_ml.map(|ml| (goal.id, ml))))
+        let Some((id, pure_ml)) = self.goal()?.and_then(|goal| Some((goal.id, goal.pure_ml?)))
+        else {
+            return Ok(None);
+        };
+        let volume = GoalInput::Manual { pure_ml };
+        let safe = hydration::resolve_goal(&profile, &self.preferences()?, &volume).is_ok();
+        Ok(safe.then_some((id, pure_ml)))
     }
 
-    /// A range of one day always gives one item, so the index cannot fail.
+    /// Runs on every pass, so it reads today only.
     fn today_stats(&self) -> Result<DayStats> {
-        Ok(self.day_series(self.today(), self.today())?.swap_remove(0))
+        let today = self.today();
+        let sums = storage::sums(self.conn, today, today)?;
+        let goal_ml = self.goal()?.and_then(|goal| goal.pure_ml);
+        Ok(day_stats(today, &sums, goal_ml))
     }
 
     /// Whether today's pure water reached today's goal.
@@ -108,9 +118,11 @@ impl<'a> Work<'a> {
 
     /// Applies everything that time alone changes. Runs first in every operation and tick, because
     /// the computer may have been off for days and either can be the first to notice.
-    pub fn catch_up(&mut self, last_seen_ms: Ms, zone_changed: bool) -> Result<()> {
-        let moved_back = self.now_ms < last_seen_ms - DRIFT_MS;
-        let gap = moved_back || self.now_ms - last_seen_ms > GAP_MS;
+    ///
+    /// `seen` is the instant and zone of the last pass, or `None` for the first one after opening.
+    pub fn catch_up(&mut self, seen: Option<&(Ms, TimeZone)>) -> Result<()> {
+        let moved_back = seen.is_some_and(|(at, _)| self.now_ms < at - DRIFT_MS);
+        let gap = moved_back || seen.is_some_and(|(at, _)| self.now_ms - at > GAP_MS);
         let new_day = self.schedule.day != self.today();
         let preferences = self.preferences()?;
 
@@ -133,12 +145,27 @@ impl<'a> Work<'a> {
         }
 
         // A point that is due right now belongs to the tick, unless the computer slept through it.
-        let pending = self.schedule.due_ms.is_some_and(|due| due <= self.now_ms);
+        let due = self.schedule.due_ms;
+        let pending = due.is_some_and(|due| due <= self.now_ms);
         let regular = self.schedule.due_kind == NoticeKind::Normal;
-        if moved_back || (gap && pending) || ((zone_changed || new_day) && regular && !pending) {
+        let stale = match seen {
+            // How long the app was closed is unknown, so only the lateness of the point counts.
+            // A later one is planned again, because the zone may have changed meanwhile.
+            None => due.is_some_and(|due| self.is_late(due)) || (regular && !pending),
+            Some((_, zone)) => {
+                moved_back
+                    || (gap && pending)
+                    || (regular && (zone != self.now.time_zone() || (new_day && !pending)))
+            }
+        };
+        if stale {
             self.plan()?;
         }
         Ok(())
+    }
+
+    fn is_late(&self, due: Ms) -> bool {
+        self.now_ms - due > LATE_SECS * 1_000
     }
 
     /// Decides what time did to the open reminder.
@@ -215,8 +242,9 @@ impl<'a> Work<'a> {
             storage::last_live_entry(self.conn, self.now_ms)?
                 .map(|at| at + interval / 2 * MINUTE_MS),
             // The planned slot, not the attempt: a reminder shown 1 s late must not skip a point.
-            storage::last_normal_slot(self.conn, self.now_ms)?
-                .map(|slot| slot.as_millisecond() + interval * MINUTE_MS),
+            // One a little ahead was left by a clock moved back, and counts as just made.
+            storage::last_normal_slot(self.conn, self.now_ms + interval * MINUTE_MS)?
+                .map(|slot| slot.as_millisecond().min(self.now_ms) + interval * MINUTE_MS),
             tomorrow,
         ]
         .into_iter()
@@ -301,9 +329,10 @@ impl<'a> Work<'a> {
         let Some(due) = self.schedule.due_ms.filter(|&due| due <= self.now_ms) else {
             return Ok(None);
         };
-        let late = self.now_ms - due > LATE_SECS * 1_000;
         let reminder = match self.reminder_goal()? {
-            Some((goal_id, _)) if !late && self.may_send()? => self.reserve_due(due, goal_id)?,
+            Some((goal_id, _)) if !self.is_late(due) && self.may_send()? => {
+                self.reserve_due(due, goal_id)?
+            }
             _ => None,
         };
         self.plan()?;
@@ -311,12 +340,14 @@ impl<'a> Work<'a> {
     }
 
     fn may_send(&self) -> Result<bool> {
-        let attempts =
-            storage::attempts(self.conn, self.now_ms - HOUR_MS + JITTER_MS, self.now_ms)?
-                .into_iter()
-                .map(Timestamp::from_millisecond)
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(|_| ErrorCode::Internal)?;
+        // Attempts up to an hour ahead were left by a clock moved back. The core rule takes them as
+        // just made, because the real time since then is unknown.
+        let from = self.now_ms - HOUR_MS + JITTER_MS;
+        let attempts = storage::attempts(self.conn, from, self.now_ms + HOUR_MS)?
+            .into_iter()
+            .map(Timestamp::from_millisecond)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| ErrorCode::Internal)?;
         Ok(self.hold()?.is_none()
             && schedule::may_attempt(self.now.timestamp(), &attempts)
             && storage::open_notice(self.conn)?.is_none())
@@ -382,18 +413,16 @@ impl<'a> Work<'a> {
 
     /// Records what the system said. A reminder answered or erased while it was being shown is
     /// taken off the screen, because the earlier dismissal found nothing to remove.
-    pub fn record_shown(&mut self, id: &str, accepted: bool) -> Result<Option<Notice>> {
-        let status = if accepted {
-            NoticeStatus::Accepted
-        } else {
-            NoticeStatus::Failed
-        };
+    pub fn record_shown(&mut self, id: &str, status: NoticeStatus) -> Result<Option<Notice>> {
         storage::finish(self.conn, id, status)?;
         let notice = storage::notice(self.conn, id)?.map(|row| row.notice);
         let current = notice
             .as_ref()
             .is_some_and(|notice| notice.response.is_none());
-        if accepted && !current && !self.dismissed.iter().any(|seen| seen == id) {
+        if status == NoticeStatus::Accepted
+            && !current
+            && !self.dismissed.iter().any(|seen| seen == id)
+        {
             self.dismissed.push(id.to_owned());
         }
         Ok(notice)
@@ -427,7 +456,7 @@ impl<'a> Work<'a> {
     pub fn day_series(&self, from: Date, to: Date) -> Result<Vec<DayStats>> {
         let sums = storage::sums(self.conn, from, to)?;
         let goals = storage::goals(self.conn)?;
-        let mut sums = sums.iter().peekable();
+        let mut sums = sums.as_slice();
         let mut goals = goals.iter().peekable();
         let mut goal_ml = None;
         let mut days = Vec::new();
@@ -436,14 +465,9 @@ impl<'a> Work<'a> {
             while let Some(goal) = goals.next_if(|goal| goal.effective_day <= day) {
                 goal_ml = goal.pure_ml;
             }
-            let (mut pure, mut other) = (0, 0);
-            while let Some(sum) = sums.next_if(|sum| sum.day == day) {
-                match sum.kind {
-                    Kind::Water => pure = sum.ml,
-                    Kind::Other => other = sum.ml,
-                }
-            }
-            days.push(statistics::day_stats(day, pure, other, goal_ml));
+            let (of_day, later) = sums.split_at(sums.partition_point(|sum| sum.day <= day));
+            days.push(day_stats(day, of_day, goal_ml));
+            sums = later;
             next = day.tomorrow().ok();
         }
         Ok(days)
@@ -481,6 +505,16 @@ impl<'a> Work<'a> {
         snapshot.message_id = tone::pick_widget_line(&snapshot).to_owned();
         Ok(snapshot)
     }
+}
+
+/// `sums` holds the totals of `day` only.
+fn day_stats(day: Date, sums: &[DaySum], goal_ml: Option<u32>) -> DayStats {
+    let of = |kind| {
+        sums.iter()
+            .find(|sum| sum.kind == kind)
+            .map_or(0, |sum| sum.ml)
+    };
+    statistics::day_stats(day, of(Kind::Water), of(Kind::Other), goal_ml)
 }
 
 /// Slots are hours apart, so their raw value modulo a small number is almost always the same.

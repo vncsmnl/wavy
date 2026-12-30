@@ -12,8 +12,8 @@ use wavy_core::schedule::next_wake;
 use wavy_core::tone::Tone;
 use wavy_core::{
     Entry, EntryEdit, ErrorCode, Evaluation, Goal, GoalInput, History, ImportPreview, Kind, Method,
-    Mode, Ms, NewEntry, Notice, NoticeKind, NoticeResponse, PauseFor, Preferences, Profile,
-    Settings, Snapshot, statistics,
+    Mode, Ms, NewEntry, Notice, NoticeKind, NoticeResponse, NoticeStatus, PauseFor, Preferences,
+    Profile, Settings, Snapshot, statistics,
 };
 
 use crate::storage::{self, EntryRow, Flags};
@@ -43,41 +43,33 @@ impl Engine {
         on_change: OnChange,
     ) -> Result<Self> {
         create_private_folder(&config.data_dir)?;
-        let engine = Self {
-            // Replaced below, once the paths can be read from the engine itself.
-            state: Mutex::new(State::new(storage::placeholder()?)),
+        let conn = config.open_database()?;
+
+        // Whatever was on screen before the restart can no longer be answered. This comes before
+        // the clock catches up, which would count it as ignored.
+        storage::forget_reserved(&conn)?;
+        let now_ms = clock.now().timestamp().as_millisecond();
+        let mut left_open = Vec::new();
+        while let Some(open) = storage::open_notice(&conn)? {
+            let id = open.notice.id;
+            storage::answer(&conn, &id, NoticeResponse::Cancelled, now_ms)?;
+            left_open.push(id);
+        }
+        let mut state = State::new(conn);
+        state.run(&*clock, &config.system_languages, |_| Ok(()))?;
+        for id in left_open {
+            notifier.dismiss(&id);
+        }
+        Ok(Self {
             config,
             clock,
             notifier,
             on_change,
+            state: Mutex::new(state),
             outbox: Mutex::new(Outbox::default()),
             pending_import: Mutex::new(None),
             waker: Mutex::new(None),
-        };
-        let mut state = State::new(engine.open_database()?);
-
-        // Whatever was on screen before the restart can no longer be answered. This comes before
-        // the clock catches up, which would count it as ignored.
-        storage::forget_reserved(&state.conn)?;
-        let now_ms = engine.clock.now().timestamp().as_millisecond();
-        let mut left_open = Vec::new();
-        while let Some(open) = storage::open_notice(&state.conn)? {
-            let id = open.notice.id;
-            storage::answer(&state.conn, &id, NoticeResponse::Cancelled, now_ms)?;
-            left_open.push(id);
-        }
-        state.last_seen_ms = storage::schedule(&state.conn)?.last_seen_ms;
-        state.run(&*engine.clock, &engine.config.system_languages, |_| Ok(()))?;
-
-        *lock(&engine.state) = state;
-        for id in left_open {
-            engine.notifier.dismiss(&id);
-        }
-        Ok(engine)
-    }
-
-    fn open_database(&self) -> Result<rusqlite::Connection> {
-        storage::open(&self.database(), &self.backups(), storage::MIGRATIONS)
+        })
     }
 
     pub fn snapshot(&self) -> Result<Snapshot> {
@@ -112,6 +104,10 @@ impl Engine {
         // A notification button pressed twice sends the same notice id, so it logs only once.
         let id = notice_id.map_or_else(new_id, str::to_owned);
         let log = |work: &mut Work| {
+            // A button pressed just before an erase must not write into the new diary.
+            if notice_id.is_some() && storage::notice(work.conn, &id)?.is_none() {
+                return Err(ErrorCode::NotFound);
+            }
             let ml = work.preferences()?.quick_ml;
             add(
                 work,
@@ -159,7 +155,7 @@ impl Engine {
     }
 
     pub fn entry(&self, id: &str) -> Result<Entry> {
-        let row = storage::entry(&lock(&self.state).conn, id)?;
+        let row = storage::entry(self.state()?.conn()?, id)?;
         row.map(|row| row.entry).ok_or(ErrorCode::NotFound)
     }
 
@@ -170,7 +166,7 @@ impl Engine {
         drinks_ml: Option<u32>,
     ) -> Result<Evaluation> {
         validate_profile(profile)?;
-        let (preferences, _) = storage::preferences(&lock(&self.state).conn)?;
+        let (preferences, _) = storage::preferences(self.state()?.conn()?)?;
         Ok(hydration::evaluate(
             profile,
             &preferences,
@@ -301,8 +297,8 @@ impl Engine {
             work.reserve_test()
         };
         let (reminder, _) = self.run(Caller::Operation, reserve)?;
-        let accepted = self.show(&reminder);
-        let record = |work: &mut Work| work.record_shown(&reminder.notice_id, accepted);
+        let status = self.show(&reminder)?;
+        let record = |work: &mut Work| work.record_shown(&reminder.notice_id, status);
         // Missing only if everything was erased while the reminder was being shown.
         self.run(Caller::Operation, record)?
             .0
@@ -311,13 +307,13 @@ impl Engine {
 
     /// Consistent copy inside `backups/`. Returns its path.
     pub fn backup_now(&self) -> Result<std::path::PathBuf> {
-        storage::backup(&lock(&self.state).conn, &self.backups())
+        storage::backup(self.state()?.conn()?, &self.config.backups())
     }
 
     /// Returns how many entries were written.
     pub fn export(&self, format: ExportFormat, path: &Path) -> Result<u32> {
         // One connection behind one lock: nothing can change between these reads.
-        let data = storage::read_all(&lock(&self.state).conn)?;
+        let data = storage::read_all(self.state()?.conn()?)?;
         let count = count(data.entries.len());
         let bytes = match format {
             ExportFormat::Json => backup::to_json(data, self.clock.now().timestamp())?,
@@ -355,7 +351,7 @@ impl Engine {
             storage::replace_all(work.conn, &import.data)?;
             // The file may come from a computer that was showing a reminder at that moment.
             storage::forget_reserved(work.conn)?;
-            work.cancel_open()?;
+            storage::cancel_all_open(work.conn, work.now_ms)?;
             storage::save_flags(
                 work.conn,
                 Flags {
@@ -369,8 +365,8 @@ impl Engine {
         };
         let done = {
             // One lock for both, so the backup holds exactly what is replaced.
-            let mut state = lock(&self.state);
-            storage::backup(&state.conn, &self.backups())?;
+            let mut state = self.state()?;
+            storage::backup(state.conn()?, &self.config.backups())?;
             state.run(&*self.clock, &self.config.system_languages, replace)?
         };
         // Kept until here, so a failed import can be tried again.
@@ -381,44 +377,45 @@ impl Engine {
 
     /// Removes the database, side files and backups, then starts an empty database.
     pub fn erase_all(&self) -> Result<Snapshot> {
-        *lock(&self.pending_import) = None;
-        let done = {
-            let mut state = lock(&self.state);
-            let open = storage::open_notice(&state.conn)?;
-            let conn = std::mem::replace(&mut state.conn, storage::placeholder()?);
-            if let Err(conn) = storage::close(conn) {
-                state.conn = conn;
+        // Held to the end, so no import prepared before the erase can be applied after it.
+        let mut pending = lock(&self.pending_import);
+        *pending = None;
+        let (done, removed) = {
+            let mut state = self.state()?;
+            let open = storage::open_notice(state.conn()?)?;
+            if let Some(Err(conn)) = state.conn.take().map(storage::close) {
+                state.conn = Some(conn);
                 return Err(ErrorCode::Storage);
             }
-            let removed = backup::remove_files(&self.database(), &self.backups());
-            // Reopened even after a failure: the app must keep working with what is left.
-            state.conn = self.open_database()?;
-            removed?;
+            let removed = backup::remove_files(&self.config.database(), &self.config.backups());
+            // Opened again even after a failure: the app must keep working with what is left.
+            state.conn = Some(self.config.open_database()?);
             let mut done = state.run(&*self.clock, &self.config.system_languages, |_| Ok(()))?;
-            done.dismissed.extend(open.map(|open| open.notice.id));
-            done
+            // Still there when the database could not be removed.
+            if storage::open_notice(state.conn()?)?.is_none() {
+                done.dismissed.extend(open.map(|open| open.notice.id));
+            }
+            (done, removed)
         };
-        Ok(self.after(Caller::Operation, done).1)
+        drop(pending);
+        let (_, snapshot) = self.after(Caller::Operation, done);
+        removed.map(|()| snapshot)
     }
 
-    /// Whether the system accepted the reminder.
-    pub(crate) fn show(&self, reminder: &crate::Reminder) -> bool {
-        self.notifier
-            .show(reminder)
-            .inspect_err(|code| tracing::warn!(?code, "reminder refused"))
-            .is_ok()
-    }
-}
-
-impl State {
-    fn new(conn: rusqlite::Connection) -> Self {
-        Self {
-            conn,
-            last_seen_ms: 0,
-            zone: None,
-            last_snapshot: None,
-            sequence: 0,
+    /// Shows a reserved reminder. The status is `Unknown` when it was settled before this point,
+    /// for example by a pause, and so was never shown.
+    pub(crate) fn show(&self, reminder: &crate::Reminder) -> Result<NoticeStatus> {
+        let row = storage::notice(self.state()?.conn()?, &reminder.notice_id)?;
+        if row.is_none_or(|row| row.notice.response.is_some()) {
+            return Ok(NoticeStatus::Unknown);
         }
+        Ok(match self.notifier.show(reminder) {
+            Ok(()) => NoticeStatus::Accepted,
+            Err(code) => {
+                tracing::warn!(?code, "reminder refused");
+                NoticeStatus::Failed
+            }
+        })
     }
 }
 

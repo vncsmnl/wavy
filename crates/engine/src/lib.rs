@@ -68,6 +68,20 @@ pub struct Config {
     pub system_languages: Vec<String>,
 }
 
+impl Config {
+    fn database(&self) -> PathBuf {
+        self.data_dir.join("wavy.db")
+    }
+
+    fn backups(&self) -> PathBuf {
+        self.data_dir.join("backups")
+    }
+
+    fn open_database(&self) -> Result<Connection> {
+        storage::open(&self.database(), &self.backups(), storage::MIGRATIONS)
+    }
+}
+
 /// Called after every commit, without the lock held.
 /// Commits that happen while it runs are merged: it always gets the newest snapshot last.
 pub type OnChange = Arc<dyn Fn(&Snapshot) + Send + Sync>;
@@ -85,10 +99,11 @@ pub struct Engine {
 }
 
 struct State {
-    conn: Connection,
-    /// Kept in memory, so an idle tick does not write to disk every 30 s.
-    last_seen_ms: Ms,
-    zone: Option<TimeZone>,
+    /// `None` after an erase that could not open the database again. The next call retries.
+    conn: Option<Connection>,
+    /// When and in which zone the last pass ran. `None` right after opening. Kept in memory, so an
+    /// idle tick does not write to disk every 30 s.
+    seen: Option<(Ms, TimeZone)>,
     last_snapshot: Option<Snapshot>,
     /// Orders snapshots that leave the lock at the same time.
     sequence: u64,
@@ -130,6 +145,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl State {
+    fn new(conn: Connection) -> Self {
+        Self {
+            conn: Some(conn),
+            seen: None,
+            last_snapshot: None,
+            sequence: 0,
+        }
+    }
+
+    fn conn(&self) -> Result<&Connection> {
+        self.conn.as_ref().ok_or(ErrorCode::Storage)
+    }
+
     /// One transaction: catch up with the clock, do the work, build the snapshot, commit.
     fn run<T>(
         &mut self,
@@ -140,17 +168,16 @@ impl State {
         // Read inside the lock: a time taken before waiting could look like a clock moving back.
         let now = clock.now();
         let zone = now.time_zone().clone();
-        let transaction = storage::begin(&mut self.conn)?;
+        let transaction = storage::begin(self.conn.as_mut().ok_or(ErrorCode::Storage)?)?;
         let mut work = Work::load(&transaction, now, languages)?;
-        work.catch_up(self.last_seen_ms, self.zone.as_ref() != Some(&zone))?;
+        work.catch_up(self.seen.as_ref())?;
         let value = action(&mut work)?;
         let snapshot = work.snapshot()?;
         let now_ms = work.now_ms;
         let dismissed = work.finish()?;
         storage::commit(transaction)?;
 
-        self.last_seen_ms = now_ms;
-        self.zone = Some(zone);
+        self.seen = Some((now_ms, zone));
         self.sequence += 1;
         let changed = self.last_snapshot.as_ref() != Some(&snapshot);
         self.last_snapshot = Some(snapshot.clone());
@@ -170,8 +197,23 @@ impl Engine {
         caller: Caller,
         action: impl FnOnce(&mut Work) -> Result<T>,
     ) -> Result<(T, Snapshot)> {
-        let done = lock(&self.state).run(&*self.clock, &self.config.system_languages, action)?;
+        let done = self
+            .state()?
+            .run(&*self.clock, &self.config.system_languages, action)?;
         Ok(self.after(caller, done))
+    }
+
+    /// The locked state, always with an open database.
+    fn state(&self) -> Result<MutexGuard<'_, State>> {
+        let mut state = lock(&self.state);
+        if state.conn.is_none() {
+            state.conn = Some(
+                self.config
+                    .open_database()
+                    .map_err(|_| ErrorCode::Storage)?,
+            );
+        }
+        Ok(state)
     }
 
     /// Runs with the state lock released: these calls may come back into the engine.
@@ -216,13 +258,5 @@ impl Engine {
             // Fails only when the scheduler has stopped, and then there is nothing to wake.
             let _ = waker.send(());
         }
-    }
-
-    fn database(&self) -> PathBuf {
-        self.config.data_dir.join("wavy.db")
-    }
-
-    fn backups(&self) -> PathBuf {
-        self.config.data_dir.join("backups")
     }
 }

@@ -37,7 +37,6 @@ pub struct Schedule {
     pub day: Date,
     pub level: u8,
     pub ignored: u8,
-    pub last_seen_ms: Ms,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,11 +108,6 @@ pub fn open(path: &Path, backups: &Path, migrations: &'static [M<'static>]) -> R
             ErrorCode::Storage
         })?;
     Ok(conn)
-}
-
-/// Stands in for the database while its file is being deleted. It has no tables.
-pub fn placeholder() -> Result<Connection> {
-    Connection::open_in_memory().map_err(sql)
 }
 
 /// Gives the connection back when it could not be closed.
@@ -598,15 +592,24 @@ pub fn notice(conn: &Connection, id: &str) -> Result<Option<NoticeRow>> {
     )
 }
 
+/// The condition is written as in the partial index `notice_open`, or SQLite would not use it.
+pub const OPEN_NOTICE: &str = "SELECT * FROM notice WHERE kind <> 'test' AND response IS NULL
+     AND status IN ('reserved', 'accepted') ORDER BY attempted_ms DESC LIMIT 1";
+
 /// The reminder still waiting for an answer. A reserved one counts: it may be on screen already.
 pub fn open_notice(conn: &Connection) -> Result<Option<NoticeRow>> {
-    first(
+    first(conn, OPEN_NOTICE, [], read_notice)
+}
+
+/// Settles every open reminder of an imported file at once.
+pub fn cancel_all_open(conn: &Connection, at: Ms) -> Result<()> {
+    run(
         conn,
-        "SELECT * FROM notice WHERE kind <> 'test' AND response IS NULL
-         AND status IN ('reserved', 'accepted') ORDER BY attempted_ms DESC LIMIT 1",
-        [],
-        read_notice,
+        "UPDATE notice SET response = 'cancelled', resolved_ms = ?1
+         WHERE kind <> 'test' AND response IS NULL AND status IN ('reserved', 'accepted')",
+        [at],
     )
+    .map(drop)
 }
 
 pub fn answer(conn: &Connection, id: &str, response: NoticeResponse, at: Ms) -> Result<()> {
@@ -707,7 +710,6 @@ pub fn schedule(conn: &Connection) -> Result<Schedule> {
             day: parse(row, "day")?,
             level: row.get("level")?,
             ignored: row.get("ignored")?,
-            last_seen_ms: row.get("last_seen_ms")?,
         })
     })
     .map_err(sql)
@@ -717,14 +719,13 @@ pub fn save_schedule(conn: &Connection, schedule: &Schedule) -> Result<()> {
     run(
         conn,
         "UPDATE schedule SET due_ms = :due, due_kind = :kind, day = :day, level = :level,
-         ignored = :ignored, last_seen_ms = :seen",
+         ignored = :ignored",
         named_params! {
             ":due": schedule.due_ms,
             ":kind": schedule.due_kind.as_str(),
             ":day": schedule.day.to_string(),
             ":level": schedule.level,
             ":ignored": schedule.ignored,
-            ":seen": schedule.last_seen_ms,
         },
     )
     .map(drop)

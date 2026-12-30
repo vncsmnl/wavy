@@ -73,6 +73,9 @@ CREATE TABLE notice (
 ) STRICT;
 CREATE INDEX notice_day ON notice (day);
 CREATE INDEX notice_attempted ON notice (attempted_ms);
+-- Every pass looks for an open reminder. There is at most one, so this index stays tiny.
+CREATE INDEX notice_open ON notice (attempted_ms)
+    WHERE kind <> 'test' AND response IS NULL AND status IN ('reserved', 'accepted');
 
 CREATE TABLE schedule (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -80,8 +83,7 @@ CREATE TABLE schedule (
     due_kind TEXT NOT NULL DEFAULT 'normal' CHECK (due_kind IN ('normal', 'snooze')),
     day TEXT NOT NULL DEFAULT '1970-01-01',
     level INTEGER NOT NULL DEFAULT 3 CHECK (level BETWEEN 1 AND 4),
-    ignored INTEGER NOT NULL DEFAULT 0 CHECK (ignored BETWEEN 0 AND 4),
-    last_seen_ms INTEGER NOT NULL DEFAULT 0
+    ignored INTEGER NOT NULL DEFAULT 0 CHECK (ignored BETWEEN 0 AND 4)
 ) STRICT;
 
 INSERT INTO profile (id) VALUES (1);

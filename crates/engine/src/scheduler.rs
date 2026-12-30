@@ -21,9 +21,9 @@ impl Engine {
         let Some(reminder) = due else {
             return Ok(wait);
         };
-        let accepted = self.show(&reminder);
+        let status = self.show(&reminder)?;
         let (wait, _) = self.run(Caller::Tick, |work| {
-            work.record_shown(&reminder.notice_id, accepted)?;
+            work.record_shown(&reminder.notice_id, status)?;
             work.wait()
         })?;
         Ok(wait)

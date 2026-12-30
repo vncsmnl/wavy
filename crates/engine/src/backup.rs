@@ -517,6 +517,15 @@ fn goal_is_allowed(data: &Everything, today: Date) -> bool {
     let later = data.goals.iter().filter(|goal| goal.effective_day > today);
     current.into_iter().chain(later).all(|goal| {
         let checked = resolve_goal(&data.profile, &data.preferences, &goal_input(goal));
+        if goal.method == Method::Efsa {
+            // An estimate is only what the profile gives, never a number written in the file.
+            return checked.is_ok_and(|figures| {
+                figures.pure_ml == goal.pure_ml
+                    && figures.total_ml == goal.total_ml
+                    && figures.food_ml == goal.food_ml
+                    && figures.drinks_ml == goal.drinks_ml
+            });
+        }
         !matches!(
             checked,
             Err(ErrorCode::HealthBlocked | ErrorCode::UnsafeGoal)
@@ -532,7 +541,13 @@ fn plain(text: &str) -> bool {
 // ---------------------------------------------------------------- erase
 
 /// Deletes the database files and Wavy's own backups. Anything else in the folder stays.
+/// The database goes first: if it cannot be removed, its backups are still worth keeping.
 pub fn remove_files(database: &Path, backups: &Path) -> Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = database.as_os_str().to_owned();
+        name.push(suffix);
+        remove(Path::new(&name))?;
+    }
     let own = match fs::read_dir(backups) {
         Ok(items) => items
             .collect::<std::io::Result<Vec<_>>>()
@@ -551,11 +566,6 @@ pub fn remove_files(database: &Path, backups: &Path) -> Result<()> {
     }
     // Fails when the user keeps files of their own there, which is a reason to leave it.
     let _ = fs::remove_dir(backups);
-    for suffix in ["-wal", "-shm", ""] {
-        let mut name = database.as_os_str().to_owned();
-        name.push(suffix);
-        remove(Path::new(&name))?;
-    }
     Ok(())
 }
 
