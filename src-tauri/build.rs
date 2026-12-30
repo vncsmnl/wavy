@@ -8,7 +8,6 @@ const COMMANDS: &[&str] = &[
     "get_settings",
     "save_preferences",
     "set_autostart",
-    "save_goal",
     "evaluate_profile",
     "save_profile",
     "get_history",

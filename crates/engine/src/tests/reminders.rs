@@ -86,8 +86,8 @@ fn repeated_ticks_and_double_clicks_do_nothing_twice() {
     assert_eq!(rig.notifier.count(), 1);
 
     let id = rig.notifier.last().notice_id;
-    rig.engine.add_quick(Some(&id)).unwrap();
-    let twice = rig.engine.add_quick(Some(&id)).unwrap();
+    rig.engine.add_quick(Some((&id, 250))).unwrap();
+    let twice = rig.engine.add_quick(Some((&id, 250))).unwrap();
     assert_eq!(twice.pure_ml, 250);
     assert_eq!(
         twice.level, 2,
@@ -308,8 +308,24 @@ fn an_ignored_reminder_stays_on_screen_and_can_still_log() {
     let id = rig.notifier.last().notice_id;
     assert_eq!(rig.notices()[0].response, Some(NoticeResponse::Ignored));
     assert!(!dismissed(&rig, &id));
-    assert_eq!(rig.engine.add_quick(Some(&id)).unwrap().pure_ml, 250);
+    assert_eq!(rig.engine.add_quick(Some((&id, 250))).unwrap().pure_ml, 250);
     assert_eq!(rig.notices()[0].response, Some(NoticeResponse::Ignored));
+}
+
+#[test]
+fn a_button_logs_the_volume_printed_on_it() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 08:00");
+    let shown = rig.notifier.last();
+    let changed = Preferences {
+        quick_ml: 500,
+        ..rig.engine.settings().unwrap().preferences
+    };
+    rig.engine.save_preferences(changed).unwrap();
+
+    let button = Some((shown.notice_id.as_str(), shown.quick_ml));
+    assert_eq!(rig.engine.add_quick(button).unwrap().pure_ml, 250);
+    assert_eq!(rig.engine.add_quick(None).unwrap().pure_ml, 750);
 }
 
 #[test]

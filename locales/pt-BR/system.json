@@ -13,6 +13,7 @@
   "menu.open": "Abrir o Wavy",
   "menu.log": "Registrar {amount} ml",
   "menu.logOther": "Registrar outro volume",
+  "menu.other": "Outro…",
   "menu.snooze": "Adiar {minutes} min",
   "menu.pause": "Pausar",
   "menu.pause.1h": "1 hora",

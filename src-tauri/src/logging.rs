@@ -10,6 +10,8 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::prelude::*;
 
 const MAX_BYTES: u64 = 1024 * 1024;
+const NAME: &str = "wavy.log";
+const OLD_NAME: &str = "wavy.old.log";
 
 #[derive(Clone)]
 pub struct Log(Arc<Mutex<Rotating>>);
@@ -23,7 +25,7 @@ struct Rotating {
 impl Log {
     pub fn open(folder: &Path) -> io::Result<Self> {
         fs::create_dir_all(folder)?;
-        let path = folder.join("wavy.log");
+        let path = folder.join(NAME);
         let (file, size) = open_at_end(&path)?;
         Ok(Self(Arc::new(Mutex::new(Rotating { path, file, size }))))
     }
@@ -40,16 +42,11 @@ impl Log {
         let _ = tracing_subscriber::registry().with(lines).try_init();
     }
 
-    /// Forgets everything logged so far.
+    /// Forgets everything logged so far. A failure of one file does not spare the other.
     pub fn clear(&self) -> io::Result<()> {
         let mut log = self.lock();
-        log.file.set_len(0)?;
-        log.file.seek(SeekFrom::Start(0))?;
-        log.size = 0;
-        match fs::remove_file(log.old_path()) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        let emptied = log.empty();
+        emptied.and(remove(&log.old_path()))
     }
 
     fn lock(&self) -> MutexGuard<'_, Rotating> {
@@ -75,17 +72,39 @@ impl Write for Log {
 
 impl Rotating {
     fn old_path(&self) -> PathBuf {
-        self.path.with_extension("old.log")
+        self.path.with_file_name(OLD_NAME)
     }
 
     fn rotate(&mut self) -> io::Result<()> {
         // A copy, because Windows cannot rename a file that is open.
         fs::copy(&self.path, self.old_path())?;
+        self.empty()
+    }
+
+    fn empty(&mut self) -> io::Result<()> {
         self.file.set_len(0)?;
         self.file.seek(SeekFrom::Start(0))?;
         self.size = 0;
         Ok(())
     }
+}
+
+/// Removes what an earlier run logged, for when this run could not open its log.
+pub fn remove_files(folder: &Path) -> io::Result<()> {
+    let current = remove(&folder.join(NAME));
+    current.and(remove(&folder.join(OLD_NAME)))
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    // Windows reports success and keeps the file while another program has it open.
+    if fs::exists(path)? {
+        return Err(io::ErrorKind::ResourceBusy.into());
+    }
+    Ok(())
 }
 
 /// Not opened for append: Windows refuses to truncate such a file, and `clear` needs that.
@@ -137,6 +156,26 @@ mod tests {
 
         assert_eq!(fs::read(folder.join("wavy.log")).unwrap(), b"after\n");
         assert!(!folder.join("wavy.old.log").exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_stays_is_reported_and_a_second_try_removes_it() {
+        let folder = folder("stuck");
+        let mut log = Log::open(&folder).unwrap();
+        log.write_all(b"before\n").unwrap();
+        // A folder with the name of the file cannot be removed as a file.
+        let old = folder.join(OLD_NAME);
+        fs::create_dir(&old).unwrap();
+
+        assert!(log.clear().is_err());
+        assert_eq!(fs::read(folder.join(NAME)).unwrap(), b"", "still emptied");
+
+        fs::remove_dir(&old).unwrap();
+        log.clear().unwrap();
+        drop(log);
+        remove_files(&folder).unwrap();
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
         fs::remove_dir_all(folder).unwrap();
     }
 

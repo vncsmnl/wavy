@@ -13,6 +13,7 @@
   "menu.open": "Open Wavy",
   "menu.log": "Log {amount} ml",
   "menu.logOther": "Log another amount",
+  "menu.other": "Other…",
   "menu.snooze": "Snooze {minutes} min",
   "menu.pause": "Pause",
   "menu.pause.1h": "1 hour",

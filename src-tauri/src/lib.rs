@@ -9,7 +9,7 @@ mod tray;
 mod windows;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::async_runtime::spawn_blocking;
@@ -30,10 +30,18 @@ struct Shell {
     engine: Arc<Engine>,
     reminders: Arc<Reminders>,
     scheduler: Mutex<Option<Scheduler>>,
+    /// `None` when the log could not be opened.
     log: Option<Log>,
+    log_folder: PathBuf,
+    quitting: AtomicBool,
     onboarded: AtomicBool,
     locale: Mutex<Locale>,
 }
+
+/// The user opened Wavy. Kept apart from `Shell`, because a second launch may arrive before the
+/// database is open.
+#[derive(Default)]
+struct Opened(AtomicBool);
 
 /// Runs Wavy until the user quits.
 pub fn run() {
@@ -49,7 +57,6 @@ pub fn run() {
             commands::get_settings,
             commands::save_preferences,
             commands::set_autostart,
-            commands::save_goal,
             commands::evaluate_profile,
             commands::save_profile,
             commands::get_history,
@@ -67,7 +74,8 @@ pub fn run() {
             commands::close_window,
             commands::quit,
         ])
-        .on_window_event(windows::on_event)
+        .manage(Windows::default())
+        .manage(Opened::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -78,28 +86,32 @@ pub fn run() {
     // No event loop means no window to explain it in, for example without a display on Linux.
     let app = match app {
         Ok(app) => app,
-        Err(error) => {
-            eprintln!("Wavy could not start: {error}");
+        // The error may name folders, and the output may end up in a system log.
+        Err(_) => {
+            eprintln!("Wavy could not start");
             std::process::exit(1);
         }
     };
-    app.run(|_app, event| match event {
+    app.run(|app, event| match event {
         // Without a code, the request comes from the last window closing, not from Quit.
         RunEvent::ExitRequested {
             code: None, api, ..
-        } => api.prevent_exit(),
+        } => {
+            api.prevent_exit();
+            quit_if_unreachable(app);
+        }
         // Opening the app again on macOS does not start a second process.
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { .. } => open(_app),
+        RunEvent::Reopen { .. } => open(app),
         _ => {}
     });
 }
 
 fn start(app: &AppHandle) -> tauri::Result<()> {
-    app.manage(Windows::default());
     let folder = data_folder(app)?;
     create_private(&folder);
-    let log = Log::open(&folder.join("logs")).ok();
+    let log_folder = folder.join("logs");
+    let log = Log::open(&log_folder).ok();
     if let Some(log) = &log {
         log.install();
     }
@@ -131,6 +143,8 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
         reminders,
         scheduler: Mutex::new(None),
         log,
+        log_folder,
+        quitting: AtomicBool::new(false),
         onboarded: AtomicBool::new(snapshot.onboarded),
         locale: Mutex::new(snapshot.locale),
     });
@@ -145,7 +159,13 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     *lock(&app.state::<Shell>().scheduler) = Some(Scheduler::start(engine));
     tracing::info!(version = %app.package_info().version, "started");
 
-    if !started_by_system() {
+    // A development build must not register itself.
+    #[cfg(target_os = "linux")]
+    if !cfg!(debug_assertions) {
+        autostart::repair();
+    }
+
+    if !started_by_system() || app.state::<Opened>().0.load(Relaxed) {
         open(app);
     }
     Ok(())
@@ -153,11 +173,13 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
 
 /// What a launch by the user shows.
 fn open(app: &AppHandle) {
-    // Missing only while an error message about the database is on screen.
+    app.state::<Opened>().0.store(true, Relaxed);
+    // Missing before the database is open, when `start` reads the line above, and while the error
+    // message about it is on screen.
     let Some(shell) = app.try_state::<Shell>() else {
         return;
     };
-    if shell.onboarded.load(Ordering::Relaxed) {
+    if shell.onboarded.load(Relaxed) {
         windows::show_widget(app);
     } else {
         windows::show_panel(app, Panel::Onboarding);
@@ -176,7 +198,7 @@ fn publish(app: &AppHandle, snapshot: &Snapshot) {
     let Some(shell) = app.try_state::<Shell>() else {
         return;
     };
-    let was_onboarded = shell.onboarded.swap(snapshot.onboarded, Ordering::Relaxed);
+    let was_onboarded = shell.onboarded.swap(snapshot.onboarded, Relaxed);
     // Only here, never at start: repeating it would undo a choice made in the system's settings.
     // A development build must not register itself.
     if snapshot.onboarded && !was_onboarded && !cfg!(debug_assertions) {
@@ -206,15 +228,34 @@ fn act(
     });
 }
 
+/// Without a tray, nobody would know that Wavy is still running after its first window closes.
+/// Once onboarding is done, the reminders are the reason to stay.
+fn quit_if_unreachable(app: &AppHandle) {
+    let app = app.clone();
+    // Asking for the tray may take a while, and this comes from the main thread.
+    spawn_blocking(move || {
+        let onboarding = app
+            .try_state::<Shell>()
+            .is_some_and(|shell| !shell.onboarded.load(Relaxed));
+        if onboarding && !tray_is_visible(&app) && app.webview_windows().is_empty() {
+            quit(&app);
+        }
+    });
+}
+
 /// Stops the reminders, then the process. The wait happens off the main thread, because a
 /// reminder being shown may need it.
 fn quit(app: &AppHandle) {
     let app = app.clone();
     spawn_blocking(move || {
-        let scheduler = app
-            .try_state::<Shell>()
-            .and_then(|shell| lock(&shell.scheduler).take());
-        drop(scheduler);
+        if let Some(shell) = app.try_state::<Shell>() {
+            // A second Quit would find no scheduler and exit while the first still waits for it.
+            if shell.quitting.swap(true, Relaxed) {
+                return;
+            }
+            let scheduler = lock(&shell.scheduler).take();
+            drop(scheduler);
+        }
         tracing::info!("stopped");
         app.exit(0);
     });
@@ -241,7 +282,7 @@ fn locale(app: &AppHandle) -> Locale {
 /// Whether the user can see the tray icon.
 fn tray_is_visible(app: &AppHandle) -> bool {
     #[cfg(target_os = "linux")]
-    if !tauri::async_runtime::block_on(platform::tray_host::is_present()) {
+    if !platform::tray_host::is_present() {
         return false;
     }
     app.try_state::<Tray>().is_some()

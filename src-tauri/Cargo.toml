@@ -28,13 +28,17 @@ uuid = { version = "1", features = ["v4"] }
 wavy-core.workspace = true
 wavy-engine.workspace = true
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-notify-rust = "4.19"
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8.1"
+windows = { version = "0.62", features = ["UI_Notifications"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4.19"
+tokio = { version = "1", features = ["rt", "time"] }
 zbus = { version = "6", default-features = false, features = ["default-rt"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+mac-usernotifications = "0.3.1"
 notify-rust = { version = "4.19", features = ["preview-macos-un"] }
 
 [lints]

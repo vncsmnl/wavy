@@ -33,6 +33,7 @@ pub struct Tray {
     log: MenuItem<Wry>,
     log_other: Submenu<Wry>,
     amounts: Vec<(u32, MenuItem<Wry>)>,
+    other: MenuItem<Wry>,
     snooze: MenuItem<Wry>,
     pause: Submenu<Wry>,
     durations: Vec<(PauseFor, MenuItem<Wry>)>,
@@ -67,6 +68,9 @@ impl Tray {
         let open = item("open")?;
         let log = item("log")?;
         let log_other = Submenu::with_id_and_items(app, "log-other", "", true, &refs(&amounts))?;
+        // The widget has the form for any volume and drink.
+        let other = item("open")?;
+        log_other.append(&other)?;
         let snooze = item("snooze")?;
         let pause = Submenu::with_id_and_items(app, "pause", "", true, &refs(&durations))?;
         let resume = item("resume")?;
@@ -113,6 +117,7 @@ impl Tray {
             log,
             log_other,
             amounts,
+            other,
             snooze,
             pause,
             durations,
@@ -145,6 +150,7 @@ impl Tray {
         for (amount, item) in &self.amounts {
             item.set_text(ml("menu.amount", *amount))?;
         }
+        self.other.set_text(say("menu.other"))?;
         self.snooze
             .set_text(text(locale, "menu.snooze", &[("minutes", &minutes)]))?;
         self.pause.set_text(say("menu.pause"))?;

@@ -1,21 +1,26 @@
 //! Finds out whether the desktop shows tray icons at all. GNOME needs an extension for it.
 
-/// True when something on the session bus draws tray icons.
-pub async fn is_present() -> bool {
-    owner_exists().await.unwrap_or(false)
+use zbus::OwnedVariant;
+
+use super::bus::{CALL_LIMIT, call, within};
+
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+
+/// True when something draws tray icons. The watcher alone is not enough: it only keeps the list
+/// of icons, and may run without anything that shows them.
+pub fn is_present() -> bool {
+    matches!(within(CALL_LIMIT, has_host()), Some(Ok(true)))
 }
 
-async fn owner_exists() -> zbus::Result<bool> {
-    zbus::Connection::session()
-        .await?
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "NameHasOwner",
-            &("org.kde.StatusNotifierWatcher",),
-        )
-        .await?
-        .body()
-        .deserialize()
+async fn has_host() -> zbus::Result<bool> {
+    let reply = call(
+        WATCHER,
+        "/StatusNotifierWatcher",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        &(WATCHER, "IsStatusNotifierHostRegistered"),
+    )
+    .await?;
+    let value: OwnedVariant = reply.body().deserialize()?;
+    value.try_into()
 }

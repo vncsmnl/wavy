@@ -30,6 +30,8 @@ SmartScreen may say it protected your PC. Choose **More info**, then **Run anywa
 3. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 4. Confirm once. macOS remembers the choice.
 
+With **Open with the system** on, opening Wavy by hand shows only the menu bar icon.
+
 If macOS does not deliver notifications, Wavy opens its own widget beside the menu bar icon as the reminder.
 
 ## Linux
@@ -40,4 +42,4 @@ On Wayland, the desktop decides where the widget opens.
 
 ## Remove
 
-Use **Settings → Your data → Delete everything** first if you also want your data gone. Then uninstall as usual. Uninstalling alone keeps the database.
+Use **Settings → Your data → Erase all data** first if you also want your data gone. Then uninstall as usual. Uninstalling alone keeps the database.

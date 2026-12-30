@@ -17,7 +17,7 @@ use wavy_engine::{Engine, ExportFormat, Result};
 use crate::platform::autostart;
 use crate::platform::notify::Permission;
 use crate::windows::{self, Panel};
-use crate::{Shell, tray_is_visible};
+use crate::{Shell, logging, tray_is_visible};
 
 /// Stored settings plus what the system reports.
 #[derive(Serialize)]
@@ -97,11 +97,6 @@ pub async fn save_preferences(app: AppHandle, preferences: Preferences) -> Resul
 #[tauri::command]
 pub async fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool> {
     blocking(app, move |_, _| Ok(autostart::set(enabled))).await
-}
-
-#[tauri::command]
-pub async fn save_goal(app: AppHandle, goal: GoalInput) -> Result<Snapshot> {
-    engine(app, |engine| engine.save_goal(goal)).await
 }
 
 #[tauri::command]
@@ -200,12 +195,19 @@ pub async fn erase_all(app: AppHandle, confirmed: bool) -> Result<Snapshot> {
         return Err(ErrorCode::InvalidInput);
     }
     blocking(app, |app, shell| {
-        let snapshot = shell.engine.erase_all()?;
-        // The data is gone at this point, so what follows must not report a failure.
-        if shell.log.as_ref().is_some_and(|log| log.clear().is_err()) {
-            tracing::warn!("the log could not be cleared");
+        // Each part runs even when another fails. After a failure the panel stays where it is,
+        // so the user can try again.
+        let erased = shell.engine.erase_all();
+        let unregistered = autostart::remove();
+        // Last, because the other parts may log.
+        let forgotten = match &shell.log {
+            Some(log) => log.clear(),
+            None => logging::remove_files(&shell.log_folder),
+        };
+        let snapshot = erased?;
+        if !unregistered || forgotten.is_err() {
+            return Err(ErrorCode::Storage);
         }
-        autostart::set(false);
         windows::show_panel(app, Panel::Onboarding);
         Ok(snapshot)
     })
@@ -227,7 +229,7 @@ pub async fn resize_widget(window: WebviewWindow, height: f64) -> Result<()> {
 
 #[tauri::command]
 pub async fn close_window(window: WebviewWindow) -> Result<()> {
-    window.destroy().map_err(|_| ErrorCode::Internal)
+    windows::close(&window).map_err(|_| ErrorCode::Internal)
 }
 
 #[tauri::command]

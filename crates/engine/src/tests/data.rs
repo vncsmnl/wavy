@@ -416,7 +416,7 @@ fn an_old_notification_cannot_write_into_a_new_diary() {
     rig.run_until("2026-12-30 08:00");
     let id = rig.notifier.last().notice_id;
     rig.engine.erase_all().unwrap();
-    let late = rig.engine.add_quick(Some(&id));
+    let late = rig.engine.add_quick(Some((&id, 250)));
     assert_eq!(late, Err(ErrorCode::NotFound));
     assert_eq!(rig.snapshot().pure_ml, 0);
 }

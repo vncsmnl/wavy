@@ -55,10 +55,10 @@ The full contract lives in code, in one place per side:
 
 Rules both sides rely on:
 
-- Rust recomputes the estimate in `save_goal` and `save_profile`. The client never sends a calculated result.
-- `save_goal` rejects anything but `off` when screening is `yes` or `unsure`, or the known age is under 18.
+- Rust recomputes the estimate in `save_profile`. The client never sends a calculated result.
+- `save_profile` stores the goal as `off` when screening is `yes` or `unsure`, or the known age is under 18.
 - Screening `null` accepts a manual goal but never enables reminders. Phase 1 data is in this state, so Phase 2 opens the screening once after the update.
-- `mode` is `passive` when `save_goal` would reject a goal, `noGoal` when none is set, and `active` otherwise.
+- `mode` is `passive` when screening or age forbids a goal, `noGoal` when none is set, and `active` otherwise.
 - File paths come from native dialogs opened by Rust. The webview never sends or receives a path.
 - `Undo` is `delete_entry` with the id just created. It does not restore the tone level.
 
@@ -72,10 +72,10 @@ The TypeScript types are written by hand. A Rust test generates `src/shared/fixt
 
 - **Windows and macOS:** left click opens the widget beside the icon; right click opens the menu. Position is computed from the icon rectangle and clamped to that monitor's work area before the window is shown.
 - **Linux:** the menu is the entry point. The widget opens from "Open Wavy", and the compositor chooses where. No Linux click event or position is promised.
-- **GNOME without the AppIndicator extension** shows no icon. A second launch opens the widget, and onboarding explains why.
+- **GNOME without the AppIndicator extension** shows no icon. A second launch opens the widget, and onboarding explains why. Closing onboarding before it is finished quits Wavy there.
 - The widget closes on `Esc`, and on focus loss except while a form is open.
 - Windows are created on demand from an async command or separate thread, and destroyed on close. Creating one inside an event handler deadlocks on Windows. The cost is a short opening delay, measured in spike S4.
-- Menus are built once. Only text and enabled state change.
+- Menus are built once. After that only text and enabled state change, and Pause and Resume take each other's place.
 - The icon has a few fill levels; macOS uses a template image. Tooltips never hold unique information.
 
 ## Dependencies
@@ -86,7 +86,10 @@ The TypeScript types are written by hand. A Rust test generates `src/shared/fixt
 | `tauri-plugin-single-instance` | 2.5.5 | One instance; registered first |
 | `tauri-plugin-dialog` | 2.9.0 | Save and open dialogs (Phase 4) |
 | `auto-launch` | 0.6.1 | Start with the system; `CurrentUser` on Windows |
-| `notify-rust` | 4.19 | Notifications, behind `Notifier` |
+| `notify-rust` | 4.19 | Notifications on macOS and Linux, behind `Notifier` |
+| `mac-usernotifications` | 0.3.1 | Removes an answered notification on macOS. Already under `notify-rust` |
+| `tauri-winrt-notification`, `windows` | 0.8.1, 0.62 | Notifications on Windows, and whether they are turned off |
+| `zbus`, `tokio` | 6, 1 | Linux: finds a tray and limits every wait for a desktop service |
 | `rusqlite`, `rusqlite_migration` | 0.43, 2.9 | Storage. 0.44 does not match the migration crate |
 | `jiff` | 1.x | Time and zones. Chrono is [no longer maintained](https://rustsec.org/advisories/RUSTSEC-2026-0543) |
 | `sys-locale` | 0.3.2 | System language |

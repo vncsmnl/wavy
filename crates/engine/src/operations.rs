@@ -99,16 +99,20 @@ impl Engine {
         Ok(self.run(Caller::Operation, |work| add(work, entry))?.1)
     }
 
-    /// Log from a notification or the menu: quick volume, water, now. `notice_id` marks it as answered.
-    pub fn add_quick(&self, notice_id: Option<&str>) -> Result<Snapshot> {
+    /// Log water, now, from a notification or the menu. `notice` is the notification's id and the
+    /// volume printed on its button, which counts even if the quick volume has changed since.
+    pub fn add_quick(&self, notice: Option<(&str, u32)>) -> Result<Snapshot> {
         // A notification button pressed twice sends the same notice id, so it logs only once.
-        let id = notice_id.map_or_else(new_id, str::to_owned);
+        let id = notice.map_or_else(new_id, |(id, _)| id.to_owned());
         let log = |work: &mut Work| {
             // A button pressed just before an erase must not write into the new diary.
-            if notice_id.is_some() && storage::notice(work.conn, &id)?.is_none() {
+            if notice.is_some() && storage::notice(work.conn, &id)?.is_none() {
                 return Err(ErrorCode::NotFound);
             }
-            let ml = work.preferences()?.quick_ml;
+            let ml = match notice {
+                Some((_, ml)) => ml,
+                None => work.preferences()?.quick_ml,
+            };
             add(
                 work,
                 NewEntry {

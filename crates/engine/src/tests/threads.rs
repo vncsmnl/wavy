@@ -146,7 +146,7 @@ fn an_entry_while_the_reminder_is_being_shown_answers_it() {
     rig.run_until("2026-12-30 07:59:59");
     let engine = rig.engine.clone();
     rig.notifier.on_show(move |reminder| {
-        engine.add_quick(Some(&reminder.notice_id)).unwrap();
+        engine.add_quick(Some((&reminder.notice_id, 250))).unwrap();
     });
     rig.run_until("2026-12-30 08:00");
     let notice = &rig.notices()[0];

@@ -1,8 +1,8 @@
-//! Native notifications through notify-rust. Reports refusals, so the caller can fall back.
+//! Native notifications. Reports refusals, so the caller can fall back.
 
 use std::sync::Arc;
-#[cfg(windows)]
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(windows))]
+use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 use std::{
@@ -10,16 +10,23 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+#[cfg(not(windows))]
 use notify_rust::{Notification, NotificationResponse};
 use serde::Serialize;
 
-const LOG: &str = "log";
+const LOG: &str = "log:";
 const SNOOZE: &str = "snooze";
+
+/// How long to wait for an answer. The system may lose a notification without a word, and a wait
+/// without an end would keep its thread forever.
+#[cfg(not(windows))]
+const ANSWER_LIMIT: Duration = Duration::from_secs(60 * 60);
 
 /// What the user did with a notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
-    Log,
+    /// The volume printed on the button.
+    Log(u32),
     Snooze,
     Open,
 }
@@ -31,7 +38,7 @@ pub enum Answer {
 pub enum Permission {
     Granted,
     Denied,
-    /// Not asked yet, or this system offers no way to know.
+    /// Not asked yet, or the system did not say.
     Unknown,
     Unsupported,
 }
@@ -40,6 +47,7 @@ pub struct Message {
     pub id: String,
     pub body: String,
     pub log_label: String,
+    pub log_ml: u32,
     /// `None` when this reminder may not be snoozed again.
     pub snooze_label: Option<String>,
     pub sound: bool,
@@ -54,10 +62,7 @@ pub struct Notifications {
     #[cfg_attr(not(windows), allow(dead_code))]
     app_id: String,
     on_answer: OnAnswer,
-    /// Whether the last attempt failed.
-    #[cfg(windows)]
-    refused: AtomicBool,
-    /// Kept so a reminder that no longer applies can be closed while its thread waits for an answer.
+    /// Kept so a reminder that no longer applies can be closed.
     #[cfg(target_os = "linux")]
     shown: Arc<Mutex<HashMap<String, Arc<notify_rust::NotificationHandle>>>>,
 }
@@ -67,114 +72,162 @@ impl Notifications {
         Self {
             app_id,
             on_answer,
-            #[cfg(windows)]
-            refused: AtomicBool::new(false),
             #[cfg(target_os = "linux")]
             shown: Arc::default(),
         }
     }
-
-    /// `Ok` means the system took it. Do Not Disturb may still hide it.
-    pub fn show(&self, message: &Message) -> Result<(), Refused> {
-        let mut notification = Notification::new();
-        notification.summary("Wavy");
-        self.fill(&mut notification, message)?;
-        let shown = notification.show();
-        #[cfg(windows)]
-        self.refused.store(shown.is_err(), Ordering::Relaxed);
-        let handle = shown.map_err(|_| Refused)?;
-        self.wait(message.id.clone(), handle);
-        Ok(())
-    }
 }
 
-fn add_buttons(notification: &mut Notification, message: &Message) {
-    notification.action(LOG, &message.log_label);
+/// The action and the label of each button.
+fn buttons(message: &Message) -> Vec<(String, &str)> {
+    // The volume travels with the button, because the quick volume may change before the press.
+    let mut buttons = vec![(
+        format!("{LOG}{}", message.log_ml),
+        message.log_label.as_str(),
+    )];
     if let Some(label) = &message.snooze_label {
-        notification.action(SNOOZE, label);
+        buttons.push((SNOOZE.to_owned(), label));
+    }
+    buttons
+}
+
+/// `None` as the action is a click on the notification itself.
+fn answer(action: Option<&str>) -> Option<Answer> {
+    match action {
+        None => Some(Answer::Open),
+        Some(SNOOZE) => Some(Answer::Snooze),
+        Some(action) => {
+            let ml = action.strip_prefix(LOG)?.parse().ok()?;
+            Some(Answer::Log(ml))
+        }
     }
 }
 
-fn answer(response: &NotificationResponse) -> Option<Answer> {
+#[cfg(not(windows))]
+fn answer_to(response: &NotificationResponse) -> Option<Answer> {
     match response {
-        NotificationResponse::Default => Some(Answer::Open),
-        NotificationResponse::Action(id) if id == LOG => Some(Answer::Log),
-        NotificationResponse::Action(id) if id == SNOOZE => Some(Answer::Snooze),
+        NotificationResponse::Default => answer(None),
+        NotificationResponse::Action(action) => answer(Some(action)),
         _ => None,
     }
 }
 
+#[cfg(not(windows))]
+fn add_buttons(notification: &mut Notification, message: &Message) {
+    for (action, label) in buttons(message) {
+        notification.action(&action, label);
+    }
+}
+
 #[cfg(windows)]
-impl Notifications {
-    fn fill(&self, notification: &mut Notification, message: &Message) -> Result<(), Refused> {
-        // The subtitle is the second line. An empty one would leave a gap above the text.
-        notification
-            .subtitle(&message.body)
-            // The buttons stop working once the toast leaves the screen, so keep it there longer.
-            .timeout(notify_rust::Timeout::Never);
-        // Only an installed app has a Start menu shortcut with this id. Development builds use
-        // notify-rust's default id, because Windows silently drops toasts from unknown ones.
-        if !cfg!(debug_assertions) {
-            notification.app_id(&self.app_id);
+mod toast {
+    use tauri_winrt_notification::{Duration, Sound, Toast};
+    use windows::UI::Notifications::{NotificationSetting, ToastNotificationManager};
+    use windows::core::HSTRING;
+
+    use super::{Message, Notifications, Permission, Refused, answer, buttons};
+
+    impl Notifications {
+        /// `Ok` means the system took it. Do Not Disturb may still hide it.
+        pub fn show(&self, message: &Message) -> Result<(), Refused> {
+            // Windows accepts a toast from a blocked app and then drops it without an error.
+            if self.permission() == Permission::Denied {
+                return Err(Refused);
+            }
+            let id = message.id.clone();
+            let on_answer = self.on_answer.clone();
+            let mut toast = Toast::new(self.toast_id())
+                .title("Wavy")
+                .text1(&message.body)
+                // `None` makes the toast silent.
+                .sound(message.sound.then_some(Sound::Default))
+                .duration(Duration::Long)
+                .on_activated(move |action| {
+                    if let Some(answer) = answer(action.as_deref()) {
+                        on_answer(&id, answer);
+                    }
+                    Ok(())
+                });
+            for (action, label) in buttons(message) {
+                toast = toast.add_button(label, &action);
+            }
+            toast.show().map_err(|_| Refused)
         }
-        // Without a name the toast is silent.
-        if message.sound {
-            notification.sound_name("Default");
+
+        /// The crate gives its toasts no tag, so Windows cannot find one to remove. It leaves the
+        /// screen after 25 s by itself.
+        pub fn dismiss(&self, _id: &str) {}
+
+        pub fn permission(&self) -> Permission {
+            let id = HSTRING::from(self.toast_id());
+            let setting = ToastNotificationManager::CreateToastNotifierWithId(&id)
+                .and_then(|notifier| notifier.Setting());
+            match setting {
+                Ok(NotificationSetting::Enabled) => Permission::Granted,
+                Ok(_) => Permission::Denied,
+                // Windows does not know the app before its first toast.
+                Err(_) => Permission::Unknown,
+            }
         }
-        add_buttons(notification, message);
-        Ok(())
-    }
 
-    fn wait(&self, id: String, handle: notify_rust::NotificationHandle) {
-        spawn_wait(id, handle, self.on_answer.clone());
-    }
-
-    /// notify-rust cannot remove a toast on Windows. It leaves the screen after 25 s by itself.
-    pub fn dismiss(&self, _id: &str) {}
-
-    /// Desktop apps need no permission on Windows. notify-rust cannot ask whether the user turned
-    /// them off, so the only sign is a refusal.
-    pub fn permission(&self) -> Permission {
-        if self.refused.load(Ordering::Relaxed) {
-            Permission::Denied
-        } else {
-            Permission::Granted
+        /// Windows has no prompt for desktop apps.
+        pub fn request_permission(&self) -> Permission {
+            self.permission()
         }
-    }
 
-    /// Windows has no prompt for desktop apps.
-    pub fn request_permission(&self) -> Permission {
-        self.permission()
+        /// Only an installed app has a Start menu shortcut with Wavy's id, and Windows silently
+        /// drops toasts from unknown ones. Development builds borrow the id of PowerShell.
+        fn toast_id(&self) -> &str {
+            if cfg!(debug_assertions) {
+                Toast::POWERSHELL_APP_ID
+            } else {
+                &self.app_id
+            }
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 impl Notifications {
-    fn fill(&self, notification: &mut Notification, message: &Message) -> Result<(), Refused> {
+    /// `Ok` means the system took it. A Focus may still hide it.
+    pub fn show(&self, message: &Message) -> Result<(), Refused> {
         // Asking here would block the reminder loop until the user answers the system prompt.
         if self.permission() != Permission::Granted {
             return Err(Refused);
         }
+        let mut notification = Notification::new();
         notification
+            .summary("Wavy")
             .id(message.id.as_str())
             .body(&message.body)
-            // The reminder closes after 10 minutes. "Clear All" sends no event, so without a
-            // limit the waiting thread would stay forever.
-            .timeout(notify_rust::Timeout::Milliseconds(10 * 60 * 1000));
+            // "Clear All" sends no event.
+            .timeout(ANSWER_LIMIT);
         if message.sound {
             notification.sound_name("Glass");
         }
-        add_buttons(notification, message);
+        add_buttons(&mut notification, message);
+        let handle = notification.show().map_err(|_| Refused)?;
+
+        let id = message.id.clone();
+        let on_answer = self.on_answer.clone();
+        std::thread::spawn(move || {
+            // An error means the system closed the notification without an answer.
+            let _ = handle.wait_for_response(|response: &NotificationResponse| {
+                if let Some(answer) = answer_to(response) {
+                    on_answer(&id, answer);
+                }
+            });
+        });
         Ok(())
     }
 
-    fn wait(&self, id: String, handle: notify_rust::NotificationHandle) {
-        spawn_wait(id, handle, self.on_answer.clone());
+    pub fn dismiss(&self, id: &str) {
+        // Outside an app bundle there is no notification centre, and asking for it aborts.
+        if self.permission() == Permission::Granted {
+            mac_usernotifications::blocking::cancel_pending(id);
+            mac_usernotifications::blocking::close_delivered(id);
+        }
     }
-
-    /// Waiting for the answer consumes the only handle that can close the notification, so an
-    /// outdated one stays until its 10-minute limit. A late answer still logs, at most once.
-    pub fn dismiss(&self, _id: &str) {}
 
     pub fn permission(&self) -> Permission {
         let Ok(settings) = notify_rust::get_notification_settings_blocking() else {
@@ -198,119 +251,149 @@ impl Notifications {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
-fn spawn_wait(id: String, handle: notify_rust::NotificationHandle, on_answer: OnAnswer) {
-    std::thread::spawn(move || {
-        // An error means the system closed the notification without an answer.
-        let _ = handle.wait_for_response(|response: &NotificationResponse| {
-            if let Some(answer) = answer(response) {
-                on_answer(&id, answer);
-            }
-        });
-    });
-}
-
 #[cfg(target_os = "linux")]
-impl Notifications {
-    fn fill(&self, notification: &mut Notification, message: &Message) -> Result<(), Refused> {
-        let abilities = notify_rust::get_capabilities().map_err(|_| Refused)?;
-        notification
-            .appname("Wavy")
-            .icon("wavy")
-            .body(&message.body);
-        if message.sound {
-            notification.sound_name("message-new-instant");
-        } else {
-            notification.hint(notify_rust::Hint::SuppressSound(true));
-        }
-        if abilities.iter().any(|ability| ability == "actions") {
-            // This id makes a click on the body count as an answer. It needs no label.
-            notification.action("default", "");
-            add_buttons(notification, message);
-        }
-        Ok(())
-    }
+mod desktop {
+    use std::sync::MutexGuard;
 
-    fn wait(&self, id: String, handle: notify_rust::NotificationHandle) {
-        let handle = Arc::new(handle);
-        self.lock_shown().insert(id.clone(), handle.clone());
-        let on_answer = self.on_answer.clone();
-        let shown = self.shown.clone();
-        std::thread::spawn(move || {
-            zbus::block_on(
-                handle.wait_for_action_async(|response: &NotificationResponse| {
-                    if let Some(answer) = answer(response) {
+    use notify_rust::NotificationHandle;
+
+    use super::*;
+    use crate::platform::bus::{CALL_LIMIT, call, within};
+
+    const SERVICE: &str = "org.freedesktop.Notifications";
+
+    impl Notifications {
+        /// `Ok` means the system took it. Do Not Disturb may still hide it.
+        pub fn show(&self, message: &Message) -> Result<(), Refused> {
+            let has_buttons = abilities()
+                .ok_or(Refused)?
+                .iter()
+                .any(|ability| ability == "actions");
+            let mut notification = Notification::new();
+            notification
+                .summary("Wavy")
+                .appname("Wavy")
+                .icon("wavy")
+                .body(&message.body);
+            if message.sound {
+                notification.sound_name("message-new-instant");
+            } else {
+                notification.hint(notify_rust::Hint::SuppressSound(true));
+            }
+            if has_buttons {
+                // This id makes a click on the body count as an answer. It needs no label.
+                notification.action("default", "");
+                add_buttons(&mut notification, message);
+            }
+            let handle = within(CALL_LIMIT, notification.show_async())
+                .and_then(Result::ok)
+                .ok_or(Refused)?;
+            self.keep(message.id.clone(), Arc::new(handle), has_buttons);
+            Ok(())
+        }
+
+        fn keep(&self, id: String, handle: Arc<NotificationHandle>, has_buttons: bool) {
+            if !has_buttons {
+                // Nothing to wait for, so nothing would ever remove the older ones.
+                self.lock_shown().clear();
+            }
+            self.lock_shown().insert(id.clone(), handle.clone());
+            if !has_buttons {
+                return;
+            }
+            let on_answer = self.on_answer.clone();
+            let shown = self.shown.clone();
+            std::thread::spawn(move || {
+                let wait = handle.wait_for_action_async(|response: &NotificationResponse| {
+                    if let Some(answer) = answer_to(response) {
                         on_answer(&id, answer);
                     }
-                }),
-            );
-            shown
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
-        });
-    }
+                });
+                within(ANSWER_LIMIT, wait);
+                lock(&shown).remove(&id);
+            });
+        }
 
-    pub fn dismiss(&self, id: &str) {
-        let handle = self.lock_shown().remove(id);
-        if let Some(handle) = handle {
-            zbus::block_on(handle.close_async());
+        pub fn dismiss(&self, id: &str) {
+            let handle = self.lock_shown().remove(id);
+            if let Some(handle) = handle {
+                within(CALL_LIMIT, handle.close_async());
+            }
+        }
+
+        /// There is no permission on Linux, only a notification server that is there or not.
+        pub fn permission(&self) -> Permission {
+            match abilities() {
+                Some(_) => Permission::Granted,
+                None => Permission::Unsupported,
+            }
+        }
+
+        pub fn request_permission(&self) -> Permission {
+            self.permission()
+        }
+
+        fn lock_shown(&self) -> MutexGuard<'_, HashMap<String, Arc<NotificationHandle>>> {
+            lock(&self.shown)
         }
     }
 
-    /// There is no permission on Linux, only a notification server that is there or not.
-    pub fn permission(&self) -> Permission {
-        match notify_rust::get_capabilities() {
-            Ok(_) => Permission::Granted,
-            Err(_) => Permission::Unsupported,
-        }
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn request_permission(&self) -> Permission {
-        self.permission()
-    }
-
-    fn lock_shown(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<String, Arc<notify_rust::NotificationHandle>>> {
-        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    /// What the notification server can do. `None` without a server.
+    fn abilities() -> Option<Vec<String>> {
+        let path = "/org/freedesktop/Notifications";
+        let ask = call(SERVICE, path, SERVICE, "GetCapabilities", &());
+        within(CALL_LIMIT, ask)?.ok()?.body().deserialize().ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use notify_rust::CloseReason;
-
     use super::*;
 
     #[test]
     fn only_a_deliberate_action_counts_as_an_answer() {
-        let action = |id: &str| answer(&NotificationResponse::Action(id.into()));
-        assert_eq!(action("log"), Some(Answer::Log));
-        assert_eq!(action("snooze"), Some(Answer::Snooze));
-        assert_eq!(action("something else"), None);
-        assert_eq!(answer(&NotificationResponse::Default), Some(Answer::Open));
+        assert_eq!(answer(Some("log:250")), Some(Answer::Log(250)));
+        assert_eq!(answer(Some("snooze")), Some(Answer::Snooze));
+        assert_eq!(answer(None), Some(Answer::Open));
+        for other in ["log", "log:", "log:a lot", "something else"] {
+            assert_eq!(answer(Some(other)), None, "{other}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_closed_notification_is_no_answer() {
+        use notify_rust::CloseReason;
         for reason in [CloseReason::Expired, CloseReason::Dismissed] {
-            assert_eq!(answer(&NotificationResponse::Closed(reason)), None);
+            assert_eq!(answer_to(&NotificationResponse::Closed(reason)), None);
         }
     }
 
     #[test]
-    fn a_reminder_that_cannot_be_snoozed_has_one_button() {
+    fn every_button_leads_to_its_answer() {
         let mut message = Message {
             id: "n".into(),
             body: "text".into(),
-            log_label: "Log".into(),
+            log_label: "Log 350".into(),
+            log_ml: 350,
             snooze_label: Some("Snooze".into()),
             sound: false,
         };
-        let buttons = |message: &Message| {
-            let mut notification = Notification::new();
-            add_buttons(&mut notification, message);
-            notification.actions
+        let answers = |message: &Message| -> Vec<_> {
+            let buttons = buttons(message);
+            let answers = buttons.iter().map(|(action, _)| answer(Some(action)));
+            answers.collect()
         };
-        assert_eq!(buttons(&message), ["log", "Log", "snooze", "Snooze"]);
+        assert_eq!(
+            answers(&message),
+            [Some(Answer::Log(350)), Some(Answer::Snooze)]
+        );
+        // One that cannot be snoozed again.
         message.snooze_label = None;
-        assert_eq!(buttons(&message), ["log", "Log"]);
+        assert_eq!(answers(&message), [Some(Answer::Log(350))]);
     }
 }

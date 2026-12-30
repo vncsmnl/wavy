@@ -21,7 +21,9 @@ impl Reminders {
         let on_answer = move |id: &str, answer: Answer| {
             let id = id.to_owned();
             match answer {
-                Answer::Log => act(&handle, move |engine| engine.add_quick(Some(&id))),
+                Answer::Log(ml) => {
+                    act(&handle, move |engine| engine.add_quick(Some((&id, ml))));
+                }
                 Answer::Snooze => act(&handle, move |engine| engine.snooze(Some(&id))),
                 Answer::Open => windows::show_widget(&handle),
             }
@@ -39,10 +41,13 @@ impl Notifier for Reminders {
             return Ok(());
         }
         tracing::info!("the system refused the notification, showing the widget");
-        windows::open_as_reminder(&self.app, &reminder.notice_id).map_err(|_| {
-            tracing::warn!("the widget could not replace the notification");
-            ErrorCode::Unsupported
-        })
+        match windows::open_as_reminder(&self.app, &reminder.notice_id) {
+            Ok(true) => Ok(()),
+            _ => {
+                tracing::warn!("the widget could not replace the notification");
+                Err(ErrorCode::Unsupported)
+            }
+        }
     }
 
     fn dismiss(&self, notice_id: &str) {
@@ -59,6 +64,7 @@ fn message(reminder: &Reminder) -> Message {
         id: reminder.notice_id.clone(),
         body: text(locale, &reminder.message_id, &[]),
         log_label: text(locale, "notification.log", &[("amount", &amount)]),
+        log_ml: reminder.quick_ml,
         snooze_label: reminder
             .can_snooze
             .then(|| text(locale, "notification.snooze", &[("minutes", &minutes)])),
