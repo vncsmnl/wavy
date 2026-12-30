@@ -2,7 +2,7 @@ import "../styles/base.css";
 import "../styles/widget.css";
 
 import { call } from "../shared/api";
-import { SnapshotStore } from "../shared/store";
+import { createStartup, SnapshotStore } from "../shared/store";
 import { WidgetController } from "./state";
 import { WidgetView } from "./view";
 
@@ -25,8 +25,6 @@ async function boot(): Promise<void> {
   });
 
   const view = new WidgetView(app, controller);
-  view.renderLoading();
-
   let lastHeight = 0;
   const syncHeight = (): void => {
     const rect = view.root.getBoundingClientRect();
@@ -44,6 +42,9 @@ async function boot(): Promise<void> {
     requestAnimationFrame(syncHeight);
   };
 
+  // Subscribe to faults and refresh errors before starting so early errors are visible.
+  store.onFault((code) => controller.reportFault(code));
+  store.onRefreshError((code) => controller.reportFault(code));
   store.subscribe(renderNow);
   controller.subscribe(renderNow);
 
@@ -59,7 +60,15 @@ async function boot(): Promise<void> {
     }
   });
 
-  await store.start();
+  const start = createStartup(store, {
+    onBeforeStart: () => view.renderLoading(),
+    onError: (locale, code, retry) => {
+      view.renderStartupError(locale, code, retry);
+      requestAnimationFrame(syncHeight);
+    },
+  });
+
+  await start();
 }
 
 void boot();

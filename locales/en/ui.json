@@ -1,5 +1,4 @@
 {
-  "ui.app.name": "Wavy",
   "ui.app.onboardingTitle": "Wavy — Setup",
   "ui.app.historyTitle": "Wavy — History",
   "ui.app.settingsTitle": "Wavy — Settings",
@@ -51,9 +50,10 @@
   "ui.widget.snoozed": "Snoozed for {min} min.",
   "ui.widget.pausedStatus": "Reminders paused.",
   "ui.widget.resumedStatus": "Reminders resumed.",
+  "ui.common.retry": "Try again",
+
+  "ui.widget.errorStatus": "Error",
   "ui.widget.invalidVolume": "Enter a volume between 1 and 5,000 ml.",
-  "ui.widget.passiveLabel": "Diary only",
-  "ui.widget.noGoalLabel": "No goal set",
   "ui.widget.loading": "Loading…",
 
   "ui.onboarding.healthTitle": "Before we start",
@@ -100,7 +100,9 @@
   "ui.onboarding.wakeTime": "Wake up",
   "ui.onboarding.sleepTime": "Sleep",
   "ui.onboarding.continue": "Continue",
-  "ui.onboarding.answerHeatPrompt": "Choose No or Yes to continue.",
+  "ui.onboarding.notifDeniedTitle": "Notifications are off",
+  "ui.onboarding.notifDeniedBody": "System notifications were not allowed. Wavy will open its own widget beside the tray icon instead. You can change this anytime in system settings.",
+  "ui.onboarding.done": "Done",
 
   "ui.onboarding.estimateTitle": "Your water goal",
   "ui.onboarding.mlPerDay": "ml per day",
@@ -177,6 +179,7 @@
   "ui.history.drinkLabelPlaceholder": "Coffee, tea…",
   "ui.history.amountLabel": "Amount in ml",
   "ui.history.timeLabel": "Time",
+  "ui.history.timeZoneNote": "Time zone: {zone}",
   "ui.history.editTimeValue": "{day}, {time}",
   "ui.history.editNote": "Editing an entry also updates that day's total and streak.",
   "ui.history.deleteEntry": "Delete entry",
@@ -221,6 +224,7 @@
   "ui.settings.langEn": "English",
   "ui.settings.autostart": "Open with the system",
   "ui.settings.yourData": "Your data",
+  "ui.settings.quit": "Quit Wavy",
   "ui.settings.testReminder": "Test reminder",
   "ui.settings.testSent": "Test reminder sent.",
   "ui.settings.notifPermissionLabel": "Notifications",
@@ -278,6 +282,7 @@
   "ui.settings.foodRow": "From food",
   "ui.settings.foodMl": "{ml} ml",
   "ui.settings.drinksCustomLabel": "Other drinks (ml)",
+  "ui.settings.drinksExact": "{ml} ml",
   "ui.settings.cancel": "Cancel",
   "ui.settings.save": "Save",
   "ui.settings.efsaEstimateLabel": "EFSA reference: {total} ml · Food: −{food} ml · Drinks: {drinks}",

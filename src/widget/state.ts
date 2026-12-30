@@ -29,6 +29,7 @@ export interface WidgetUiState {
   justLogged: { id: string; ml: number } | null;
   failedEntry: NewEntry | null;
   errorCode: ErrorCode | null;
+  errorSeq: number;
   statusNotice: string | null;
 }
 
@@ -64,6 +65,7 @@ export class WidgetController {
     justLogged: null,
     failedEntry: null,
     errorCode: null,
+    errorSeq: 0,
     statusNotice: null,
   };
 
@@ -83,6 +85,18 @@ export class WidgetController {
 
   private emit(): void {
     for (const fn of this.listeners) fn();
+  }
+
+  private recordError(code: ErrorCode): void {
+    if (code === "cancelled") return;
+    this.ui.errorCode = code;
+    this.ui.errorSeq += 1;
+  }
+
+  reportFault(code: ErrorCode): void {
+    if (code === "cancelled") return;
+    this.recordError(code);
+    this.emit();
   }
 
   private clearUndoTimer(): void {
@@ -152,7 +166,7 @@ export class WidgetController {
       return true;
     } catch (err) {
       this.ui.failedEntry = entry;
-      this.ui.errorCode = toErrorCode(err);
+      this.recordError(toErrorCode(err));
       this.clearUndoTimer();
       this.ui.justLogged = null;
       return false;
@@ -180,7 +194,7 @@ export class WidgetController {
       this.ui.statusNotice = "undone";
       return true;
     } catch (err) {
-      this.ui.errorCode = toErrorCode(err);
+      this.recordError(toErrorCode(err));
       return false;
     } finally {
       this.inFlight = false;
@@ -204,7 +218,7 @@ export class WidgetController {
       this.ui.errorCode = null;
       this.ui.statusNotice = "snoozed";
     } catch (err) {
-      this.ui.errorCode = toErrorCode(err);
+      this.recordError(toErrorCode(err));
     } finally {
       this.inFlight = false;
       this.ui.pending = false;
@@ -226,7 +240,7 @@ export class WidgetController {
       this.ui.errorCode = null;
       this.ui.statusNotice = duration === "off" ? "resumed" : "paused";
     } catch (err) {
-      this.ui.errorCode = toErrorCode(err);
+      this.recordError(toErrorCode(err));
     } finally {
       this.inFlight = false;
       this.ui.pending = false;

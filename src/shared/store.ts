@@ -1,10 +1,12 @@
 import { call, on, type Unlisten } from "./api";
-import type { ErrorCode, Snapshot } from "./contract";
+import type { ErrorCode, Locale, Snapshot } from "./contract";
+import { toErrorCode } from "./i18n";
 
 export interface StoreDeps {
   getSnapshot: () => Promise<Snapshot>;
   subscribe: (handler: (snapshot: Snapshot) => void) => Promise<Unlisten>;
   subscribeFault?: (handler: (code: ErrorCode) => void) => Promise<Unlisten>;
+  extraSubscriptions?: (() => Promise<Unlisten>)[];
 }
 
 const defaultDeps: StoreDeps = {
@@ -13,9 +15,45 @@ const defaultDeps: StoreDeps = {
   subscribeFault: (handler) => on("wavy://fault", handler),
 };
 
+export function browserLocale(): Locale {
+  const lang = typeof navigator !== "undefined" ? navigator.language : "en";
+  return lang.toLowerCase().startsWith("pt") ? "pt-BR" : "en";
+}
+
+export interface StartupHooks {
+  onBeforeStart?: () => void;
+  onReady?: () => void | Promise<void>;
+  onError: (locale: Locale, code: ErrorCode, retry: () => void) => void;
+}
+
+/** Shared startup runner with overlapping-retry deduplication and rollback on failure. */
+export function createStartup(store: SnapshotStore, hooks: StartupHooks): () => Promise<void> {
+  let inFlight: Promise<void> | null = null;
+  const run = async (): Promise<void> => {
+    hooks.onBeforeStart?.();
+    try {
+      await store.start();
+      await hooks.onReady?.();
+    } catch (err) {
+      store.stop();
+      hooks.onError(browserLocale(), toErrorCode(err), () => void start());
+    }
+  };
+  const start = (): Promise<void> => {
+    if (!inFlight) {
+      inFlight = run().finally(() => {
+        inFlight = null;
+      });
+    }
+    return inFlight;
+  };
+  return start;
+}
+
 /**
  * Keeps the latest authoritative Snapshot while rejecting out-of-order fetch results.
- * Subscribes to `wavy://changed` before fetching, and refetches on window focus.
+ * Subscribes to `wavy://changed` before fetching, rolls back partial subscriptions on
+ * failure, and refetches on window focus.
  */
 export class SnapshotStore {
   private current: Snapshot | null = null;
@@ -23,12 +61,17 @@ export class SnapshotStore {
   private fetchSeq = 0;
   private listeners = new Set<(snapshot: Snapshot) => void>();
   private faultListeners = new Set<(code: ErrorCode) => void>();
-  private unlistenChanged: Unlisten | null = null;
-  private unlistenFault: Unlisten | null = null;
-  private started = false;
+  private refreshErrorListeners = new Set<(code: ErrorCode) => void>();
+  private unsubs: Unlisten[] = [];
+  private subscribed = false;
+  private starting: Promise<void> | null = null;
+  private startToken = 0;
   private readonly deps: StoreDeps;
   private readonly onFocus = (): void => {
-    void this.refresh();
+    void this.refresh().catch((err) => {
+      const code = toErrorCode(err);
+      for (const listener of this.refreshErrorListeners) listener(code);
+    });
   };
 
   constructor(deps: StoreDeps = defaultDeps) {
@@ -59,37 +102,94 @@ export class SnapshotStore {
     };
   }
 
-  async start(): Promise<void> {
-    if (this.started) return;
-    this.started = true;
+  onRefreshError(listener: (code: ErrorCode) => void): () => void {
+    this.refreshErrorListeners.add(listener);
+    return () => {
+      this.refreshErrorListeners.delete(listener);
+    };
+  }
 
-    // Subscribe first so no commit between subscribe and get_snapshot is missed.
-    this.unlistenChanged = await this.deps.subscribe((next) => {
-      this.eventGen += 1;
-      this.fetchSeq += 1;
-      this.commit(next);
+  start(): Promise<void> {
+    if (this.subscribed) return this.refresh().then(() => undefined);
+    if (this.starting) return this.starting;
+
+    const token = ++this.startToken;
+    const run = async (): Promise<void> => {
+      const localUnsubs: Unlisten[] = [];
+      let focusAttached = false;
+      const rollback = (): void => {
+        if (focusAttached && typeof window !== "undefined") {
+          window.removeEventListener("focus", this.onFocus);
+          focusAttached = false;
+        }
+        while (localUnsubs.length > 0) {
+          localUnsubs.pop()?.();
+        }
+      };
+
+      const registers: (() => Promise<Unlisten>)[] = [
+        () =>
+          this.deps.subscribe((next) => {
+            this.eventGen += 1;
+            this.fetchSeq += 1;
+            this.commit(next);
+          }),
+      ];
+      if (this.deps.subscribeFault) {
+        const subFault = this.deps.subscribeFault;
+        registers.push(() =>
+          subFault((code) => {
+            for (const listener of this.faultListeners) listener(code);
+          }),
+        );
+      }
+      if (this.deps.extraSubscriptions) {
+        registers.push(...this.deps.extraSubscriptions);
+      }
+
+      try {
+        // Subscribe first so no commit between subscribe and get_snapshot is missed.
+        for (const register of registers) {
+          const un = await register();
+          if (token !== this.startToken) {
+            un();
+            throw new Error("cancelled");
+          }
+          localUnsubs.push(un);
+        }
+        if (typeof window !== "undefined") {
+          window.addEventListener("focus", this.onFocus);
+          focusAttached = true;
+        }
+        this.unsubs = localUnsubs;
+        this.subscribed = true;
+        await this.refresh();
+        if (token !== this.startToken) {
+          this.stop();
+        }
+      } catch (err) {
+        if (this.unsubs === localUnsubs) {
+          this.unsubs = [];
+          this.subscribed = false;
+        }
+        rollback();
+        throw err;
+      }
+    };
+
+    this.starting = run().finally(() => {
+      this.starting = null;
     });
-
-    if (this.deps.subscribeFault) {
-      this.unlistenFault = await this.deps.subscribeFault((code) => {
-        for (const listener of this.faultListeners) listener(code);
-      });
-    }
-
-    if (typeof window !== "undefined") {
-      window.addEventListener("focus", this.onFocus);
-    }
-
-    await this.refresh();
+    return this.starting;
   }
 
   stop(): void {
-    if (!this.started) return;
-    this.started = false;
-    this.unlistenChanged?.();
-    this.unlistenFault?.();
-    this.unlistenChanged = null;
-    this.unlistenFault = null;
+    this.startToken += 1;
+    if (!this.subscribed) return;
+    this.subscribed = false;
+    while (this.unsubs.length > 0) {
+      this.unsubs.pop()?.();
+    }
     if (typeof window !== "undefined") {
       window.removeEventListener("focus", this.onFocus);
     }

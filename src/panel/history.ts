@@ -14,15 +14,24 @@ import {
   announce,
   append,
   buildMonthGrid,
+  captureFocus,
   clear,
   combineDayAndTime,
   createSegmented,
   el,
   extractLocalTimeInput,
+  localDayOf,
   monthRange,
   parseDay,
   shiftMonth,
 } from "../shared/dom";
+import {
+  createActionRow,
+  createErrorBanner,
+  createUnitField,
+  renderErrorShell,
+  restoreViewFocus,
+} from "../shared/fields";
 import { createIcon } from "../shared/icons";
 import {
   errorText,
@@ -44,27 +53,66 @@ type HistoryTab = "week" | "month" | "notices";
 export class HistoryView {
   private readonly container: HTMLElement;
   private readonly store: SnapshotStore;
+  private readonly errorBanner = createErrorBanner();
   private tab: HistoryTab = "week";
+  private lastToday: Day = "2026-12-30";
   private selectedDay: Day = "2026-12-30";
+  private followingTodayDay = true;
   private monthYear = 2026;
   private monthNum = 12;
+  private followingTodayMonth = true;
   private weekHistory: History | null = null;
   private monthHistory: History | null = null;
+  private weekReqSeq = 0;
+  private monthReqSeq = 0;
+  private weekError: ErrorCode | null = null;
+  private monthError: ErrorCode | null = null;
+  private actionError: ErrorCode | null = null;
   private editingEntry: Entry | null = null;
   private editKind: Kind = "water";
   private editMlDraft = "";
   private editLabelDraft = "";
+  private editOriginalTimeDraft = "";
   private editTimeDraft = "";
   private editTimeOpen = false;
-  private errorCode: ErrorCode | null = null;
   private validationMessage: string | null = null;
   private pending = false;
   private userSwitchedTab = false;
   private initialized = false;
+  private disposed = false;
+  private wasEditing = false;
 
   constructor(container: HTMLElement, store: SnapshotStore) {
     this.container = container;
     this.store = store;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+  }
+
+  private isAlive(): boolean {
+    return !this.disposed && this.container.isConnected;
+  }
+
+  private activeErrorMessage(loc: Locale): string | null {
+    if (this.validationMessage) return this.validationMessage;
+    const code = this.editingEntry
+      ? this.actionError
+      : this.tab === "month"
+        ? (this.monthError ?? this.actionError)
+        : (this.weekError ?? this.actionError);
+    return code ? errorText(loc, code) : null;
+  }
+
+  private syncError(): void {
+    this.errorBanner.set(this.activeErrorMessage(this.locale));
+  }
+
+  showExternalError(code: ErrorCode): void {
+    if (!this.isAlive() || code === "cancelled") return;
+    this.actionError = code;
+    this.syncError();
   }
 
   private get locale(): Locale {
@@ -72,16 +120,20 @@ export class HistoryView {
   }
 
   private get today(): Day {
-    return this.store.snapshot?.day ?? "2026-12-30";
+    return this.store.snapshot?.day ?? this.lastToday;
   }
 
   async mount(): Promise<void> {
+    this.actionError = null;
     const snap = this.store.snapshot;
     if (snap) {
+      this.lastToday = snap.day;
       this.selectedDay = snap.day;
+      this.followingTodayDay = true;
       const parts = parseDay(snap.day);
       this.monthYear = parts.year;
       this.monthNum = parts.month;
+      this.followingTodayMonth = true;
     }
 
     if (import.meta.env.DEV || import.meta.env.MODE === "mock") {
@@ -91,47 +143,72 @@ export class HistoryView {
         this.userSwitchedTab = true;
       }
       await this.loadData();
+      if (!this.isAlive()) return;
       if (tabParam === "edit" && this.weekHistory?.entries.length) {
-        const target = this.weekHistory.entries.find((e) => e.day === this.today && e.kind === "water") ?? this.weekHistory.entries[0]!;
+        const target =
+          this.weekHistory.entries.find((e) => e.day === this.today && e.kind === "water") ??
+          this.weekHistory.entries[0]!;
         this.startEdit(target);
       }
     } else {
       await this.loadData();
     }
+    if (!this.isAlive()) return;
     this.initialized = true;
     this.render();
   }
 
   onSnapshot(): void {
-    if (!this.initialized) return;
+    if (!this.initialized || !this.isAlive()) return;
+    const snap = this.store.snapshot;
+    if (snap && snap.day !== this.lastToday) {
+      // Advance default selection and current month across midnight; preserve explicit older choices.
+      this.lastToday = snap.day;
+      if (this.followingTodayDay) this.selectedDay = snap.day;
+      if (this.followingTodayMonth) {
+        const parts = parseDay(snap.day);
+        this.monthYear = parts.year;
+        this.monthNum = parts.month;
+      }
+    }
     if (!this.editingEntry) {
-      void this.loadData().then(() => this.render());
+      void this.loadData().then(() => {
+        if (this.isAlive()) this.render();
+      });
     }
   }
 
   private async loadData(): Promise<void> {
-    this.errorCode = null;
+    await Promise.all([this.loadWeek(), this.loadMonth()]);
+  }
+
+  private async loadWeek(): Promise<void> {
+    const seq = ++this.weekReqSeq;
+    const weekFrom = addDays(this.today, -6);
     try {
-      const weekFrom = addDays(this.today, -6);
-      const { from, to } = monthRange(this.monthYear, this.monthNum);
-      const [week, month] = await Promise.all([
-        call("get_history", { from: weekFrom, to: this.today }),
-        call("get_history", { from, to }),
-      ]);
+      const week = await call("get_history", { from: weekFrom, to: this.today });
+      if (!this.isAlive() || seq !== this.weekReqSeq) return;
       this.weekHistory = week;
-      this.monthHistory = month;
+      this.weekError = null;
     } catch (err) {
-      this.errorCode = toErrorCode(err);
+      if (!this.isAlive() || seq !== this.weekReqSeq) return;
+      this.weekError = toErrorCode(err);
     }
   }
 
-  private async loadMonthOnly(): Promise<void> {
-    this.errorCode = null;
+  private async loadMonth(): Promise<void> {
+    const seq = ++this.monthReqSeq;
+    const { from, to } = monthRange(this.monthYear, this.monthNum);
     try {
-      const { from, to } = monthRange(this.monthYear, this.monthNum);
-      this.monthHistory = await call("get_history", { from, to });
+      const month = await call("get_history", { from, to });
+      if (!this.isAlive() || seq !== this.monthReqSeq) return;
+      const current = monthRange(this.monthYear, this.monthNum);
+      if (current.from !== from || current.to !== to) return;
+      this.monthHistory = month;
+      this.monthError = null;
     } catch (err) {
-      this.errorCode = toErrorCode(err);
+      if (!this.isAlive() || seq !== this.monthReqSeq) return;
+      this.monthError = toErrorCode(err);
     }
   }
 
@@ -140,113 +217,139 @@ export class HistoryView {
     this.editKind = entry.kind;
     this.editMlDraft = String(entry.ml);
     this.editLabelDraft = entry.label ?? "";
-    this.editTimeDraft = extractLocalTimeInput(entry.occurredMs);
+    const timeStr = extractLocalTimeInput(entry.occurredMs);
+    this.editOriginalTimeDraft = timeStr;
+    this.editTimeDraft = timeStr;
     this.editTimeOpen = false;
-    this.errorCode = null;
+    this.actionError = null;
     this.validationMessage = null;
     this.render();
   }
 
-  private async saveEdit(): Promise<void> {
+  private async mutateEntry(action: () => Promise<void>): Promise<void> {
+    if (this.pending) return;
+    this.pending = true;
+    this.actionError = null;
+    try {
+      await action();
+    } catch (err) {
+      if (!this.isAlive()) return;
+      this.actionError = toErrorCode(err);
+    } finally {
+      this.pending = false;
+      if (this.isAlive()) this.render();
+    }
+  }
+
+  private saveEdit(): void {
     const entry = this.editingEntry;
     if (!entry || this.pending) return;
     const ml = Math.round(Number(this.editMlDraft));
     if (!Number.isFinite(ml) || ml < 1 || ml > 5000) {
       this.validationMessage = t(this.locale, "ui.widget.invalidVolume");
-      this.render();
-      return;
-    }
-    const occurredMs = combineDayAndTime(entry.day, this.editTimeDraft);
-    if (occurredMs === null) {
-      this.validationMessage = t(this.locale, "ui.error.invalidInput");
-      this.render();
+      this.syncError();
       return;
     }
 
-    this.pending = true;
-    this.errorCode = null;
-    const startGen = this.store.generation;
-    try {
-      const label = this.editKind === "other" && this.editLabelDraft.trim() ? this.editLabelDraft.trim() : null;
+    // Preserve exact original timestamp when the time field was not edited.
+    let occurredMs = entry.occurredMs;
+    if (this.editTimeDraft !== this.editOriginalTimeDraft) {
+      const combined = combineDayAndTime(localDayOf(entry.occurredMs), this.editTimeDraft);
+      if (combined === null) {
+        this.validationMessage = t(this.locale, "ui.error.invalidInput");
+        this.syncError();
+        return;
+      }
+      occurredMs = combined;
+    }
+
+    void this.mutateEntry(async () => {
+      const startGen = this.store.generation;
+      const label =
+        this.editKind === "other" && this.editLabelDraft.trim() ? this.editLabelDraft.trim() : null;
       const snap = await call("edit_entry", {
         edit: { id: entry.id, kind: this.editKind, ml, label, occurredMs },
       });
+      if (!this.isAlive()) return;
       this.store.applyMutationResult(snap, startGen);
       this.editingEntry = null;
       announce(t(this.locale, "ui.history.saved"));
       await this.loadData();
-    } catch (err) {
-      this.errorCode = toErrorCode(err);
-    } finally {
-      this.pending = false;
-      this.render();
-    }
+    });
   }
 
-  private async deleteEditing(): Promise<void> {
+  private deleteEditing(): void {
     const entry = this.editingEntry;
     if (!entry || this.pending) return;
-    this.pending = true;
-    this.errorCode = null;
-    const startGen = this.store.generation;
-    try {
+    void this.mutateEntry(async () => {
+      const startGen = this.store.generation;
       const snap = await call("delete_entry", { id: entry.id });
+      if (!this.isAlive()) return;
       this.store.applyMutationResult(snap, startGen);
       this.editingEntry = null;
       announce(t(this.locale, "ui.history.deleted"));
       await this.loadData();
-    } catch (err) {
-      this.errorCode = toErrorCode(err);
-    } finally {
-      this.pending = false;
-      this.render();
-    }
+    });
   }
 
-  private async logQuickFromEmpty(): Promise<void> {
+  private logQuickFromEmpty(): void {
     const snap = this.store.snapshot;
     if (!snap || this.pending) return;
-    this.pending = true;
     const id =
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
         : `h-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-    const startGen = this.store.generation;
-    try {
+    void this.mutateEntry(async () => {
+      const startGen = this.store.generation;
       const next = await call("add_entry", {
         entry: { id, kind: "water", ml: snap.quickMl, label: null, occurredMs: null },
       });
+      if (!this.isAlive()) return;
       this.store.applyMutationResult(next, startGen);
       announce(t(this.locale, "ui.widget.loggedMl", { ml: formatNumber(this.locale, snap.quickMl) }));
       await this.loadData();
-    } catch (err) {
-      this.errorCode = toErrorCode(err);
-    } finally {
-      this.pending = false;
-      this.render();
-    }
+    });
   }
 
-  private renderError(): HTMLElement | null {
-    if (this.validationMessage) {
-      return el("p", { className: "panel-error-box", text: this.validationMessage, attrs: { role: "alert" } });
-    }
-    if (this.errorCode) {
-      const text = errorText(this.locale, this.errorCode);
-      if (text) return el("p", { className: "panel-error-box", text, attrs: { role: "alert" } });
-    }
-    return null;
+  private renderRangeRetry(loc: Locale, reload: () => Promise<void>): HTMLElement {
+    return el("button", {
+      className: "btn btn--secondary",
+      text: t(loc, "ui.common.retry"),
+      attrs: { type: "button" },
+      on: {
+        click: () => {
+          void reload().then(() => {
+            if (this.isAlive()) this.render();
+          });
+        },
+      },
+    });
   }
 
   render(): void {
+    if (!this.isAlive()) return;
     const snap = this.store.snapshot;
     const loc = this.locale;
-    clear(this.container);
 
+    if (!this.weekHistory && !this.monthHistory && (this.weekError || this.monthError)) {
+      const code = this.weekError ?? this.monthError;
+      const message = (code ? errorText(loc, code) : null) ?? t(loc, "ui.error.internal");
+      renderErrorShell(this.container, message, t(loc, "ui.common.retry"), () => void this.mount());
+      return;
+    }
+
+    const savedFocus = captureFocus(this.container);
+    const editTransition = this.wasEditing !== Boolean(this.editingEntry);
+    this.wasEditing = Boolean(this.editingEntry);
+
+    clear(this.container);
+    this.syncError();
     const shell = el("main", { className: "panel-shell" });
+
     if (this.editingEntry) {
       this.renderEdit(shell, loc);
       this.container.appendChild(shell);
+      restoreViewFocus(this.container, shell, savedFocus, editTransition);
       return;
     }
 
@@ -260,7 +363,7 @@ export class HistoryView {
     if (isEmpty && snap) {
       append(
         shell,
-        this.renderError(),
+        this.errorBanner.el,
         el("h1", { className: "panel-title", text: t(loc, "ui.history.title") }),
         el("div", { className: "empty-state" }, [
           el("h2", { className: "empty-state__title", text: t(loc, "ui.history.emptyTitle") }),
@@ -269,11 +372,12 @@ export class HistoryView {
             className: "btn btn--primary",
             text: t(loc, "ui.history.emptyAction", { ml: formatNumber(loc, snap.quickMl) }),
             attrs: { type: "button", disabled: this.pending || undefined },
-            on: { click: () => void this.logQuickFromEmpty() },
+            on: { click: () => this.logQuickFromEmpty() },
           }),
         ]),
       );
       this.container.appendChild(shell);
+      restoreViewFocus(this.container, shell, savedFocus, false);
       return;
     }
 
@@ -302,13 +406,17 @@ export class HistoryView {
     else if (this.tab === "month") this.renderMonth(body, loc, snap);
     else this.renderNotices(body, loc);
 
-    append(shell, this.renderError(), header, body);
+    append(shell, this.errorBanner.el, header, body);
     this.container.appendChild(shell);
+    restoreViewFocus(this.container, shell, savedFocus, editTransition);
   }
 
   private renderWeek(body: HTMLElement, loc: Locale, snap: Snapshot | null): void {
     const history = this.weekHistory;
-    if (!history) return;
+    if (!history) {
+      if (this.weekError) body.appendChild(this.renderRangeRetry(loc, () => this.loadWeek()));
+      return;
+    }
 
     const activeMode = snap?.mode === "active";
     const statsItems: HTMLElement[] = [];
@@ -332,20 +440,14 @@ export class HistoryView {
       body.append(el("div", { className: "stats-row" }, statsItems), el("div", { className: "gap-16" }));
     }
 
-    // Build 7 bar buttons from oldest to today.
-    const maxPure = Math.max(
-      1,
-      ...history.days.map((d) => Math.max(d.pureMl, d.goalMl ?? 0)),
-    );
+    const maxPure = Math.max(1, ...history.days.map((d) => Math.max(d.pureMl, d.goalMl ?? 0)));
     const chart = el("div", { className: "week-chart" });
     for (const dayStat of history.days) {
       const denom = activeMode && dayStat.goalMl ? dayStat.goalMl : maxPure;
       const pct = Math.min(100, Math.round((dayStat.pureMl / denom) * 100));
       const isSelected = dayStat.day === this.selectedDay;
       const dayLabel =
-        dayStat.day === this.today
-          ? t(loc, "ui.history.today")
-          : formatWeekdayNarrow(loc, dayStat.day);
+        dayStat.day === this.today ? t(loc, "ui.history.today") : formatWeekdayNarrow(loc, dayStat.day);
       const aria =
         activeMode && dayStat.goalMl
           ? t(loc, "ui.history.dayBarGoalAria", {
@@ -368,82 +470,90 @@ export class HistoryView {
           "button",
           {
             className: isSelected ? "week-day is-selected" : "week-day",
-            attrs: { type: "button", "aria-pressed": String(isSelected), "aria-label": aria },
+            attrs: {
+              type: "button",
+              "data-focus-key": `week-${dayStat.day}`,
+              "aria-pressed": String(isSelected),
+              "aria-label": aria,
+            },
             on: {
               click: () => {
                 this.selectedDay = dayStat.day;
+                this.followingTodayDay = dayStat.day === this.today;
                 this.render();
               },
             },
           },
-          [
-            el("span", { className: "week-day__glass" }, [fill]),
-            el("span", { className: "week-day__label", text: dayLabel }),
-          ],
+          [el("span", { className: "week-day__glass" }, [fill]), el("span", { className: "week-day__label", text: dayLabel })],
         ),
       );
     }
 
-    body.append(chart, el("div", { className: "gap-12" }));
-
     const dayEntries = history.entries.filter((e) => e.day === this.selectedDay);
-    body.appendChild(this.renderEntryList(dayEntries, loc));
+    body.append(chart, el("div", { className: "gap-12" }), this.renderEntryList(dayEntries, loc));
   }
 
   private renderMonth(body: HTMLElement, loc: Locale, snap: Snapshot | null): void {
-    const history = this.monthHistory;
-    if (!history) return;
     const activeMode = snap?.mode === "active";
-    const statsByDay = new Map(history.days.map((d) => [d.day, d]));
-    const metCount = history.days.filter((d) => d.met).length;
-    const refYear = parseDay(this.today).year;
+    const todayParts = parseDay(this.today);
+    const history = this.monthHistory;
+    const statsByDay = new Map((history?.days ?? []).map((d) => [d.day, d]));
+    const metCount = (history?.days ?? []).filter((d) => d.met).length;
 
-    const prevBtn = el(
-      "button",
-      {
-        className: "month-nav__btn",
-        attrs: { type: "button", "aria-label": t(loc, "ui.history.prevMonth") },
-        on: {
-          click: () => {
-            const next = shiftMonth(this.monthYear, this.monthNum, -1);
-            this.monthYear = next.year;
-            this.monthNum = next.month;
-            void this.loadMonthOnly().then(() => this.render());
-          },
-        },
-      },
-      [createIcon("chevLeft", 16, 2)],
-    );
-
-    const nextBtn = el(
-      "button",
-      {
-        className: "month-nav__btn",
-        attrs: { type: "button", "aria-label": t(loc, "ui.history.nextMonth") },
-        on: {
-          click: () => {
-            const next = shiftMonth(this.monthYear, this.monthNum, 1);
-            this.monthYear = next.year;
-            this.monthNum = next.month;
-            void this.loadMonthOnly().then(() => this.render());
-          },
-        },
-      },
-      [createIcon("chev", 16, 2)],
-    );
+    const shiftTo = (delta: number): void => {
+      const next = shiftMonth(this.monthYear, this.monthNum, delta);
+      this.monthYear = next.year;
+      this.monthNum = next.month;
+      this.followingTodayMonth =
+        next.year === todayParts.year && next.month === todayParts.month;
+      // Clear stale month stats and error while the new range loads.
+      this.monthHistory = null;
+      this.monthError = null;
+      this.render();
+      void this.loadMonth().then(() => {
+        if (this.isAlive()) this.render();
+      });
+    };
 
     body.append(
       el("div", { className: "month-bar" }, [
         el("div", { className: "month-nav" }, [
-          prevBtn,
-          el("h2", { className: "month-title", text: formatMonthTitle(loc, this.monthYear, this.monthNum, refYear) }),
-          nextBtn,
+          el(
+            "button",
+            {
+              className: "month-nav__btn",
+              attrs: { type: "button", "data-focus-key": "month-prev", "aria-label": t(loc, "ui.history.prevMonth") },
+              on: { click: () => shiftTo(-1) },
+            },
+            [createIcon("chevLeft", 16, 2)],
+          ),
+          el("h2", {
+            className: "month-title",
+            text: formatMonthTitle(loc, this.monthYear, this.monthNum, todayParts.year),
+          }),
+          el(
+            "button",
+            {
+              className: "month-nav__btn",
+              attrs: { type: "button", "data-focus-key": "month-next", "aria-label": t(loc, "ui.history.nextMonth") },
+              on: { click: () => shiftTo(1) },
+            },
+            [createIcon("chev", 16, 2)],
+          ),
         ]),
-        activeMode
+        activeMode && history
           ? el("span", { className: "month-summary", text: plural(loc, "ui.history.monthMet", metCount) })
           : false,
       ]),
       el("div", { className: "gap-12" }),
+    );
+
+    if (!history && this.monthError) {
+      body.appendChild(this.renderRangeRetry(loc, () => this.loadMonth()));
+      return;
+    }
+
+    body.append(
       el(
         "div",
         { className: "cal-head", attrs: { "aria-hidden": "true" } },
@@ -499,6 +609,7 @@ export class HistoryView {
           text: String(dayNum),
           attrs: {
             type: "button",
+            "data-focus-key": `cal-${day}`,
             "aria-label": aria,
             "aria-pressed": String(isSelected),
             tabindex: isSelected || (isToday && !statsByDay.has(this.selectedDay)) ? 0 : -1,
@@ -506,6 +617,7 @@ export class HistoryView {
           on: {
             click: () => {
               this.selectedDay = day;
+              this.followingTodayDay = day === this.today;
               this.render();
             },
             keydown: (ev) => {
@@ -520,6 +632,7 @@ export class HistoryView {
               const targetBtn = dayButtons.get(targetDay);
               if (targetBtn) {
                 this.selectedDay = targetDay;
+                this.followingTodayDay = targetDay === this.today;
                 dayButtons.forEach((b, k) => {
                   b.tabIndex = k === targetDay ? 0 : -1;
                 });
@@ -551,14 +664,18 @@ export class HistoryView {
       );
     }
 
-    const dayEntries = history.entries.filter((e) => e.day === this.selectedDay);
+    const dayEntries = (history?.entries ?? []).filter((e) => e.day === this.selectedDay);
     if (dayEntries.length > 0) {
       body.append(el("div", { className: "gap-12" }), this.renderEntryList(dayEntries, loc));
     }
   }
 
   private renderNotices(body: HTMLElement, loc: Locale): void {
-    const notices = this.weekHistory?.notices ?? [];
+    if (!this.weekHistory) {
+      if (this.weekError) body.appendChild(this.renderRangeRetry(loc, () => this.loadWeek()));
+      return;
+    }
+    const notices = this.weekHistory.notices;
     if (notices.length === 0) {
       body.append(
         el("p", { className: "note note--body", text: t(loc, "ui.history.noticesEmpty") }),
@@ -623,7 +740,7 @@ export class HistoryView {
           "button",
           {
             className: "entry-row",
-            attrs: { type: "button" },
+            attrs: { type: "button", "data-focus-key": `entry-${entry.id}` },
             on: { click: () => this.startEdit(entry) },
           },
           [
@@ -642,25 +759,19 @@ export class HistoryView {
 
   private renderEdit(shell: HTMLElement, loc: Locale): void {
     const entry = this.editingEntry!;
-    const amountInput = el("input", {
-      className: "field__input",
-      attrs: {
-        id: "edit-entry-ml",
-        type: "number",
-        inputmode: "numeric",
-        min: "1",
-        max: "5000",
-        value: this.editMlDraft,
-        "aria-label": t(loc, "ui.history.amountLabel"),
-      },
-      on: {
-        input: () => {
-          this.editMlDraft = amountInput.value;
-          this.validationMessage = null;
-        },
+    const { field: amountField } = createUnitField({
+      id: "edit-entry-ml",
+      value: this.editMlDraft,
+      unit: "ml",
+      min: "1",
+      max: "5000",
+      ariaLabel: t(loc, "ui.history.amountLabel"),
+      onInput: (val) => {
+        this.editMlDraft = val;
+        this.validationMessage = null;
+        this.syncError();
       },
     });
-    amountInput.value = this.editMlDraft;
 
     const labelInput = el("input", {
       className: "field__input field__input--text",
@@ -679,34 +790,30 @@ export class HistoryView {
     });
     labelInput.value = this.editLabelDraft;
 
-    const dayLabel = formatEntryDayLabel(loc, entry.day, this.today);
-    const timeRow = el(
-      "button",
-      {
-        className: "row row--button",
-        attrs: { type: "button", "aria-expanded": String(this.editTimeOpen) },
-        on: {
-          click: () => {
-            this.editTimeOpen = !this.editTimeOpen;
-            this.render();
-          },
+    const localDay = localDayOf(entry.occurredMs);
+    const dayLabel = formatEntryDayLabel(loc, localDay, this.today);
+    const timeRows = el("div", { className: "rows" }, [
+      createActionRow({
+        label: t(loc, "ui.history.timeLabel"),
+        value: t(loc, "ui.history.editTimeValue", { day: dayLabel, time: this.editTimeDraft }),
+        focusKey: "edit-time-toggle",
+        expanded: this.editTimeOpen,
+        onClick: () => {
+          this.editTimeOpen = !this.editTimeOpen;
+          this.render();
         },
-      },
-      [
-        el("span", { className: "row__label", text: t(loc, "ui.history.timeLabel") }),
-        el("span", { className: "row__value" }, [
-          t(loc, "ui.history.editTimeValue", { day: dayLabel, time: this.editTimeDraft }),
-          createIcon("chev", 14, 2),
-        ]),
-      ],
-    );
+      }),
+    ]);
 
-    const timeRows = el("div", { className: "rows" }, [timeRow]);
     if (this.editTimeOpen) {
+      const currentZone = Intl.DateTimeFormat().resolvedOptions().timeZone || entry.zone;
       const timeInput = el("input", {
         className: "time-input",
         attrs: { id: "edit-entry-time", type: "time", value: this.editTimeDraft },
         on: {
+          input: () => {
+            this.editTimeDraft = timeInput.value;
+          },
           change: () => {
             this.editTimeDraft = timeInput.value;
             this.render();
@@ -717,15 +824,23 @@ export class HistoryView {
       timeRows.appendChild(
         el("div", { className: "row-expand" }, [
           el("div", { className: "row-expand__item" }, [
-            el("label", { className: "row-expand__label", text: t(loc, "ui.history.timeLabel"), attrs: { for: "edit-entry-time" } }),
+            el("label", {
+              className: "row-expand__label",
+              text: t(loc, "ui.history.timeLabel"),
+              attrs: { for: "edit-entry-time" },
+            }),
             timeInput,
+            el("p", {
+              className: "note",
+              text: t(loc, "ui.history.timeZoneNote", { zone: currentZone }),
+            }),
           ]),
         ]),
       );
     }
 
     const body = el("div", { className: "panel-body" }, [
-      this.renderError() ?? false,
+      this.errorBanner.el,
       el("h1", { className: "panel-title", text: t(loc, "ui.history.editTitle") }),
       el("div", { className: "gap-16" }),
       createSegmented({
@@ -741,16 +856,9 @@ export class HistoryView {
         },
       }),
       el("div", { className: "gap-14" }),
-      el("div", { className: "field" }, [
-        amountInput,
-        el("span", { className: "field__unit", text: "ml" }),
-      ]),
-      this.editKind === "other"
-        ? el("div", { className: "gap-10" })
-        : false,
-      this.editKind === "other"
-        ? el("div", { className: "field" }, [labelInput])
-        : false,
+      amountField,
+      this.editKind === "other" ? el("div", { className: "gap-10" }) : false,
+      this.editKind === "other" ? el("div", { className: "field" }, [labelInput]) : false,
       el("div", { className: "gap-10" }),
       timeRows,
       el("div", { className: "gap-8" }),
@@ -763,7 +871,7 @@ export class HistoryView {
         className: "btn btn--danger-soft btn--fill",
         text: t(loc, "ui.history.deleteEntry"),
         attrs: { type: "button", disabled: this.pending || undefined },
-        on: { click: () => void this.deleteEditing() },
+        on: { click: () => this.deleteEditing() },
       }),
       el("div", { className: "actions-row" }, [
         el("button", {
@@ -773,7 +881,7 @@ export class HistoryView {
           on: {
             click: () => {
               this.editingEntry = null;
-              this.errorCode = null;
+              this.actionError = null;
               this.validationMessage = null;
               this.render();
             },
@@ -783,7 +891,7 @@ export class HistoryView {
           className: "btn btn--primary",
           text: t(loc, "ui.history.save"),
           attrs: { type: "button", disabled: this.pending || undefined },
-          on: { click: () => void this.saveEdit() },
+          on: { click: () => this.saveEdit() },
         }),
       ]),
     ]);

@@ -1,13 +1,21 @@
 import "../styles/base.css";
 import "../styles/panel.css";
 
-import { on } from "../shared/api";
-import type { Locale, Panel } from "../shared/contract";
-import { t } from "../shared/i18n";
-import { SnapshotStore } from "../shared/store";
+import { call, on } from "../shared/api";
+import type { ErrorCode, Locale, Panel, Snapshot } from "../shared/contract";
+import { clear, el } from "../shared/dom";
+import { renderErrorShell } from "../shared/fields";
+import { errorText, t } from "../shared/i18n";
+import { browserLocale, createStartup, SnapshotStore } from "../shared/store";
 import { HistoryView } from "./history";
 import { OnboardingView } from "./onboarding";
 import { SettingsView } from "./settings";
+
+interface PanelInstance {
+  dispose(): void;
+  showExternalError(code: ErrorCode): void;
+  onSnapshot(snap: Snapshot): void;
+}
 
 function parsePanelHash(): Panel {
   const hash = window.location.hash.replace(/^#/, "").trim();
@@ -32,58 +40,105 @@ async function boot(): Promise<void> {
   const app = document.getElementById("app");
   if (!app) return;
 
-  const store = new SnapshotStore();
   let activePanel: Panel | null = null;
-  let onboarding: OnboardingView | null = null;
-  let history: HistoryView | null = null;
-  let settings: SettingsView | null = null;
+  let activeRoot: HTMLDivElement | null = null;
+  let activeView: PanelInstance | null = null;
+  let startupFailed = false;
 
-  const mountPanel = async (panel: Panel): Promise<void> => {
-    activePanel = panel;
-    const locale = store.snapshot?.locale ?? "pt-BR";
-    updateDocumentMeta(panel, locale);
-    onboarding = null;
-    history = null;
-    settings = null;
+  const detachCurrent = (): void => {
+    activeView?.dispose();
+    activeRoot?.remove();
+    activeView = null;
+    activeRoot = null;
+  };
 
-    if (panel === "onboarding") {
-      onboarding = new OnboardingView(app, store);
-      await onboarding.mount();
-    } else if (panel === "history") {
-      history = new HistoryView(app, store);
-      await history.mount();
-    } else {
-      settings = new SettingsView(app, store);
-      await settings.mount();
+  const handlePanel = (panel: Panel): void => {
+    window.location.hash = `#${panel}`;
+    if (panel !== activePanel && !startupFailed && store.snapshot !== null) {
+      void mountPanel(panel);
     }
   };
 
-  store.subscribe((snap) => {
-    const panel = activePanel ?? parsePanelHash();
-    updateDocumentMeta(panel, snap.locale);
-    if (onboarding) onboarding.updateLocale(snap.locale);
-    if (history) history.onSnapshot();
-    if (settings && !document.activeElement?.matches("input, select")) {
-      settings.render();
-    }
+  // Register wavy://panel inside store startup so failures roll back and show Retry.
+  const store = new SnapshotStore({
+    getSnapshot: () => call("get_snapshot"),
+    subscribe: (handler) => on("wavy://changed", handler),
+    subscribeFault: (handler) => on("wavy://fault", handler),
+    extraSubscriptions: [() => on("wavy://panel", handlePanel)],
   });
 
-  await on("wavy://panel", (panel) => {
-    window.location.hash = `#${panel}`;
-    if (panel !== activePanel) {
-      void mountPanel(panel);
+  const mountPanel = async (panel: Panel): Promise<void> => {
+    detachCurrent();
+    activePanel = panel;
+    updateDocumentMeta(panel, store.snapshot?.locale ?? browserLocale());
+
+    // Each panel gets its own detached root so late IPC cannot paint over a newer panel.
+    const root = el("div", { className: "panel-root" });
+    app.appendChild(root);
+    activeRoot = root;
+
+    const view: PanelInstance =
+      panel === "onboarding"
+        ? new OnboardingView(root, store)
+        : panel === "history"
+          ? new HistoryView(root, store)
+          : new SettingsView(root, store);
+    activeView = view;
+
+    if (panel === "onboarding") await (view as OnboardingView).mount();
+    else if (panel === "history") await (view as HistoryView).mount();
+    else await (view as SettingsView).mount();
+  };
+
+  const showStartupError = (locale: Locale, code: ErrorCode, retry: () => void): void => {
+    updateDocumentMeta(activePanel ?? parsePanelHash(), locale);
+    renderErrorShell(
+      app,
+      errorText(locale, code) ?? t(locale, "ui.error.internal"),
+      t(locale, "ui.common.retry"),
+      retry,
+    );
+  };
+
+  const start = createStartup(store, {
+    onBeforeStart: () => {
+      startupFailed = false;
+    },
+    onReady: async () => {
+      clear(app);
+      await mountPanel(parsePanelHash());
+    },
+    onError: (locale, code, retry) => {
+      startupFailed = true;
+      detachCurrent();
+      showStartupError(locale, code, retry);
+    },
+  });
+
+  const reportError = (code: ErrorCode): void => {
+    if (code === "cancelled") return;
+    if (startupFailed || !store.snapshot) {
+      showStartupError(browserLocale(), code, () => void start());
+      return;
     }
+    activeView?.showExternalError(code);
+  };
+
+  store.onFault(reportError);
+  store.onRefreshError(reportError);
+  store.subscribe((snap) => {
+    updateDocumentMeta(activePanel ?? parsePanelHash(), snap.locale);
+    activeView?.onSnapshot(snap);
   });
 
   window.addEventListener("hashchange", () => {
     const next = parsePanelHash();
-    if (next !== activePanel) {
+    if (next !== activePanel && !startupFailed && store.snapshot !== null) {
       void mountPanel(next);
     }
   });
 
-  await store.start();
-  await mountPanel(parsePanelHash());
+  await start();
 }
 
 void boot();

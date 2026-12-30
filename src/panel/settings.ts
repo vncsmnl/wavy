@@ -14,18 +14,35 @@ import type {
 import {
   announce,
   append,
+  captureFocus,
   clear,
   createSegmented,
   createSwitch,
   el,
 } from "../shared/dom";
+import {
+  createActionRow,
+  createDeductionDraft,
+  createDeductionRows,
+  createErrorBanner,
+  createSelectRow,
+  createTimeRangeRows,
+  createUnitField,
+  parseDeduction,
+  renderErrorShell,
+  restoreViewFocus,
+  seedDeductionDraft,
+  setDeductionDraft,
+  validateDeductions,
+  type DeductionDraft,
+} from "../shared/fields";
 import { createIcon } from "../shared/icons";
 import {
   errorText,
   formatMinutes,
   formatNumber,
   formatTime,
-  parseTimeInput,
+  msg,
   plural,
   t,
   toErrorCode,
@@ -37,33 +54,100 @@ type SettingsScreen = "main" | "goal" | "data" | "erase";
 export class SettingsView {
   private readonly container: HTMLElement;
   private readonly store: SnapshotStore;
+  private readonly errorBanner = createErrorBanner();
   private screen: SettingsScreen = "main";
+  private lastScreen: SettingsScreen | null = null;
   private settings: FullSettings | null = null;
   private draftProfile: Profile | null = null;
-  private draftGoalMode: "calc" | "manual" = "calc";
-  private draftManualMl = "2000";
-  private draftFoodMl: number | null = null;
-  private draftDrinksMl = 0;
+  private draftGoalMode: "calc" | "manual" = "manual";
+  private draftManualMl = "";
+  private draftAgeText = "";
+  private draftProfText = "";
+  private foodDraft: DeductionDraft = createDeductionDraft(null);
+  private drinksDraft: DeductionDraft = createDeductionDraft(0);
+  private lastTotalMl = 2500;
+  private evalKey: string | null = null;
+  private draftWeightText = "";
+  private draftHeightText = "";
+  private wakeDraft = "07:00";
+  private sleepDraft = "23:00";
   private draftEval: Evaluation | null = null;
+  private evalSeq = 0;
+  private evalPending = false;
   private wakeOpen = false;
   private bodyOpen = false;
+  private drinksOpen = false;
+  private foodOpen = false;
   private importPreview: ImportPreview | null = null;
   private errorCode: ErrorCode | null = null;
   private toast: string | null = null;
   private pending = false;
+  private disposed = false;
 
   constructor(container: HTMLElement, store: SnapshotStore) {
     this.container = container;
     this.store = store;
   }
 
+  dispose(): void {
+    this.disposed = true;
+  }
+
+  private isAlive(): boolean {
+    return !this.disposed && this.container.isConnected;
+  }
+
+  private syncError(): void {
+    this.errorBanner.set(this.errorCode ? errorText(this.locale, this.errorCode) : null);
+  }
+
+  showExternalError(code: ErrorCode): void {
+    if (!this.isAlive() || code === "cancelled") return;
+    this.errorCode = code;
+    this.syncError();
+  }
+
+  onSnapshot(): void {
+    if (!document.activeElement?.matches("input, select")) {
+      this.render();
+    }
+  }
+
   private get locale(): Locale {
     return this.store.snapshot?.locale ?? "pt-BR";
   }
 
+  private runTask(
+    task: () => Promise<void>,
+    opts: { lock?: boolean; ignoreCancelled?: boolean } = {},
+  ): void {
+    if (opts.lock && this.pending) return;
+    if (opts.lock) {
+      this.pending = true;
+      this.errorCode = null;
+      this.render();
+    }
+    void task()
+      .catch((err) => {
+        if (!this.isAlive()) return;
+        const code = toErrorCode(err);
+        if (opts.ignoreCancelled && code === "cancelled") return;
+        this.errorCode = code;
+      })
+      .finally(() => {
+        if (opts.lock) this.pending = false;
+        if (this.isAlive()) this.render();
+      });
+  }
+
   async mount(): Promise<void> {
+    this.errorCode = null;
     try {
-      this.settings = await call("get_settings");
+      const settings = await call("get_settings");
+      if (!this.isAlive()) return;
+      this.settings = settings;
+      this.wakeDraft = formatMinutes(settings.preferences.wakeMin);
+      this.sleepDraft = formatMinutes(settings.preferences.sleepMin);
       this.resetDraftFromSettings();
       if (import.meta.env.DEV || import.meta.env.MODE === "mock") {
         const s = new URLSearchParams(window.location.search).get("screen");
@@ -72,19 +156,58 @@ export class SettingsView {
         }
       }
     } catch (err) {
+      if (!this.isAlive()) return;
       this.errorCode = toErrorCode(err);
     }
     this.render();
   }
 
+  private makeEvalKey(profile: Profile, foodMl: number | null, drinksMl: number): string {
+    return JSON.stringify([profile, foodMl, drinksMl]);
+  }
+
+  private maxDeductionMl(): number {
+    return this.draftEval?.totalMl ?? this.lastTotalMl;
+  }
+
+  private parseOptionalInt(raw: string, min: number, max: number): { ok: true; value: number | null } | { ok: false } {
+    const trimmed = raw.trim();
+    if (trimmed === "") return { ok: true, value: null };
+    if (!/^\d+$/.test(trimmed)) return { ok: false };
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < min || value > max) return { ok: false };
+    return { ok: true, value };
+  }
+
   private resetDraftFromSettings(): void {
     if (!this.settings) return;
-    this.draftProfile = { ...this.settings.profile };
-    this.draftGoalMode = this.settings.goal?.method === "manual" ? "manual" : "calc";
-    this.draftManualMl = String(this.settings.goal?.pureMl ?? "");
-    this.draftFoodMl = this.settings.goal?.foodMl ?? this.settings.evaluation.foodMl;
-    this.draftDrinksMl = this.settings.goal?.drinksMl ?? this.settings.evaluation.drinksMl ?? 0;
-    this.draftEval = this.settings.evaluation;
+    const { profile, goal, evaluation } = this.settings;
+    this.draftProfile = { ...profile };
+    // Absent or off goals open on Chosen by me with an empty field so profile edits keep them off.
+    if (goal?.method === "efsa2010-v1") {
+      this.draftGoalMode = "calc";
+      this.draftManualMl = "";
+    } else {
+      this.draftGoalMode = "manual";
+      this.draftManualMl =
+        goal?.method === "manual" && goal.pureMl !== null ? String(goal.pureMl) : "";
+    }
+    this.draftAgeText = profile.age !== null ? String(profile.age) : "";
+    this.draftProfText = profile.professionalMl !== null ? String(profile.professionalMl) : "";
+    const initFood = goal?.foodMl ?? evaluation.foodMl;
+    const initDrinks = goal?.drinksMl ?? evaluation.drinksMl ?? 0;
+    this.foodDraft = createDeductionDraft(initFood);
+    this.drinksDraft = createDeductionDraft(initDrinks);
+    this.lastTotalMl = evaluation.totalMl ?? 2500;
+    this.draftWeightText = profile.weightG !== null ? String(Math.round(profile.weightG / 1000)) : "";
+    this.draftHeightText = profile.heightMm !== null ? String(Math.round(profile.heightMm / 10)) : "";
+    this.draftEval = evaluation;
+    this.evalKey =
+      evaluation.pureMl !== null ? this.makeEvalKey(profile, initFood, initDrinks) : null;
+    this.evalSeq += 1;
+    this.evalPending = false;
+    this.drinksOpen = false;
+    this.foodOpen = false;
   }
 
   private isPassiveDraft(): boolean {
@@ -93,128 +216,182 @@ export class SettingsView {
     return p.screening === "yes" || p.screening === "unsure" || (p.age !== null && p.age < 18);
   }
 
-  private async savePrefs(next: Preferences): Promise<void> {
-    if (this.pending || !this.settings) return;
-    this.pending = true;
-    this.errorCode = null;
-    const startGen = this.store.generation;
-    try {
-      const snap = await call("save_preferences", { preferences: next });
-      this.store.applyMutationResult(snap, startGen);
-      this.settings = await call("get_settings");
-      this.toast = t(this.locale, "ui.settings.saved");
-      announce(this.toast);
-    } catch (err) {
-      this.errorCode = toErrorCode(err);
-    } finally {
-      this.pending = false;
-      this.render();
-    }
+  private savePrefs(next: Preferences): void {
+    if (!this.settings) return;
+    this.runTask(
+      async () => {
+        const startGen = this.store.generation;
+        const snap = await call("save_preferences", { preferences: next });
+        if (!this.isAlive()) return;
+        this.store.applyMutationResult(snap, startGen);
+        const updated = await call("get_settings");
+        if (!this.isAlive()) return;
+        this.settings = updated;
+        this.wakeDraft = formatMinutes(updated.preferences.wakeMin);
+        this.sleepDraft = formatMinutes(updated.preferences.sleepMin);
+        this.toast = t(this.locale, "ui.settings.saved");
+        announce(this.toast);
+      },
+      { lock: true },
+    );
   }
 
   private async refreshDraftEval(): Promise<void> {
     if (!this.draftProfile) return;
+    const seq = ++this.evalSeq;
+    const maxMl = this.maxDeductionMl();
+    const parsedFood = parseDeduction(this.foodDraft, maxMl);
+    const parsedDrinks = parseDeduction(this.drinksDraft, maxMl);
+    const reqFood = parsedFood.ok ? parsedFood.value : null;
+    const reqDrinks = parsedDrinks.ok ? parsedDrinks.value : 0;
+    const profileSnapshot = { ...this.draftProfile };
+    // Clear previous estimate immediately so stale values are never shown or saved.
+    this.draftEval = null;
+    this.evalKey = null;
+    this.evalPending = true;
+    this.errorCode = null;
+    this.render();
     try {
-      this.draftEval = await call("evaluate_profile", {
-        profile: this.draftProfile,
-        foodMl: this.draftFoodMl,
-        drinksMl: this.draftDrinksMl,
+      const ev = await call("evaluate_profile", {
+        profile: profileSnapshot,
+        foodMl: reqFood,
+        drinksMl: reqDrinks,
       });
+      if (!this.isAlive() || seq !== this.evalSeq) return;
+      this.draftEval = ev;
+      if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
+      seedDeductionDraft(this.foodDraft, ev.foodMl);
+      this.evalKey = ev.pureMl !== null ? this.makeEvalKey(profileSnapshot, reqFood, reqDrinks) : null;
+      this.evalPending = false;
     } catch (err) {
+      if (!this.isAlive() || seq !== this.evalSeq) return;
       this.errorCode = toErrorCode(err);
+      this.evalPending = false;
     }
     this.render();
   }
 
-  private async saveGoalProfile(): Promise<void> {
+  private saveGoalProfile(): void {
     if (!this.draftProfile || this.pending) return;
+    const profile = { ...this.draftProfile };
+    const ageParsed = this.parseOptionalInt(this.draftAgeText, 1, 120);
+    const weightParsed = this.parseOptionalInt(this.draftWeightText, 20, 400);
+    const heightParsed = this.parseOptionalInt(this.draftHeightText, 50, 260);
+    const profParsed = this.parseOptionalInt(this.draftProfText, 1, 10_000);
+    if (!ageParsed.ok || !weightParsed.ok || !heightParsed.ok || !profParsed.ok) {
+      this.errorCode = "invalidInput";
+      this.syncError();
+      return;
+    }
+    profile.age = ageParsed.value;
+    profile.weightG = weightParsed.value === null ? null : weightParsed.value * 1000;
+    profile.heightMm = heightParsed.value === null ? null : heightParsed.value * 10;
+    profile.professionalMl = profParsed.value;
+    this.draftProfile = profile;
+
     let goal: GoalInput;
+    let needsEval = false;
     if (this.isPassiveDraft()) {
       goal = { method: "off" };
-    } else if (this.draftGoalMode === "calc" && this.draftEval?.pureMl) {
+    } else if (this.draftGoalMode === "calc") {
+      if (this.evalPending) return;
+      const valid = validateDeductions(this.foodDraft, this.drinksDraft, this.maxDeductionMl());
+      if (!valid.ok) {
+        this.errorCode = "invalidInput";
+        this.syncError();
+        return;
+      }
       goal = {
         method: "efsa2010-v1",
-        foodMl: this.draftFoodMl ?? this.draftEval.foodMl ?? 0,
-        drinksMl: this.draftDrinksMl,
+        foodMl: valid.foodMl,
+        drinksMl: valid.drinksMl,
       };
+      const targetKey = this.makeEvalKey(profile, valid.foodMl, valid.drinksMl);
+      needsEval = !this.draftEval || this.draftEval.pureMl === null || this.evalKey !== targetKey;
     } else {
       const trimmed = this.draftManualMl.trim();
       if (trimmed === "") {
         goal = { method: "off" };
       } else {
-        const parsed = Math.round(Number(trimmed));
-        if (!Number.isFinite(parsed) || parsed < 1 || parsed > 10_000) {
+        const parsed = this.parseOptionalInt(trimmed, 1, 10_000);
+        if (!parsed.ok || parsed.value === null) {
           this.errorCode = "invalidInput";
-          this.render();
+          this.syncError();
           return;
         }
-        goal = { method: "manual", pureMl: parsed };
+        goal = { method: "manual", pureMl: parsed.value };
       }
     }
 
-    this.pending = true;
-    this.errorCode = null;
-    const startGen = this.store.generation;
-    try {
-      const snap = await call("save_profile", { profile: this.draftProfile, goal });
-      this.store.applyMutationResult(snap, startGen);
-      this.settings = await call("get_settings");
-      this.resetDraftFromSettings();
-      this.screen = "main";
-      this.toast = t(this.locale, "ui.settings.saved");
-      announce(this.toast);
-    } catch (err) {
-      this.errorCode = toErrorCode(err);
-    } finally {
-      this.pending = false;
-      this.render();
-    }
-  }
-
-  private renderError(): HTMLElement | null {
-    if (!this.errorCode) return null;
-    const text = errorText(this.locale, this.errorCode);
-    if (!text) return null;
-    return el("p", { className: "panel-error-box", text, attrs: { role: "alert" } });
+    this.runTask(
+      async () => {
+        if (needsEval && goal.method === "efsa2010-v1") {
+          const ev = await call("evaluate_profile", {
+            profile,
+            foodMl: goal.foodMl,
+            drinksMl: goal.drinksMl,
+          });
+          if (!this.isAlive()) return;
+          this.draftEval = ev;
+          if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
+          this.evalKey =
+            ev.pureMl !== null ? this.makeEvalKey(profile, goal.foodMl, goal.drinksMl) : null;
+          const recheck = validateDeductions(
+            this.foodDraft,
+            this.drinksDraft,
+            this.maxDeductionMl(),
+          );
+          if (
+            !recheck.ok ||
+            recheck.foodMl !== goal.foodMl ||
+            recheck.drinksMl !== goal.drinksMl ||
+            ev.pureMl === null
+          ) {
+            if (!recheck.ok) this.errorCode = "invalidInput";
+            return;
+          }
+        }
+        const startGen = this.store.generation;
+        const snap = await call("save_profile", { profile, goal });
+        if (!this.isAlive()) return;
+        this.store.applyMutationResult(snap, startGen);
+        const updated = await call("get_settings");
+        if (!this.isAlive()) return;
+        this.settings = updated;
+        this.resetDraftFromSettings();
+        this.screen = "main";
+        this.toast = t(this.locale, "ui.settings.saved");
+        announce(this.toast);
+      },
+      { lock: true },
+    );
   }
 
   render(): void {
+    if (!this.isAlive()) return;
     const loc = this.locale;
-    clear(this.container);
-    const shell = el("main", { className: "panel-shell" });
-
     if (!this.settings) {
-      append(shell, this.renderError());
-      this.container.appendChild(shell);
+      const message =
+        (this.errorCode ? errorText(loc, this.errorCode) : null) ?? t(loc, "ui.error.internal");
+      renderErrorShell(this.container, message, t(loc, "ui.common.retry"), () => void this.mount());
       return;
     }
 
+    const savedFocus = captureFocus(this.container);
+    const screenChanged = this.lastScreen !== this.screen;
+    this.lastScreen = this.screen;
+
+    clear(this.container);
+    this.syncError();
+    const shell = el("main", { className: "panel-shell" });
+
     if (this.screen === "main") this.renderMain(shell, loc, this.settings);
-    else if (this.screen === "goal") this.renderGoal(shell, loc, this.settings);
+    else if (this.screen === "goal") this.renderGoal(shell, loc);
     else if (this.screen === "data") this.renderData(shell, loc, this.settings);
     else this.renderErase(shell, loc);
 
     this.container.appendChild(shell);
-  }
-
-  private makeSelect<T extends string>(
-    id: string,
-    ariaLabel: string,
-    options: { value: T; label: string }[],
-    selected: T,
-    onChange: (value: T) => void,
-  ): HTMLSelectElement {
-    const select = el("select", {
-      className: "row-select",
-      attrs: { id, "aria-label": ariaLabel },
-      on: { change: () => onChange(select.value as T) },
-    });
-    for (const opt of options) {
-      const option = el("option", { text: opt.label, attrs: { value: opt.value } });
-      option.selected = opt.value === selected;
-      select.appendChild(option);
-    }
-    return select;
+    restoreViewFocus(this.container, shell, savedFocus, screenChanged && savedFocus !== null);
   }
 
   private renderMain(shell: HTMLElement, loc: Locale, settings: FullSettings): void {
@@ -244,14 +421,17 @@ export class SettingsView {
               ? el("button", {
                   className: "btn btn--secondary",
                   text: t(loc, "ui.settings.notifAllow"),
-                  attrs: { type: "button", disabled: this.pending || undefined },
+                  attrs: { type: "button", "data-focus-key": "notif-allow", disabled: this.pending || undefined },
                   on: {
-                    click: () => {
-                      void call("request_notifications").then(async () => {
-                        this.settings = await call("get_settings");
-                        this.render();
-                      });
-                    },
+                    click: () =>
+                      this.runTask(
+                        async () => {
+                          await call("request_notifications");
+                          if (!this.isAlive()) return;
+                          this.settings = await call("get_settings");
+                        },
+                        { lock: true },
+                      ),
                   },
                 })
               : false,
@@ -261,20 +441,17 @@ export class SettingsView {
       );
     }
 
+    const pausedLabel =
+      snap?.paused && snap.paused.untilMs !== null
+        ? t(loc, "ui.settings.pauseUntil", { time: formatTime(loc, snap.paused.untilMs) })
+        : t(loc, "ui.settings.pauseTomorrow");
     const pauseOptions: { value: PauseFor; label: string }[] = [
-      { value: "off", label: snap?.paused
-          ? snap.paused.untilMs !== null
-            ? t(loc, "ui.settings.pauseUntil", { time: formatTime(loc, snap.paused.untilMs) })
-            : t(loc, "ui.settings.pauseForever")
-          : t(loc, "ui.settings.pauseOff") },
+      { value: "off", label: t(loc, "ui.settings.pauseOff") },
       { value: "1h", label: t(loc, "ui.settings.pause1h") },
       { value: "2h", label: t(loc, "ui.settings.pause2h") },
-      { value: "tomorrow", label: t(loc, "ui.settings.pauseTomorrow") },
+      { value: "tomorrow", label: pausedLabel },
       { value: "forever", label: t(loc, "ui.settings.pauseForever") },
     ];
-    if (snap?.paused) {
-      pauseOptions[0] = { value: "off", label: t(loc, "ui.settings.pauseOff") };
-    }
     const currentPause: PauseFor = snap?.paused
       ? snap.paused.untilMs === null
         ? "forever"
@@ -286,208 +463,138 @@ export class SettingsView {
         ? t(loc, "ui.settings.goalValueMl", { ml: formatNumber(loc, settings.goal.pureMl) })
         : t(loc, "ui.settings.goalValueOff");
 
-    const wakeRow = el(
-      "button",
-      {
-        className: "row row--button",
-        attrs: { type: "button", "aria-expanded": String(this.wakeOpen) },
-        on: {
-          click: () => {
-            this.wakeOpen = !this.wakeOpen;
-            this.render();
-          },
-        },
-      },
-      [
-        el("span", { className: "row__label", text: t(loc, "ui.settings.wakeSleep") }),
-        el("span", { className: "row__value" }, [
-          t(loc, "ui.settings.wakeSleepValue", {
-            wake: formatMinutes(preferences.wakeMin),
-            sleep: formatMinutes(preferences.sleepMin),
-          }),
-          createIcon("chev", 14, 2),
-        ]),
-      ],
-    );
-
     const rows = el("div", { className: "rows" }, [
       el("div", { className: "row" }, [
         el("span", { className: "row__label", text: t(loc, "ui.settings.sound") }),
-        createSwitch(preferences.sound, t(loc, "ui.settings.sound"), (next) => {
-          void this.savePrefs({ ...preferences, sound: next });
-        }, this.pending),
+        createSwitch(
+          preferences.sound,
+          t(loc, "ui.settings.sound"),
+          (next) => this.savePrefs({ ...preferences, sound: next }),
+          this.pending,
+        ),
       ]),
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.pause"), attrs: { for: "set-pause" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-pause",
-            t(loc, "ui.settings.pause"),
-            pauseOptions,
-            currentPause,
-            (duration) => {
-              const startGen = this.store.generation;
-              void call("pause", { duration })
-                .then((nextSnap) => {
-                  this.store.applyMutationResult(nextSnap, startGen);
-                  this.errorCode = null;
-                  this.render();
-                })
-                .catch((err) => {
-                  this.errorCode = toErrorCode(err);
-                  this.render();
-                });
-            },
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.snoozeFor"), attrs: { for: "set-snooze" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-snooze",
-            t(loc, "ui.settings.snoozeFor"),
-            [10, 15, 20, 30].map((m) => ({
-              value: String(m),
-              label: t(loc, "ui.settings.snoozeOption", { min: m }),
-            })),
-            String(preferences.snoozeMin),
-            (val) => void this.savePrefs({ ...preferences, snoozeMin: Number(val) }),
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.quickGlass"), attrs: { for: "set-quick" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-quick",
-            t(loc, "ui.settings.quickGlass"),
-            [150, 250, 350, 500, 750, 1000].map((ml) => ({
-              value: String(ml),
-              label: t(loc, "ui.settings.quickOption", { ml: formatNumber(loc, ml) }),
-            })),
-            String(preferences.quickMl),
-            (val) => void this.savePrefs({ ...preferences, quickMl: Number(val) }),
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
-      el(
-        "button",
-        {
-          className: "row row--button",
-          attrs: { type: "button" },
-          on: {
-            click: () => {
-              this.resetDraftFromSettings();
-              this.screen = "goal";
-              this.errorCode = null;
-              this.toast = null;
-              this.render();
-            },
-          },
+      createSelectRow({
+        id: "set-pause",
+        label: t(loc, "ui.settings.pause"),
+        options: pauseOptions,
+        selected: currentPause,
+        onChange: (duration) =>
+          this.runTask(async () => {
+            const startGen = this.store.generation;
+            const nextSnap = await call("pause", { duration });
+            if (!this.isAlive()) return;
+            this.store.applyMutationResult(nextSnap, startGen);
+            this.errorCode = null;
+          }),
+      }),
+      createSelectRow({
+        id: "set-snooze",
+        label: t(loc, "ui.settings.snoozeFor"),
+        options: [10, 15, 20, 30].map((m) => ({
+          value: String(m),
+          label: t(loc, "ui.settings.snoozeOption", { min: m }),
+        })),
+        selected: String(preferences.snoozeMin),
+        onChange: (val) => this.savePrefs({ ...preferences, snoozeMin: Number(val) }),
+      }),
+      createSelectRow({
+        id: "set-quick",
+        label: t(loc, "ui.settings.quickGlass"),
+        options: [150, 250, 350, 500, 750, 1000].map((ml) => ({
+          value: String(ml),
+          label: t(loc, "ui.settings.quickOption", { ml: formatNumber(loc, ml) }),
+        })),
+        selected: String(preferences.quickMl),
+        onChange: (val) => this.savePrefs({ ...preferences, quickMl: Number(val) }),
+      }),
+      createActionRow({
+        label: t(loc, "ui.settings.goalAndProfile"),
+        value: goalSummary,
+        focusKey: "nav-goal",
+        onClick: () => {
+          this.resetDraftFromSettings();
+          this.screen = "goal";
+          this.errorCode = null;
+          this.toast = null;
+          this.render();
         },
-        [
-          el("span", { className: "row__label", text: t(loc, "ui.settings.goalAndProfile") }),
-          el("span", { className: "row__value" }, [goalSummary, createIcon("chev", 14, 2)]),
+      }),
+      ...createTimeRangeRows({
+        toggleKey: "set-wake-toggle",
+        rowLabel: t(loc, "ui.settings.wakeSleep"),
+        rangeText: t(loc, "ui.settings.wakeSleepValue", {
+          wake: this.wakeDraft,
+          sleep: this.sleepDraft,
+        }),
+        wakeId: "set-wake",
+        sleepId: "set-sleep",
+        wakeLabel: t(loc, "ui.settings.wakeTime"),
+        sleepLabel: t(loc, "ui.settings.sleepTime"),
+        wakeValue: this.wakeDraft,
+        sleepValue: this.sleepDraft,
+        open: this.wakeOpen,
+        onToggle: () => {
+          this.wakeOpen = !this.wakeOpen;
+          this.render();
+        },
+        onDraftChange: (wake, sleep) => {
+          this.wakeDraft = wake;
+          this.sleepDraft = sleep;
+        },
+        onCommit: (w, s) => this.savePrefs({ ...preferences, wakeMin: w, sleepMin: s }),
+      }),
+      createSelectRow({
+        id: "set-lang",
+        label: t(loc, "ui.settings.language"),
+        options: [
+          { value: "system", label: t(loc, "ui.settings.langSystem") },
+          { value: "pt-BR", label: t(loc, "ui.settings.langPtBr") },
+          { value: "en", label: t(loc, "ui.settings.langEn") },
         ],
-      ),
-      wakeRow,
+        selected: preferences.language,
+        onChange: (language) => this.savePrefs({ ...preferences, language }),
+      }),
+      el("div", { className: "row" }, [
+        el("span", { className: "row__label", text: t(loc, "ui.settings.autostart") }),
+        createSwitch(
+          settings.autostart,
+          t(loc, "ui.settings.autostart"),
+          (enabled) =>
+            this.runTask(async () => {
+              const effective = await call("set_autostart", { enabled });
+              if (!this.isAlive() || !this.settings) return;
+              this.settings.autostart = effective;
+            }),
+          this.pending,
+        ),
+      ]),
+      createActionRow({
+        label: t(loc, "ui.settings.yourData"),
+        focusKey: "nav-data",
+        onClick: () => {
+          this.screen = "data";
+          this.importPreview = null;
+          this.errorCode = null;
+          this.toast = null;
+          this.render();
+        },
+      }),
     ]);
 
-    if (this.wakeOpen) {
-      const wakeInput = el("input", {
-        className: "time-input",
-        attrs: { id: "set-wake", type: "time", value: formatMinutes(preferences.wakeMin) },
-      });
-      wakeInput.value = formatMinutes(preferences.wakeMin);
-      const sleepInput = el("input", {
-        className: "time-input",
-        attrs: { id: "set-sleep", type: "time", value: formatMinutes(preferences.sleepMin) },
-      });
-      sleepInput.value = formatMinutes(preferences.sleepMin);
-      const commit = (): void => {
-        const w = parseTimeInput(wakeInput.value);
-        const s = parseTimeInput(sleepInput.value);
-        if (w !== null && s !== null && w !== s) {
-          void this.savePrefs({ ...preferences, wakeMin: w, sleepMin: s });
-        }
-      };
-      wakeInput.addEventListener("change", commit);
-      sleepInput.addEventListener("change", commit);
-
+    if (!settings.tray) {
       rows.appendChild(
-        el("div", { className: "row-expand" }, [
-          el("div", { className: "row-expand__item" }, [
-            el("label", { className: "row-expand__label", text: t(loc, "ui.settings.wakeTime"), attrs: { for: "set-wake" } }),
-            wakeInput,
-          ]),
-          el("div", { className: "row-expand__item" }, [
-            el("label", { className: "row-expand__label", text: t(loc, "ui.settings.sleepTime"), attrs: { for: "set-sleep" } }),
-            sleepInput,
-          ]),
-        ]),
+        createActionRow({
+          label: t(loc, "ui.settings.quit"),
+          focusKey: "settings-quit",
+          chevron: false,
+          disabled: this.pending,
+          onClick: () => this.runTask(() => call("quit").then(() => undefined), { lock: true }),
+        }),
       );
     }
 
-    rows.append(
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.language"), attrs: { for: "set-lang" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-lang",
-            t(loc, "ui.settings.language"),
-            [
-              { value: "system", label: t(loc, "ui.settings.langSystem") },
-              { value: "pt-BR", label: t(loc, "ui.settings.langPtBr") },
-              { value: "en", label: t(loc, "ui.settings.langEn") },
-            ],
-            preferences.language,
-            (language) => void this.savePrefs({ ...preferences, language }),
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
-      el("div", { className: "row" }, [
-        el("span", { className: "row__label", text: t(loc, "ui.settings.autostart") }),
-        createSwitch(settings.autostart, t(loc, "ui.settings.autostart"), (enabled) => {
-          void call("set_autostart", { enabled })
-            .then((effective) => {
-              if (this.settings) this.settings.autostart = effective;
-              this.render();
-            })
-            .catch((err) => {
-              this.errorCode = toErrorCode(err);
-              this.render();
-            });
-        }, this.pending),
-      ]),
-      el(
-        "button",
-        {
-          className: "row row--button",
-          attrs: { type: "button" },
-          on: {
-            click: () => {
-              this.screen = "data";
-              this.importPreview = null;
-              this.errorCode = null;
-              this.toast = null;
-              this.render();
-            },
-          },
-        },
-        [
-          el("span", { className: "row__label", text: t(loc, "ui.settings.yourData") }),
-          el("span", { className: "row__value" }, [createIcon("chev", 14, 2)]),
-        ],
-      ),
-    );
-
     const body = el("div", { className: "panel-body" }, [
-      this.renderError() ?? false,
+      this.errorBanner.el,
       el("h1", { className: "panel-title", text: t(loc, "ui.settings.title") }),
       el("div", { className: "gap-14" }),
       ...callouts,
@@ -502,9 +609,7 @@ export class SettingsView {
           { value: "3", label: t(loc, "ui.settings.tone3") },
           { value: "4", label: t(loc, "ui.settings.tone4") },
         ],
-        onSelect: (val) => {
-          void this.savePrefs({ ...preferences, initialLevel: Number(val) as Level });
-        },
+        onSelect: (val) => this.savePrefs({ ...preferences, initialLevel: Number(val) as Level }),
       }),
       el("div", { className: "gap-8" }),
       el("p", { className: "note", text: t(loc, `ui.settings.tonePreview${preferences.initialLevel}`) }),
@@ -520,18 +625,13 @@ export class SettingsView {
         text: t(loc, "ui.settings.testReminder"),
         attrs: { type: "button", disabled: this.pending || undefined },
         on: {
-          click: () => {
-            void call("test_notification")
-              .then(() => {
-                this.toast = t(loc, "ui.settings.testSent");
-                announce(this.toast);
-                this.render();
-              })
-              .catch((err) => {
-                this.errorCode = toErrorCode(err);
-                this.render();
-              });
-          },
+          click: () =>
+            this.runTask(async () => {
+              await call("test_notification");
+              if (!this.isAlive()) return;
+              this.toast = t(loc, "ui.settings.testSent");
+              announce(this.toast);
+            }),
         },
       }),
     ]);
@@ -539,48 +639,57 @@ export class SettingsView {
     shell.append(body, footer);
   }
 
-  private renderGoal(shell: HTMLElement, loc: Locale, _settings: FullSettings): void {
+  private formatDrinksSummary(loc: Locale): string {
+    const parsed = parseDeduction(this.drinksDraft, this.maxDeductionMl());
+    if (!parsed.ok) return "—";
+    if (parsed.value === 0) return t(loc, "ui.settings.drinksNone");
+    if (parsed.value === 300) return t(loc, "ui.settings.drinksModerate");
+    if (parsed.value === 600) return t(loc, "ui.settings.drinksHigh");
+    return t(loc, "ui.settings.drinksExact", { ml: formatNumber(loc, parsed.value) });
+  }
+
+  private renderGoal(shell: HTMLElement, loc: Locale): void {
     const profile = this.draftProfile!;
     const passive = this.isPassiveDraft();
+    const totalMl = this.maxDeductionMl();
+    const parsedFood = parseDeduction(this.foodDraft, totalMl);
+    const parsedDrinks = parseDeduction(this.drinksDraft, totalMl);
+    const foodSummary = parsedFood.ok
+      ? t(loc, "ui.settings.foodMl", { ml: formatNumber(loc, parsedFood.value) })
+      : "—";
 
     const body = el("div", { className: "panel-body" }, [
-      this.renderError() ?? false,
+      this.errorBanner.el,
       el("h1", { className: "panel-title", text: t(loc, "ui.settings.goalTitle") }),
       el("div", { className: "gap-14" }),
     ]);
 
     if (passive) {
-      body.append(
+      const { field: profField } = createUnitField({
+        id: "set-prof-ml",
+        value: this.draftProfText,
+        unit: t(loc, "ui.settings.professionalUnit"),
+        min: "1",
+        max: "10000",
+        placeholder: "—",
+        onInput: (val) => {
+          this.draftProfText = val;
+          const trimmed = val.trim();
+          profile.professionalMl = trimmed === "" ? null : Math.round(Number(trimmed));
+        },
+      });
+      append(
+        body,
         el("div", { className: "callout" }, [
           el("p", { className: "callout__text", text: t(loc, "ui.settings.passiveNotice") }),
         ]),
         el("div", { className: "gap-12" }),
-      );
-      const profInput = el("input", {
-        className: "field__input",
-        attrs: {
-          id: "set-prof-ml",
-          type: "number",
-          inputmode: "numeric",
-          min: "1",
-          max: "10000",
-          placeholder: "—",
-          value: profile.professionalMl !== null ? String(profile.professionalMl) : "",
-        },
-        on: {
-          input: () => {
-            const trimmed = profInput.value.trim();
-            profile.professionalMl = trimmed === "" ? null : Math.round(Number(trimmed));
-          },
-        },
-      });
-      profInput.value = profile.professionalMl !== null ? String(profile.professionalMl) : "";
-      body.append(
-        el("label", { className: "panel-section-label", text: t(loc, "ui.settings.professionalNote"), attrs: { for: "set-prof-ml" } }),
-        el("div", { className: "field" }, [
-          profInput,
-          el("span", { className: "field__unit", text: t(loc, "ui.settings.professionalUnit") }),
-        ]),
+        el("label", {
+          className: "panel-section-label",
+          text: t(loc, "ui.settings.professionalNote"),
+          attrs: { for: "set-prof-ml" },
+        }),
+        profField,
         el("div", { className: "gap-6" }),
         el("p", { className: "note", text: t(loc, "ui.settings.professionalHint") }),
         el("div", { className: "gap-12" }),
@@ -605,16 +714,24 @@ export class SettingsView {
 
       if (this.draftGoalMode === "calc") {
         const numText =
-          this.draftEval?.pureMl !== null && this.draftEval?.pureMl !== undefined
+          !this.evalPending && this.draftEval?.pureMl !== null && this.draftEval?.pureMl !== undefined
             ? formatNumber(loc, this.draftEval.pureMl)
             : "—";
+        const reasonNote =
+          !this.evalPending &&
+          this.draftEval &&
+          this.draftEval.pureMl === null &&
+          this.draftEval.reason !== "ready"
+            ? msg(loc, `evaluation.${this.draftEval.reason}`)
+            : null;
         append(
           body,
           el("div", { className: "goal-display" }, [
             el("span", { className: "goal-display__num", text: numText }),
             el("span", { className: "goal-display__unit", text: t(loc, "ui.settings.mlPerDay") }),
           ]),
-          this.draftEval?.totalMl !== null &&
+          !this.evalPending &&
+            this.draftEval?.totalMl !== null &&
             this.draftEval?.totalMl !== undefined &&
             this.draftEval?.foodMl !== null &&
             this.draftEval?.foodMl !== undefined
@@ -622,43 +739,32 @@ export class SettingsView {
                 className: "note",
                 text: t(loc, "ui.settings.efsaEstimateLabel", {
                   total: formatNumber(loc, this.draftEval.totalMl),
-                  food: formatNumber(loc, this.draftFoodMl ?? this.draftEval.foodMl),
-                  drinks:
-                    this.draftDrinksMl > 0
-                      ? `−${formatNumber(loc, this.draftDrinksMl)} ml`
+                  food: parsedFood.ok ? formatNumber(loc, parsedFood.value) : "—",
+                  drinks: !parsedDrinks.ok
+                    ? "—"
+                    : parsedDrinks.value > 0
+                      ? `−${formatNumber(loc, parsedDrinks.value)} ml`
                       : "0 ml",
                 }),
               })
             : false,
+          reasonNote ? el("p", { className: "note", text: reasonNote }) : false,
           el("div", { className: "gap-8" }),
         );
       } else {
-        const manualInput = el("input", {
-          className: "field__input",
-          attrs: {
-            id: "set-manual-ml",
-            type: "number",
-            inputmode: "numeric",
-            min: "1",
-            max: "10000",
-            placeholder: t(loc, "ui.settings.manualNoGoal"),
-            value: this.draftManualMl,
-            "aria-label": t(loc, "ui.settings.manualGoalLabel"),
-          },
-          on: {
-            input: () => {
-              this.draftManualMl = manualInput.value;
-            },
+        const { field: manualField } = createUnitField({
+          id: "set-manual-ml",
+          value: this.draftManualMl,
+          unit: t(loc, "ui.settings.mlPerDay"),
+          min: "1",
+          max: "10000",
+          placeholder: t(loc, "ui.settings.manualNoGoal"),
+          ariaLabel: t(loc, "ui.settings.manualGoalLabel"),
+          onInput: (val) => {
+            this.draftManualMl = val;
           },
         });
-        manualInput.value = this.draftManualMl;
-        body.append(
-          el("div", { className: "field" }, [
-            manualInput,
-            el("span", { className: "field__unit", text: t(loc, "ui.settings.mlPerDay") }),
-          ]),
-          el("div", { className: "gap-8" }),
-        );
+        body.append(manualField, el("div", { className: "gap-8" }));
       }
     }
 
@@ -671,17 +777,21 @@ export class SettingsView {
         min: "1",
         max: "120",
         placeholder: t(loc, "ui.settings.ageOptional"),
-        value: profile.age !== null ? String(profile.age) : "",
+        value: this.draftAgeText,
       },
       on: {
+        input: () => {
+          this.draftAgeText = ageInput.value;
+        },
         change: () => {
+          this.draftAgeText = ageInput.value;
           const trimmed = ageInput.value.trim();
           profile.age = trimmed === "" ? null : Math.round(Number(trimmed));
           void this.refreshDraftEval();
         },
       },
     });
-    ageInput.value = profile.age !== null ? String(profile.age) : "";
+    ageInput.value = this.draftAgeText;
 
     const rows = el("div", { className: "rows" }, [
       el("div", { className: "row" }, [
@@ -696,150 +806,176 @@ export class SettingsView {
             : false,
         ]),
       ]),
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.referenceSex"), attrs: { for: "set-sex" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-sex",
-            t(loc, "ui.settings.referenceSex"),
-            [
-              { value: "skip", label: t(loc, "ui.settings.sexSkip") },
-              { value: "f", label: t(loc, "ui.settings.sexFemale") },
-              { value: "m", label: t(loc, "ui.settings.sexMale") },
-            ],
-            profile.sex ?? "skip",
-            (val) => {
-              profile.sex = val === "skip" ? null : val;
-              void this.refreshDraftEval();
-            },
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.otherDrinks"), attrs: { for: "set-drinks" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-drinks",
-            t(loc, "ui.settings.otherDrinks"),
-            [
-              { value: "0", label: t(loc, "ui.settings.drinksNone") },
-              { value: "300", label: t(loc, "ui.settings.drinksModerate") },
-              { value: "600", label: t(loc, "ui.settings.drinksHigh") },
-            ],
-            this.draftDrinksMl >= 600 ? "600" : this.draftDrinksMl >= 300 ? "300" : "0",
-            (val) => {
-              this.draftDrinksMl = Number(val);
-              void this.refreshDraftEval();
-            },
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.activity"), attrs: { for: "set-activity" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-activity",
-            t(loc, "ui.settings.activity"),
-            [
-              { value: "low", label: t(loc, "ui.settings.actLow") },
-              { value: "moderate", label: t(loc, "ui.settings.actModerate") },
-              { value: "high", label: t(loc, "ui.settings.actHigh") },
-              { value: "unknown", label: t(loc, "ui.settings.actUnknown") },
-            ],
-            profile.activity,
-            (val) => {
-              profile.activity = val;
-              void this.refreshDraftEval();
-            },
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.heat"), attrs: { for: "set-heat" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-heat",
-            t(loc, "ui.settings.heat"),
-            [
-              { value: "moderate", label: t(loc, "ui.settings.heatModerate") },
-              { value: "hot", label: t(loc, "ui.settings.heatHot") },
-              { value: "cold", label: t(loc, "ui.settings.heatCold") },
-              { value: "unknown", label: t(loc, "ui.settings.heatUnknown") },
-            ],
-            profile.heat,
-            (val) => {
-              profile.heat = val;
-              void this.refreshDraftEval();
-            },
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
-      el(
-        "button",
-        {
-          className: "row row--button",
-          attrs: { type: "button", "aria-expanded": String(this.bodyOpen) },
-          on: {
-            click: () => {
-              this.bodyOpen = !this.bodyOpen;
-              this.render();
-            },
+      createSelectRow({
+        id: "set-sex",
+        label: t(loc, "ui.settings.referenceSex"),
+        options: [
+          { value: "skip", label: t(loc, "ui.settings.sexSkip") },
+          { value: "f", label: t(loc, "ui.settings.sexFemale") },
+          { value: "m", label: t(loc, "ui.settings.sexMale") },
+        ],
+        selected: profile.sex ?? "skip",
+        onChange: (val) => {
+          profile.sex = val === "skip" ? null : val;
+          void this.refreshDraftEval();
+        },
+      }),
+      ...createDeductionRows({
+        toggleKey: "set-drinks-toggle",
+        rowLabel: t(loc, "ui.settings.otherDrinks"),
+        valueText: this.formatDrinksSummary(loc),
+        inputId: "set-drinks-ml",
+        draft: this.drinksDraft,
+        ariaLabel: t(loc, "ui.settings.drinksCustomLabel"),
+        maxMl: totalMl,
+        open: this.drinksOpen,
+        onToggle: () => {
+          this.drinksOpen = !this.drinksOpen;
+          this.render();
+        },
+        presets: {
+          ariaLabel: t(loc, "ui.settings.otherDrinks"),
+          selected:
+            parsedDrinks.ok &&
+            (parsedDrinks.value === 0 || parsedDrinks.value === 300 || parsedDrinks.value === 600)
+              ? String(parsedDrinks.value)
+              : null,
+          items: [
+            { value: "0", label: t(loc, "ui.settings.drinksNone") },
+            { value: "300", label: t(loc, "ui.settings.drinksModerate") },
+            { value: "600", label: t(loc, "ui.settings.drinksHigh") },
+          ],
+          onSelect: (val) => {
+            setDeductionDraft(this.drinksDraft, val);
+            void this.refreshDraftEval();
           },
         },
-        [
-          el("span", { className: "row__label", text: t(loc, "ui.settings.weightHeight") }),
-          el("span", { className: "row__value" }, [
-            profile.weightG && profile.heightMm
-              ? `${Math.round(profile.weightG / 1000)} kg · ${Math.round(profile.heightMm / 10)} cm`
-              : t(loc, "ui.settings.optional"),
-            createIcon("chev", 14, 2),
-          ]),
-        ],
-      ),
+        onInput: () => {
+          if (this.errorCode === "invalidInput") {
+            this.errorCode = null;
+            this.syncError();
+          }
+        },
+        onValidChange: () => {
+          void this.refreshDraftEval();
+        },
+        onInvalidChange: () => {
+          this.errorCode = "invalidInput";
+          this.syncError();
+        },
+      }),
     ]);
+
+    if (!passive && this.draftGoalMode === "calc") {
+      rows.append(
+        ...createDeductionRows({
+          toggleKey: "set-food-toggle",
+          rowLabel: t(loc, "ui.settings.foodRow"),
+          valueText: foodSummary,
+          inputId: "set-food-ml",
+          draft: this.foodDraft,
+          ariaLabel: t(loc, "ui.onboarding.editFoodAria"),
+          maxMl: totalMl,
+          open: this.foodOpen,
+          onToggle: () => {
+            this.foodOpen = !this.foodOpen;
+            this.render();
+          },
+          onInput: () => {
+            if (this.errorCode === "invalidInput") {
+              this.errorCode = null;
+              this.syncError();
+            }
+          },
+          onValidChange: () => {
+            void this.refreshDraftEval();
+          },
+          onInvalidChange: () => {
+            this.errorCode = "invalidInput";
+            this.syncError();
+          },
+        }),
+      );
+    }
+
+    rows.append(
+      createSelectRow({
+        id: "set-activity",
+        label: t(loc, "ui.settings.activity"),
+        options: [
+          { value: "low", label: t(loc, "ui.settings.actLow") },
+          { value: "moderate", label: t(loc, "ui.settings.actModerate") },
+          { value: "high", label: t(loc, "ui.settings.actHigh") },
+          { value: "unknown", label: t(loc, "ui.settings.actUnknown") },
+        ],
+        selected: profile.activity,
+        onChange: (val) => {
+          profile.activity = val;
+          void this.refreshDraftEval();
+        },
+      }),
+      createSelectRow({
+        id: "set-heat",
+        label: t(loc, "ui.settings.heat"),
+        options: [
+          { value: "moderate", label: t(loc, "ui.settings.heatModerate") },
+          { value: "hot", label: t(loc, "ui.settings.heatHot") },
+          { value: "cold", label: t(loc, "ui.settings.heatCold") },
+          { value: "unknown", label: t(loc, "ui.settings.heatUnknown") },
+        ],
+        selected: profile.heat,
+        onChange: (val) => {
+          profile.heat = val;
+          void this.refreshDraftEval();
+        },
+      }),
+      createActionRow({
+        label: t(loc, "ui.settings.weightHeight"),
+        value:
+          profile.weightG && profile.heightMm
+            ? `${Math.round(profile.weightG / 1000)} kg · ${Math.round(profile.heightMm / 10)} cm`
+            : t(loc, "ui.settings.optional"),
+        focusKey: "set-body-toggle",
+        expanded: this.bodyOpen,
+        onClick: () => {
+          this.bodyOpen = !this.bodyOpen;
+          this.render();
+        },
+      }),
+    );
 
     if (this.bodyOpen) {
       const weightInput = el("input", {
         className: "time-input",
-        attrs: {
-          id: "set-weight",
-          type: "number",
-          min: "20",
-          max: "400",
-          placeholder: "kg",
-          value: profile.weightG !== null ? String(Math.round(profile.weightG / 1000)) : "",
-        },
+        attrs: { id: "set-weight", type: "number", min: "20", max: "400", placeholder: "kg", value: this.draftWeightText },
         on: {
+          input: () => {
+            this.draftWeightText = weightInput.value;
+          },
           change: () => {
+            this.draftWeightText = weightInput.value;
             const trimmed = weightInput.value.trim();
             profile.weightG = trimmed === "" ? null : Math.round(Number(trimmed) * 1000);
           },
         },
       });
-      weightInput.value = profile.weightG !== null ? String(Math.round(profile.weightG / 1000)) : "";
+      weightInput.value = this.draftWeightText;
 
       const heightInput = el("input", {
         className: "time-input",
-        attrs: {
-          id: "set-height",
-          type: "number",
-          min: "50",
-          max: "260",
-          placeholder: "cm",
-          value: profile.heightMm !== null ? String(Math.round(profile.heightMm / 10)) : "",
-        },
+        attrs: { id: "set-height", type: "number", min: "50", max: "260", placeholder: "cm", value: this.draftHeightText },
         on: {
+          input: () => {
+            this.draftHeightText = heightInput.value;
+          },
           change: () => {
+            this.draftHeightText = heightInput.value;
             const trimmed = heightInput.value.trim();
             profile.heightMm = trimmed === "" ? null : Math.round(Number(trimmed) * 10);
           },
         },
       });
-      heightInput.value = profile.heightMm !== null ? String(Math.round(profile.heightMm / 10)) : "";
+      heightInput.value = this.draftHeightText;
 
       rows.appendChild(
         el("div", { className: "row-expand" }, [
@@ -855,27 +991,25 @@ export class SettingsView {
       );
     }
 
+    const healthOptions: { value: "" | "no" | "yes" | "unsure"; label: string }[] = [
+      ...(profile.screening === null
+        ? [{ value: "" as const, label: t(loc, "ui.settings.healthNotAsked") }]
+        : []),
+      { value: "no", label: t(loc, "ui.settings.healthNone") },
+      { value: "yes", label: t(loc, "ui.settings.healthYes") },
+      { value: "unsure", label: t(loc, "ui.settings.healthUnsure") },
+    ];
     rows.appendChild(
-      el("div", { className: "row" }, [
-        el("label", { className: "row__label", text: t(loc, "ui.settings.health"), attrs: { for: "set-health" } }),
-        el("span", { className: "row-inline-value" }, [
-          this.makeSelect(
-            "set-health",
-            t(loc, "ui.settings.health"),
-            [
-              { value: "no", label: t(loc, "ui.settings.healthNone") },
-              { value: "yes", label: t(loc, "ui.settings.healthYes") },
-              { value: "unsure", label: t(loc, "ui.settings.healthUnsure") },
-            ],
-            profile.screening ?? "unsure",
-            (val) => {
-              profile.screening = val;
-              void this.refreshDraftEval();
-            },
-          ),
-          createIcon("chev", 14, 2),
-        ]),
-      ]),
+      createSelectRow({
+        id: "set-health",
+        label: t(loc, "ui.settings.health"),
+        options: healthOptions,
+        selected: profile.screening ?? "",
+        onChange: (val) => {
+          profile.screening = val === "" ? null : val;
+          void this.refreshDraftEval();
+        },
+      }),
     );
 
     append(
@@ -888,6 +1022,11 @@ export class SettingsView {
         : false,
       el("div", { className: "panel-spacer" }),
     );
+
+    const calcSaveBlocked =
+      !passive &&
+      this.draftGoalMode === "calc" &&
+      (this.evalPending || !this.draftEval || this.draftEval.pureMl === null);
 
     const footer = el("div", { className: "panel-footer" }, [
       el("div", { className: "actions-row" }, [
@@ -907,8 +1046,8 @@ export class SettingsView {
         el("button", {
           className: "btn btn--primary",
           text: t(loc, "ui.settings.save"),
-          attrs: { type: "button", disabled: this.pending || undefined },
-          on: { click: () => void this.saveGoalProfile() },
+          attrs: { type: "button", disabled: this.pending || calcSaveBlocked || undefined },
+          on: { click: () => this.saveGoalProfile() },
         }),
       ]),
     ]);
@@ -918,22 +1057,20 @@ export class SettingsView {
 
   private renderData(shell: HTMLElement, loc: Locale, settings: FullSettings): void {
     const runExport = (format: "json" | "csv"): void => {
-      void call("export_data", { format })
-        .then((count) => {
+      this.runTask(
+        async () => {
+          const count = await call("export_data", { format });
+          if (!this.isAlive()) return;
           this.toast = plural(loc, "ui.settings.exported", count);
           this.errorCode = null;
           announce(this.toast);
-          this.render();
-        })
-        .catch((err) => {
-          const code = toErrorCode(err);
-          if (code !== "cancelled") this.errorCode = code;
-          this.render();
-        });
+        },
+        { ignoreCancelled: true },
+      );
     };
 
     const body = el("div", { className: "panel-body" }, [
-      this.renderError() ?? false,
+      this.errorBanner.el,
       el("div", { className: "panel-header-back" }, [
         el(
           "button",
@@ -956,82 +1093,32 @@ export class SettingsView {
       el("p", { className: "panel-sub", text: t(loc, "ui.settings.dataLead") }),
       el("div", { className: "gap-10" }),
       el("div", { className: "rows" }, [
-        el(
-          "button",
-          {
-            className: "row row--button",
-            attrs: { type: "button" },
-            on: {
-              click: () => {
-                void call("backup_now")
-                  .then(() => {
-                    this.toast = t(loc, "ui.settings.backupDone");
-                    this.errorCode = null;
-                    announce(this.toast);
-                    this.render();
-                  })
-                  .catch((err) => {
-                    this.errorCode = toErrorCode(err);
-                    this.render();
-                  });
+        createActionRow({
+          label: t(loc, "ui.settings.backupNow"),
+          onClick: () =>
+            this.runTask(async () => {
+              await call("backup_now");
+              if (!this.isAlive()) return;
+              this.toast = t(loc, "ui.settings.backupDone");
+              this.errorCode = null;
+              announce(this.toast);
+            }),
+        }),
+        createActionRow({ label: t(loc, "ui.settings.exportJson"), onClick: () => runExport("json") }),
+        createActionRow({ label: t(loc, "ui.settings.exportCsv"), onClick: () => runExport("csv") }),
+        createActionRow({
+          label: t(loc, "ui.settings.restoreJson"),
+          onClick: () =>
+            this.runTask(
+              async () => {
+                const preview = await call("preview_import");
+                if (!this.isAlive()) return;
+                this.importPreview = preview;
+                this.errorCode = null;
               },
-            },
-          },
-          [
-            el("span", { className: "row__label", text: t(loc, "ui.settings.backupNow") }),
-            el("span", { className: "row__value" }, [createIcon("chev", 14, 2)]),
-          ],
-        ),
-        el(
-          "button",
-          {
-            className: "row row--button",
-            attrs: { type: "button" },
-            on: { click: () => runExport("json") },
-          },
-          [
-            el("span", { className: "row__label", text: t(loc, "ui.settings.exportJson") }),
-            el("span", { className: "row__value" }, [createIcon("chev", 14, 2)]),
-          ],
-        ),
-        el(
-          "button",
-          {
-            className: "row row--button",
-            attrs: { type: "button" },
-            on: { click: () => runExport("csv") },
-          },
-          [
-            el("span", { className: "row__label", text: t(loc, "ui.settings.exportCsv") }),
-            el("span", { className: "row__value" }, [createIcon("chev", 14, 2)]),
-          ],
-        ),
-        el(
-          "button",
-          {
-            className: "row row--button",
-            attrs: { type: "button" },
-            on: {
-              click: () => {
-                void call("preview_import")
-                  .then((preview) => {
-                    this.importPreview = preview;
-                    this.errorCode = null;
-                    this.render();
-                  })
-                  .catch((err) => {
-                    const code = toErrorCode(err);
-                    if (code !== "cancelled") this.errorCode = code;
-                    this.render();
-                  });
-              },
-            },
-          },
-          [
-            el("span", { className: "row__label", text: t(loc, "ui.settings.restoreJson") }),
-            el("span", { className: "row__value" }, [createIcon("chev", 14, 2)]),
-          ],
-        ),
+              { ignoreCancelled: true },
+            ),
+        }),
       ]),
       this.importPreview
         ? el("div", { className: "callout" }, [
@@ -1061,20 +1148,18 @@ export class SettingsView {
                 on: {
                   click: () => {
                     const token = this.importPreview!.token;
-                    const startGen = this.store.generation;
-                    void call("apply_import", { token })
-                      .then(async (snap) => {
-                        this.store.applyMutationResult(snap, startGen);
-                        this.settings = await call("get_settings");
-                        this.importPreview = null;
-                        this.toast = t(loc, "ui.settings.restoreDone");
-                        announce(this.toast);
-                        this.render();
-                      })
-                      .catch((err) => {
-                        this.errorCode = toErrorCode(err);
-                        this.render();
-                      });
+                    this.runTask(async () => {
+                      const startGen = this.store.generation;
+                      const snap = await call("apply_import", { token });
+                      if (!this.isAlive()) return;
+                      this.store.applyMutationResult(snap, startGen);
+                      const updated = await call("get_settings");
+                      if (!this.isAlive()) return;
+                      this.settings = updated;
+                      this.importPreview = null;
+                      this.toast = t(loc, "ui.settings.restoreDone");
+                      announce(this.toast);
+                    });
                   },
                 },
               }),
@@ -1113,7 +1198,7 @@ export class SettingsView {
 
   private renderErase(shell: HTMLElement, loc: Locale): void {
     const body = el("div", { className: "panel-body" }, [
-      this.renderError() ?? false,
+      this.errorBanner.el,
       el("h1", { className: "panel-title", text: t(loc, "ui.settings.eraseTitle") }),
       el("div", { className: "gap-8" }),
       el("p", { className: "note note--body", text: t(loc, "ui.settings.eraseBody") }),
@@ -1126,22 +1211,17 @@ export class SettingsView {
         text: t(loc, "ui.settings.eraseConfirmBtn"),
         attrs: { type: "button", disabled: this.pending || undefined },
         on: {
-          click: () => {
-            this.pending = true;
-            const startGen = this.store.generation;
-            void call("erase_all", { confirmed: true })
-              .then((snap) => {
+          click: () =>
+            this.runTask(
+              async () => {
+                const startGen = this.store.generation;
+                const snap = await call("erase_all", { confirmed: true });
+                if (!this.isAlive()) return;
                 this.store.applyMutationResult(snap, startGen);
-                return call("open_panel", { panel: "onboarding" });
-              })
-              .catch((err) => {
-                this.errorCode = toErrorCode(err);
-              })
-              .finally(() => {
-                this.pending = false;
-                this.render();
-              });
-          },
+                await call("open_panel", { panel: "onboarding" });
+              },
+              { lock: true },
+            ),
         },
       }),
       el("button", {

@@ -2,31 +2,55 @@ import { call } from "../shared/api";
 import type {
   ErrorCode,
   Evaluation,
-  FullSettings,
   GoalInput,
   Locale,
+  PermissionState,
   Preferences,
   Profile,
   Snapshot,
 } from "../shared/contract";
-import { append, clear, createSegmented, el } from "../shared/dom";
+import {
+  append,
+  captureFocus,
+  clear,
+  createSegmented,
+  el,
+} from "../shared/dom";
+import {
+  createDeductionDraft,
+  createDeductionRows,
+  createErrorBanner,
+  createTimeRangeRows,
+  createUnitField,
+  parseDeduction,
+  renderErrorShell,
+  restoreViewFocus,
+  seedDeductionDraft,
+  setDeductionDraft,
+  validateDeductions,
+  type DeductionDraft,
+} from "../shared/fields";
 import { createIcon } from "../shared/icons";
 import {
   errorText,
   formatMinutes,
   formatNumber,
   msg,
-  parseTimeInput,
   plural,
   t,
   toErrorCode,
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
 
-export type OnboardingStep = "health" | "passive" | "profile" | "estimate" | "manual";
+export type OnboardingStep =
+  | "health"
+  | "passive"
+  | "profile"
+  | "estimate"
+  | "manual"
+  | "notifNotice";
 
 export interface OnboardingDeps {
-  getSettings: () => Promise<FullSettings>;
   evaluateProfile: (
     profile: Profile,
     foodMl: number | null,
@@ -34,12 +58,12 @@ export interface OnboardingDeps {
   ) => Promise<Evaluation>;
   savePreferences: (preferences: Preferences) => Promise<Snapshot>;
   saveProfile: (profile: Profile, goal: GoalInput) => Promise<Snapshot>;
-  requestNotifications: () => Promise<unknown>;
+  requestNotifications: () => Promise<PermissionState | unknown>;
   closeWindow: () => Promise<null>;
+  isAlive?: () => boolean;
 }
 
 const defaultDeps: OnboardingDeps = {
-  getSettings: () => call("get_settings"),
   evaluateProfile: (profile, foodMl, drinksMl) =>
     call("evaluate_profile", { profile, foodMl, drinksMl }),
   savePreferences: (preferences) => call("save_preferences", { preferences }),
@@ -78,19 +102,30 @@ export class OnboardingFlow {
   };
   tray = true;
   heatAnswer: "no" | "yes" | null = null;
-  foodMl: number | null = null;
-  drinksMl = 0;
-  manualGoalMl = 1800;
+  foodDraft: DeductionDraft = createDeductionDraft(null);
+  drinksDraft: DeductionDraft = createDeductionDraft(0);
+  lastTotalMl = 2500;
   evaluation: Evaluation | null = null;
   manualOrigin: "profile" | "estimate" = "profile";
   errorCode: ErrorCode | null = null;
   validationMessage: string | null = null;
   pending = false;
-
+  private disposed = false;
+  private evalSeq = 0;
+  private evalKey: string | null = null;
+  private savePrefsQueue: Promise<void> = Promise.resolve();
   private readonly deps: OnboardingDeps;
 
   constructor(deps: OnboardingDeps = defaultDeps) {
     this.deps = deps;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+  }
+
+  private alive(): boolean {
+    return !this.disposed && (this.deps.isAlive?.() ?? true);
   }
 
   anyBoxChecked(): boolean {
@@ -121,14 +156,22 @@ export class OnboardingFlow {
 
   setHeatExercise(answer: "no" | "yes"): void {
     this.heatAnswer = answer;
-    if (answer === "no") {
-      this.profile = { ...this.profile, heat: "moderate", activity: "moderate" };
-    } else {
-      this.profile = { ...this.profile, heat: "hot", activity: "high" };
-    }
+    this.profile =
+      answer === "no"
+        ? { ...this.profile, heat: "moderate", activity: "moderate" }
+        : { ...this.profile, heat: "hot", activity: "high" };
+  }
+
+  private makeEvalKey(profile: Profile, foodMl: number | null, drinksMl: number): string {
+    return JSON.stringify([profile, foodMl, drinksMl]);
+  }
+
+  maxDeductionMl(): number {
+    return this.evaluation?.totalMl ?? this.lastTotalMl;
   }
 
   async proceedFromProfile(): Promise<void> {
+    if (this.pending || !this.alive()) return;
     this.errorCode = null;
     this.validationMessage = null;
     if (this.profile.age !== null && this.profile.age < 18) {
@@ -137,100 +180,168 @@ export class OnboardingFlow {
       return;
     }
     this.pending = true;
+    const seq = ++this.evalSeq;
+    const parsedDrinks = parseDeduction(this.drinksDraft, this.maxDeductionMl());
+    const reqDrinks = parsedDrinks.ok ? parsedDrinks.value : 0;
+    const profileSnap = { ...this.profile };
     try {
-      const ev = await this.deps.evaluateProfile(this.profile, null, this.drinksMl);
+      const ev = await this.deps.evaluateProfile(profileSnap, null, reqDrinks);
+      if (!this.alive() || seq !== this.evalSeq) return;
       this.evaluation = ev;
+      if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
       if ((ev.status === "complete" || ev.status === "partial") && ev.pureMl !== null) {
-        this.foodMl = ev.foodMl;
-        this.drinksMl = ev.drinksMl ?? this.drinksMl;
-        this.manualGoalMl = ev.pureMl;
+        const drinksMl = ev.drinksMl ?? reqDrinks;
+        setDeductionDraft(this.foodDraft, ev.foodMl);
+        setDeductionDraft(this.drinksDraft, drinksMl);
+        this.evalKey = this.makeEvalKey(profileSnap, ev.foodMl, drinksMl);
         this.step = "estimate";
       } else {
+        this.evalKey = null;
         this.manualOrigin = "profile";
         this.step = "manual";
       }
     } catch (err) {
-      this.errorCode = toErrorCode(err);
+      if (this.alive() && seq === this.evalSeq) this.errorCode = toErrorCode(err);
     } finally {
-      this.pending = false;
+      if (seq === this.evalSeq) this.pending = false;
     }
   }
 
   async refreshEstimate(): Promise<void> {
+    if (!this.alive()) return;
+    const seq = ++this.evalSeq;
+    const maxMl = this.maxDeductionMl();
+    const parsedFood = parseDeduction(this.foodDraft, maxMl);
+    const parsedDrinks = parseDeduction(this.drinksDraft, maxMl);
+    const reqFood = parsedFood.ok ? parsedFood.value : null;
+    const reqDrinks = parsedDrinks.ok ? parsedDrinks.value : 0;
+    const profileSnap = { ...this.profile };
     this.pending = true;
     this.errorCode = null;
+    this.evalKey = null;
     try {
-      const ev = await this.deps.evaluateProfile(this.profile, this.foodMl, this.drinksMl);
+      const ev = await this.deps.evaluateProfile(profileSnap, reqFood, reqDrinks);
+      if (!this.alive() || seq !== this.evalSeq) return;
       this.evaluation = ev;
+      if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
+      seedDeductionDraft(this.foodDraft, ev.foodMl);
+      seedDeductionDraft(this.drinksDraft, ev.drinksMl);
+      this.evalKey = ev.pureMl !== null ? this.makeEvalKey(profileSnap, reqFood, reqDrinks) : null;
     } catch (err) {
-      this.errorCode = toErrorCode(err);
+      if (this.alive() && seq === this.evalSeq) this.errorCode = toErrorCode(err);
     } finally {
-      this.pending = false;
+      if (seq === this.evalSeq) this.pending = false;
     }
   }
 
-  async saveWakeSleep(wakeMin: number, sleepMin: number): Promise<void> {
-    const next: Preferences = { ...this.preferences, wakeMin, sleepMin };
-    this.errorCode = null;
-    try {
-      await this.deps.savePreferences(next);
-      this.preferences = next;
-    } catch (err) {
-      this.errorCode = toErrorCode(err);
-    }
+  saveWakeSleep(wakeMin: number, sleepMin: number): Promise<void> {
+    // Serialize preference saves so rapid edits never overwrite each other out of order.
+    this.savePrefsQueue = this.savePrefsQueue.then(async () => {
+      if (!this.alive()) return;
+      const next: Preferences = { ...this.preferences, wakeMin, sleepMin };
+      this.errorCode = null;
+      try {
+        await this.deps.savePreferences(next);
+        if (!this.alive()) return;
+        this.preferences = next;
+      } catch (err) {
+        if (this.alive()) this.errorCode = toErrorCode(err);
+      }
+    });
+    return this.savePrefsQueue;
   }
 
-  async finishPassive(): Promise<boolean> {
-    if (this.pending) return false;
+  private async finish(goal: GoalInput, askNotifications: boolean): Promise<boolean> {
+    if (this.pending || !this.alive()) return false;
     this.pending = true;
     this.errorCode = null;
     try {
-      // Never pass which box was checked; only screening + optional professional note.
-      await this.deps.saveProfile(this.profile, { method: "off" });
+      await this.deps.saveProfile(this.profile, goal);
+      if (!this.alive()) return false;
+      if (askNotifications) {
+        let perm: unknown;
+        try {
+          perm = await this.deps.requestNotifications();
+        } catch {
+          perm = "denied";
+        }
+        if (!this.alive()) return false;
+        if (perm === "denied" || perm === "unsupported") {
+          // Show the one-time explanation without blocking onboarding completion.
+          this.step = "notifNotice";
+          return true;
+        }
+      }
       await this.deps.closeWindow();
       return true;
     } catch (err) {
-      this.errorCode = toErrorCode(err);
+      if (this.alive()) this.errorCode = toErrorCode(err);
       return false;
     } finally {
       this.pending = false;
     }
+  }
+
+  finishPassive(): Promise<boolean> {
+    // Never pass which box was checked; only screening + optional professional note.
+    return this.finish({ method: "off" }, false);
   }
 
   async finishCalculated(): Promise<boolean> {
-    if (this.pending || !this.evaluation || this.evaluation.pureMl === null) return false;
-    const foodMl = this.foodMl ?? this.evaluation.foodMl ?? 0;
-    this.pending = true;
-    this.errorCode = null;
-    try {
-      await this.deps.saveProfile(this.profile, {
-        method: "efsa2010-v1",
-        foodMl,
-        drinksMl: this.drinksMl,
-      });
-      await this.deps.requestNotifications();
-      await this.deps.closeWindow();
-      return true;
-    } catch (err) {
-      this.errorCode = toErrorCode(err);
+    if (this.pending || !this.alive()) return false;
+    const valid = validateDeductions(this.foodDraft, this.drinksDraft, this.maxDeductionMl());
+    if (!valid.ok) {
+      this.errorCode = "invalidInput";
       return false;
-    } finally {
-      this.pending = false;
     }
+    const targetKey = this.makeEvalKey(this.profile, valid.foodMl, valid.drinksMl);
+    if (!this.evaluation || this.evaluation.pureMl === null || this.evalKey !== targetKey) {
+      this.pending = true;
+      this.errorCode = null;
+      try {
+        const ev = await this.deps.evaluateProfile(this.profile, valid.foodMl, valid.drinksMl);
+        if (!this.alive()) return false;
+        this.evaluation = ev;
+        if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
+        this.evalKey = ev.pureMl !== null ? targetKey : null;
+        const recheck = validateDeductions(
+          this.foodDraft,
+          this.drinksDraft,
+          this.maxDeductionMl(),
+        );
+        if (
+          !recheck.ok ||
+          recheck.foodMl !== valid.foodMl ||
+          recheck.drinksMl !== valid.drinksMl ||
+          ev.pureMl === null
+        ) {
+          if (!recheck.ok) this.errorCode = "invalidInput";
+          return false;
+        }
+      } catch (err) {
+        if (this.alive()) this.errorCode = toErrorCode(err);
+        return false;
+      } finally {
+        this.pending = false;
+      }
+    }
+    return this.finish(
+      { method: "efsa2010-v1", foodMl: valid.foodMl, drinksMl: valid.drinksMl },
+      true,
+    );
   }
 
-  async finishManual(pureMl: number): Promise<boolean> {
-    if (this.pending) return false;
+  finishManual(pureMl: number): Promise<boolean> {
+    return this.finish({ method: "manual", pureMl }, true);
+  }
+
+  async closeNotice(): Promise<void> {
+    if (this.pending || !this.alive()) return;
     this.pending = true;
-    this.errorCode = null;
     try {
-      await this.deps.saveProfile(this.profile, { method: "manual", pureMl });
-      await this.deps.requestNotifications();
       await this.deps.closeWindow();
-      return true;
     } catch (err) {
-      this.errorCode = toErrorCode(err);
-      return false;
+      if (this.alive()) this.errorCode = toErrorCode(err);
     } finally {
       this.pending = false;
     }
@@ -240,7 +351,8 @@ export class OnboardingFlow {
 export class OnboardingView {
   private readonly container: HTMLElement;
   private readonly store: SnapshotStore;
-  private readonly flow = new OnboardingFlow();
+  private readonly flow: OnboardingFlow;
+  private readonly errorBanner = createErrorBanner();
   private locale: Locale = "pt-BR";
   private wakeOpen = false;
   private editFoodOpen = false;
@@ -248,34 +360,93 @@ export class OnboardingView {
   private ageDraft = "";
   private profDraft = "";
   private manualDraft = "1800";
+  private wakeDraft = "07:00";
+  private sleepDraft = "23:00";
+  private loadFailed = false;
   private initialized = false;
+  private disposed = false;
+  private lastStep: OnboardingStep | null = null;
+  private healthFooterEl: HTMLElement | null = null;
 
   constructor(container: HTMLElement, store: SnapshotStore) {
     this.container = container;
     this.store = store;
+    this.flow = new OnboardingFlow({
+      ...defaultDeps,
+      isAlive: () => this.isAlive(),
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.flow.dispose();
+  }
+
+  private isAlive(): boolean {
+    return !this.disposed && this.container.isConnected;
+  }
+
+  private syncError(): void {
+    const text =
+      this.flow.validationMessage ??
+      (this.flow.errorCode ? errorText(this.locale, this.flow.errorCode) : null);
+    this.errorBanner.set(text);
+  }
+
+  showExternalError(code: ErrorCode): void {
+    if (!this.isAlive() || code === "cancelled") return;
+    this.flow.errorCode = code;
+    this.syncError();
+  }
+
+  onSnapshot(snap: Snapshot): void {
+    this.updateLocale(snap.locale);
+  }
+
+  updateLocale(locale: Locale): void {
+    if (locale === this.locale) return;
+    this.locale = locale;
+    if (this.initialized && this.isAlive()) this.render();
+  }
+
+  private runFlow(promise: Promise<unknown>, after?: () => void): void {
+    this.render();
+    void promise.then(() => {
+      if (!this.isAlive()) return;
+      after?.();
+      this.render();
+    });
   }
 
   async mount(): Promise<void> {
     if (this.store.snapshot) {
       this.locale = this.store.snapshot.locale;
     }
+    this.loadFailed = false;
+    this.flow.errorCode = null;
     this.render();
     try {
       const settings = await call("get_settings");
+      if (!this.isAlive()) return;
       this.flow.profile = { ...settings.profile };
       this.flow.preferences = { ...settings.preferences };
       this.flow.tray = settings.tray;
       this.ageDraft = settings.profile.age !== null ? String(settings.profile.age) : "";
       this.profDraft =
         settings.profile.professionalMl !== null ? String(settings.profile.professionalMl) : "";
+      this.wakeDraft = formatMinutes(settings.preferences.wakeMin);
+      this.sleepDraft = formatMinutes(settings.preferences.sleepMin);
       if (settings.profile.heat === "moderate") this.flow.heatAnswer = "no";
       else if (settings.profile.heat === "hot") this.flow.heatAnswer = "yes";
 
       if (import.meta.env.DEV || import.meta.env.MODE === "mock") {
         await this.applyPreviewStep();
+        if (!this.isAlive()) return;
       }
     } catch (err) {
+      if (!this.isAlive()) return;
       this.flow.errorCode = toErrorCode(err);
+      this.loadFailed = true;
     }
     this.initialized = true;
     this.render();
@@ -290,111 +461,65 @@ export class OnboardingView {
     } else if (step === "passive") {
       this.flow.profile.screening = "yes";
       this.flow.step = "passive";
-    } else if (step === "profile") {
-      this.flow.profile = { ...this.flow.profile, screening: "no", age: 30, sex: "m", heat: "moderate", activity: "moderate" };
+    } else if (step === "profile" || step === "estimate") {
+      this.flow.profile = {
+        ...this.flow.profile,
+        screening: "no",
+        age: 30,
+        sex: "m",
+        heat: "moderate",
+        activity: "moderate",
+      };
       this.ageDraft = "30";
       this.flow.heatAnswer = "no";
-      this.flow.drinksMl = 0;
-      this.flow.step = "profile";
-    } else if (step === "estimate") {
-      this.flow.profile = { ...this.flow.profile, screening: "no", age: 30, sex: "m", heat: "moderate", activity: "moderate" };
-      this.ageDraft = "30";
-      this.flow.heatAnswer = "no";
-      this.flow.drinksMl = 0;
-      await this.flow.proceedFromProfile();
+      setDeductionDraft(this.flow.drinksDraft, 0);
+      if (step === "profile") this.flow.step = "profile";
+      else await this.flow.proceedFromProfile();
     } else if (step === "manual") {
-      this.flow.profile = { ...this.flow.profile, screening: "no", age: 30, sex: "m", heat: "hot", activity: "high" };
+      this.flow.profile = {
+        ...this.flow.profile,
+        screening: "no",
+        age: 30,
+        sex: "m",
+        heat: "hot",
+        activity: "high",
+      };
       this.ageDraft = "30";
       this.flow.heatAnswer = "yes";
       await this.flow.proceedFromProfile();
     }
   }
 
-  updateLocale(locale: Locale): void {
-    this.locale = locale;
-    if (this.initialized) this.render();
-  }
-
-  private renderError(): HTMLElement | null {
-    if (this.flow.validationMessage) {
-      return el("p", {
-        className: "panel-error-box",
-        text: this.flow.validationMessage,
-        attrs: { role: "alert" },
-      });
-    }
-    if (this.flow.errorCode) {
-      const text = errorText(this.locale, this.flow.errorCode);
-      if (text) {
-        return el("p", { className: "panel-error-box", text, attrs: { role: "alert" } });
-      }
-    }
-    return null;
-  }
-
   private renderWakeSleepBlock(): HTMLElement {
     const loc = this.locale;
-    const prefs = this.flow.preferences;
-    const rangeText = t(loc, "ui.onboarding.wakeSleepRange", {
-      wake: formatMinutes(prefs.wakeMin),
-      sleep: formatMinutes(prefs.sleepMin),
-    });
-
-    const row = el(
-      "button",
-      {
-        className: "row row--button",
-        attrs: { type: "button", "aria-expanded": String(this.wakeOpen) },
-        on: {
-          click: () => {
-            this.wakeOpen = !this.wakeOpen;
-            this.render();
-          },
+    return el(
+      "div",
+      { className: "rows" },
+      createTimeRangeRows({
+        toggleKey: "onb-wake-toggle",
+        rowLabel: t(loc, "ui.onboarding.wakeSleepRow"),
+        rangeText: t(loc, "ui.onboarding.wakeSleepRange", {
+          wake: this.wakeDraft,
+          sleep: this.sleepDraft,
+        }),
+        wakeId: "onb-wake",
+        sleepId: "onb-sleep",
+        wakeLabel: t(loc, "ui.onboarding.wakeTime"),
+        sleepLabel: t(loc, "ui.onboarding.sleepTime"),
+        wakeValue: this.wakeDraft,
+        sleepValue: this.sleepDraft,
+        open: this.wakeOpen,
+        onToggle: () => {
+          this.wakeOpen = !this.wakeOpen;
+          this.render();
         },
-      },
-      [
-        el("span", { className: "row__label", text: t(loc, "ui.onboarding.wakeSleepRow") }),
-        el("span", { className: "row__value" }, [rangeText, createIcon("chev", 14, 2)]),
-      ],
+        onDraftChange: (wake, sleep) => {
+          this.wakeDraft = wake;
+          this.sleepDraft = sleep;
+        },
+        onCommit: (w, s) => this.runFlow(this.flow.saveWakeSleep(w, s)),
+      }),
     );
-
-    const wrapper = el("div", { className: "rows" }, [row]);
-    if (this.wakeOpen) {
-      const wakeInput = el("input", {
-        className: "time-input",
-        attrs: { id: "onb-wake", type: "time", value: formatMinutes(prefs.wakeMin) },
-      });
-      wakeInput.value = formatMinutes(prefs.wakeMin);
-      const sleepInput = el("input", {
-        className: "time-input",
-        attrs: { id: "onb-sleep", type: "time", value: formatMinutes(prefs.sleepMin) },
-      });
-      sleepInput.value = formatMinutes(prefs.sleepMin);
-
-      const commitTimes = (): void => {
-        const w = parseTimeInput(wakeInput.value);
-        const s = parseTimeInput(sleepInput.value);
-        if (w !== null && s !== null && w !== s) {
-          void this.flow.saveWakeSleep(w, s).then(() => this.render());
-        }
-      };
-      wakeInput.addEventListener("change", commitTimes);
-      sleepInput.addEventListener("change", commitTimes);
-
-      wrapper.appendChild(
-        el("div", { className: "row-expand" }, [
-          el("div", { className: "row-expand__item" }, [
-            el("label", { className: "row-expand__label", text: t(loc, "ui.onboarding.wakeTime"), attrs: { for: "onb-wake" } }),
-            wakeInput,
-          ]),
-          el("div", { className: "row-expand__item" }, [
-            el("label", { className: "row-expand__label", text: t(loc, "ui.onboarding.sleepTime"), attrs: { for: "onb-sleep" } }),
-            sleepInput,
-          ]),
-        ]),
-      );
-    }
-    return wrapper;
   }
 
   private renderIntervalText(intervalMin: number | null): string {
@@ -411,39 +536,104 @@ export class OnboardingView {
   }
 
   render(): void {
+    if (!this.isAlive()) return;
     const loc = this.locale;
+    if (this.loadFailed) {
+      this.lastStep = null;
+      this.healthFooterEl = null;
+      const message =
+        (this.flow.errorCode ? errorText(loc, this.flow.errorCode) : null) ??
+        t(loc, "ui.error.internal");
+      renderErrorShell(this.container, message, t(loc, "ui.common.retry"), () => void this.mount());
+      return;
+    }
+
+    const savedFocus = captureFocus(this.container);
+    const stepChanged = this.lastStep !== this.flow.step;
+    this.lastStep = this.flow.step;
+    this.healthFooterEl = null;
+
     clear(this.container);
+    this.syncError();
 
     const shell = el("main", { className: "panel-shell" });
-    const body = el("div", { className: "panel-body" });
+    const body = el("div", { className: "panel-body" }, [this.errorBanner.el]);
     const footer = el("div", { className: "panel-footer" });
 
-    if (this.flow.step === "health") {
-      this.renderHealth(body, footer, loc);
-    } else if (this.flow.step === "passive") {
-      this.renderPassive(body, footer, loc);
-    } else if (this.flow.step === "profile") {
-      this.renderProfile(body, footer, loc);
-    } else if (this.flow.step === "estimate") {
-      this.renderEstimate(body, footer, loc);
-    } else {
-      this.renderManual(body, footer, loc);
-    }
+    if (this.flow.step === "health") this.renderHealth(body, footer, loc);
+    else if (this.flow.step === "passive") this.renderPassive(body, footer, loc);
+    else if (this.flow.step === "profile") this.renderProfile(body, footer, loc);
+    else if (this.flow.step === "estimate") this.renderEstimate(body, footer, loc);
+    else if (this.flow.step === "notifNotice") this.renderNotifNotice(body, footer, loc);
+    else this.renderManual(body, footer, loc);
 
     shell.append(body, footer);
     this.container.appendChild(shell);
+    restoreViewFocus(this.container, shell, savedFocus, stepChanged && this.initialized);
+  }
+
+  private renderHealthFooter(footer: HTMLElement, loc: Locale): void {
+    clear(footer);
+    if (this.flow.anyBoxChecked()) {
+      footer.appendChild(
+        el("button", {
+          className: "btn btn--primary btn--fill",
+          text: t(loc, "ui.onboarding.continueNoCalc"),
+          attrs: { type: "button", "data-focus-key": "health-continue-checked" },
+          on: {
+            click: () => {
+              this.flow.proceedFromHealth("checked");
+              this.render();
+            },
+          },
+        }),
+      );
+      return;
+    }
+    footer.appendChild(
+      el("div", { className: "actions-row" }, [
+        el("button", {
+          className: "btn btn--secondary",
+          text: t(loc, "ui.onboarding.notSure"),
+          attrs: { type: "button", "data-focus-key": "health-unsure" },
+          on: {
+            click: () => {
+              this.flow.proceedFromHealth("unsure");
+              this.render();
+            },
+          },
+        }),
+        el("button", {
+          className: "btn btn--primary",
+          text: t(loc, "ui.onboarding.none"),
+          attrs: { type: "button", "data-focus-key": "health-none" },
+          on: {
+            click: () => {
+              this.flow.proceedFromHealth("none");
+              this.render();
+            },
+          },
+        }),
+      ]),
+    );
   }
 
   private renderHealth(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
     const checks = [1, 2, 3, 4, 5].map((num, idx) => {
       const id = `health-check-${num}`;
+      const boxSpan = el("span", { className: "check-row__box", attrs: { "aria-hidden": "true" } }, [
+        this.flow.healthBoxes[idx] ? createIcon("check", 14, 3) : false,
+      ]);
       const input = el("input", {
         className: "check-row__input",
         attrs: { id, type: "checkbox" },
         on: {
           change: () => {
+            // Update only the visual box and footer so the focused checkbox stays mounted.
             this.flow.setBox(idx, input.checked);
-            this.render();
+            clear(boxSpan);
+            if (input.checked) boxSpan.appendChild(createIcon("check", 14, 3));
+            if (this.healthFooterEl) this.renderHealthFooter(this.healthFooterEl, this.locale);
           },
         },
       });
@@ -451,16 +641,14 @@ export class OnboardingView {
 
       return el("label", { className: "check-row", attrs: { for: id } }, [
         input,
-        el("span", { className: "check-row__box", attrs: { "aria-hidden": "true" } }, [
-          input.checked ? createIcon("check", 14, 3) : false,
-        ]),
+        boxSpan,
         el("span", { className: "check-row__text", text: t(loc, `ui.onboarding.healthCheck${num}`) }),
       ]);
     });
 
+    this.healthFooterEl = footer;
     append(
       body,
-      this.renderError(),
       el("h1", { className: "panel-title-lg", text: t(loc, "ui.onboarding.healthTitle") }),
       el("p", { className: "panel-sub", text: t(loc, "ui.onboarding.healthSub") }),
       el("div", { className: "gap-12" }),
@@ -472,75 +660,26 @@ export class OnboardingView {
       el("p", { className: "note", text: t(loc, "ui.onboarding.healthNote") }),
       el("div", { className: "panel-spacer" }),
     );
-
-    if (this.flow.anyBoxChecked()) {
-      footer.appendChild(
-        el("button", {
-          className: "btn btn--primary btn--fill",
-          text: t(loc, "ui.onboarding.continueNoCalc"),
-          attrs: { type: "button" },
-          on: {
-            click: () => {
-              this.flow.proceedFromHealth("checked");
-              this.render();
-            },
-          },
-        }),
-      );
-    } else {
-      footer.appendChild(
-        el("div", { className: "actions-row" }, [
-          el("button", {
-            className: "btn btn--secondary",
-            text: t(loc, "ui.onboarding.notSure"),
-            attrs: { type: "button" },
-            on: {
-              click: () => {
-                this.flow.proceedFromHealth("unsure");
-                this.render();
-              },
-            },
-          }),
-          el("button", {
-            className: "btn btn--primary",
-            text: t(loc, "ui.onboarding.none"),
-            attrs: { type: "button" },
-            on: {
-              click: () => {
-                this.flow.proceedFromHealth("none");
-                this.render();
-              },
-            },
-          }),
-        ]),
-      );
-    }
+    this.renderHealthFooter(footer, loc);
   }
 
   private renderPassive(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
-    const profInput = el("input", {
-      className: "field__input",
-      attrs: {
-        id: "onb-professional-ml",
-        type: "number",
-        inputmode: "numeric",
-        min: "1",
-        max: "10000",
-        placeholder: t(loc, "ui.onboarding.professionalPlaceholder"),
-        value: this.profDraft,
-      },
-      on: {
-        input: () => {
-          this.profDraft = profInput.value;
-          this.flow.validationMessage = null;
-        },
+    const { field: profField } = createUnitField({
+      id: "onb-professional-ml",
+      value: this.profDraft,
+      unit: t(loc, "ui.onboarding.professionalUnit"),
+      min: "1",
+      max: "10000",
+      placeholder: t(loc, "ui.onboarding.professionalPlaceholder"),
+      onInput: (val) => {
+        this.profDraft = val;
+        this.flow.validationMessage = null;
+        this.syncError();
       },
     });
-    profInput.value = this.profDraft;
 
     append(
       body,
-      this.renderError(),
       el("h1", { className: "panel-title-lg", text: t(loc, "ui.onboarding.passiveTitle") }),
       el("p", { className: "panel-sub", text: t(loc, "ui.onboarding.passiveSub") }),
       el("div", { className: "gap-18" }),
@@ -549,10 +688,7 @@ export class OnboardingView {
         text: t(loc, "ui.onboarding.professionalNoteLabel"),
         attrs: { for: "onb-professional-ml" },
       }),
-      el("div", { className: "field" }, [
-        profInput,
-        el("span", { className: "field__unit", text: t(loc, "ui.onboarding.professionalUnit") }),
-      ]),
+      profField,
       el("div", { className: "gap-8" }),
       el("p", { className: "note", text: t(loc, "ui.onboarding.professionalNoteHelp") }),
       el("div", { className: "gap-18" }),
@@ -590,12 +726,12 @@ export class OnboardingView {
                 const parsed = Math.round(Number(trimmed));
                 if (!Number.isFinite(parsed) || parsed < 1 || parsed > 10_000) {
                   this.flow.validationMessage = t(loc, "ui.onboarding.invalidProfessional");
-                  this.render();
+                  this.syncError();
                   return;
                 }
                 this.flow.profile = { ...this.flow.profile, professionalMl: parsed };
               }
-              void this.flow.finishPassive().then(() => this.render());
+              this.runFlow(this.flow.finishPassive());
             },
           },
         }),
@@ -609,39 +745,34 @@ export class OnboardingView {
       /^\d+\s*/,
       "",
     );
-    const ageInput = el("input", {
-      className: "field__input",
-      attrs: {
-        id: "onb-age",
-        type: "number",
-        inputmode: "numeric",
-        min: "1",
-        max: "120",
-        value: this.ageDraft,
-      },
-      on: {
-        input: () => {
-          this.ageDraft = ageInput.value;
-          const trimmed = ageInput.value.trim();
-          const parsed = Math.round(Number(trimmed));
-          this.flow.profile = {
-            ...this.flow.profile,
-            age: trimmed === "" ? null : Number.isFinite(parsed) ? parsed : null,
-          };
-          this.flow.validationMessage = null;
-        },
+    const { field: ageField } = createUnitField({
+      id: "onb-age",
+      value: this.ageDraft,
+      unit: ageUnit,
+      min: "1",
+      max: "120",
+      onInput: (val) => {
+        this.ageDraft = val;
+        const trimmed = val.trim();
+        const parsed = Math.round(Number(trimmed));
+        this.flow.profile = {
+          ...this.flow.profile,
+          age: trimmed === "" ? null : Number.isFinite(parsed) ? parsed : null,
+        };
+        this.flow.validationMessage = null;
+        this.syncError();
       },
     });
-    ageInput.value = this.ageDraft;
 
     const sexValue: "f" | "m" | "skip" =
       this.flow.profile.sex === "f" ? "f" : this.flow.profile.sex === "m" ? "m" : "skip";
+    const parsedDrinks = parseDeduction(this.flow.drinksDraft, this.flow.maxDeductionMl());
+    const drinksMl = parsedDrinks.ok ? parsedDrinks.value : 0;
     const drinksValue: "0" | "300" | "600" =
-      this.flow.drinksMl >= 600 ? "600" : this.flow.drinksMl >= 300 ? "300" : "0";
+      drinksMl >= 600 ? "600" : drinksMl >= 300 ? "300" : "0";
 
     append(
       body,
-      this.renderError(),
       el("h1", { className: "panel-title-lg", text: t(loc, "ui.onboarding.profileTitle") }),
       el("p", { className: "panel-sub", text: t(loc, "ui.onboarding.profileSub") }),
       el("div", { className: "gap-18" }),
@@ -650,10 +781,7 @@ export class OnboardingView {
         text: t(loc, "ui.onboarding.ageLabel"),
         attrs: { for: "onb-age" },
       }),
-      el("div", { className: "field" }, [
-        ageInput,
-        el("span", { className: "field__unit", text: ageUnit }),
-      ]),
+      ageField,
       el("div", { className: "gap-16" }),
       el("p", { className: "panel-section-label", text: t(loc, "ui.onboarding.sexLabel") }),
       createSegmented({
@@ -680,7 +808,7 @@ export class OnboardingView {
           { value: "600", label: t(loc, "ui.onboarding.drinksHigh") },
         ],
         onSelect: (val) => {
-          this.flow.drinksMl = Number(val);
+          setDeductionDraft(this.flow.drinksDraft, val);
           this.render();
         },
       }),
@@ -720,22 +848,23 @@ export class OnboardingView {
         el("button", {
           className: "btn btn--primary",
           text: t(loc, "ui.onboarding.continue"),
-          attrs: { type: "button", disabled: this.flow.pending || undefined },
+          attrs: { type: "button", "data-focus-key": "onb-continue", disabled: this.flow.pending || undefined },
           on: {
             click: () => {
+              if (this.flow.pending) return;
               const trimmed = this.ageDraft.trim();
               if (trimmed !== "") {
                 const parsed = Math.round(Number(trimmed));
                 if (!Number.isFinite(parsed) || parsed < 1 || parsed > 120) {
                   this.flow.validationMessage = t(loc, "ui.onboarding.invalidAge");
-                  this.render();
+                  this.syncError();
                   return;
                 }
                 this.flow.profile = { ...this.flow.profile, age: parsed };
               } else {
                 this.flow.profile = { ...this.flow.profile, age: null };
               }
-              void this.flow.proceedFromProfile().then(() => this.render());
+              this.runFlow(this.flow.proceedFromProfile());
             },
           },
         }),
@@ -746,51 +875,15 @@ export class OnboardingView {
   private renderEstimate(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
     const ev = this.flow.evaluation;
     const pureMl = ev?.pureMl ?? 0;
-    const totalMl = ev?.totalMl ?? 0;
-    const foodMl = this.flow.foodMl ?? ev?.foodMl ?? 0;
-    const drinksMl = this.flow.drinksMl;
-
-    const foodRow = el(
-      "button",
-      {
-        className: "row row--button",
-        attrs: { type: "button", "aria-expanded": String(this.editFoodOpen) },
-        on: {
-          click: () => {
-            this.editFoodOpen = !this.editFoodOpen;
-            this.render();
-          },
-        },
-      },
-      [
-        el("span", { className: "row__label", text: t(loc, "ui.onboarding.fromFood") }),
-        el("span", { className: "row__value" }, [
-          t(loc, "ui.onboarding.minusMlValue", { ml: formatNumber(loc, foodMl) }),
-          createIcon("chev", 14, 2),
-        ]),
-      ],
-    );
-
-    const drinksRow = el(
-      "button",
-      {
-        className: "row row--button",
-        attrs: { type: "button", "aria-expanded": String(this.editDrinksOpen) },
-        on: {
-          click: () => {
-            this.editDrinksOpen = !this.editDrinksOpen;
-            this.render();
-          },
-        },
-      },
-      [
-        el("span", { className: "row__label", text: t(loc, "ui.onboarding.otherDrinksRow") }),
-        el("span", { className: "row__value" }, [
-          t(loc, "ui.onboarding.mlValue", { ml: formatNumber(loc, drinksMl) }),
-          createIcon("chev", 14, 2),
-        ]),
-      ],
-    );
+    const totalMl = this.flow.maxDeductionMl();
+    const parsedFood = parseDeduction(this.flow.foodDraft, totalMl);
+    const parsedDrinks = parseDeduction(this.flow.drinksDraft, totalMl);
+    const foodValueText = parsedFood.ok
+      ? t(loc, "ui.onboarding.minusMlValue", { ml: formatNumber(loc, parsedFood.value) })
+      : "—";
+    const drinksValueText = parsedDrinks.ok
+      ? t(loc, "ui.onboarding.mlValue", { ml: formatNumber(loc, parsedDrinks.value) })
+      : "—";
 
     const rows = el("div", { className: "rows" }, [
       el("div", { className: "row" }, [
@@ -800,75 +893,64 @@ export class OnboardingView {
           text: t(loc, "ui.onboarding.mlValue", { ml: formatNumber(loc, totalMl) }),
         }),
       ]),
-      foodRow,
+      ...createDeductionRows({
+        toggleKey: "onb-food-row",
+        rowLabel: t(loc, "ui.onboarding.fromFood"),
+        valueText: foodValueText,
+        inputId: "onb-edit-food",
+        draft: this.flow.foodDraft,
+        ariaLabel: t(loc, "ui.onboarding.editFoodAria"),
+        maxMl: totalMl,
+        open: this.editFoodOpen,
+        onToggle: () => {
+          this.editFoodOpen = !this.editFoodOpen;
+          this.render();
+        },
+        onInput: () => {
+          if (this.flow.errorCode === "invalidInput") {
+            this.flow.errorCode = null;
+            this.syncError();
+          }
+        },
+        onValidChange: () => {
+          this.runFlow(this.flow.refreshEstimate());
+        },
+        onInvalidChange: () => {
+          this.flow.errorCode = "invalidInput";
+          this.syncError();
+        },
+      }),
+      ...createDeductionRows({
+        toggleKey: "onb-drinks-row",
+        rowLabel: t(loc, "ui.onboarding.otherDrinksRow"),
+        valueText: drinksValueText,
+        inputId: "onb-edit-drinks",
+        draft: this.flow.drinksDraft,
+        ariaLabel: t(loc, "ui.onboarding.editDrinksAria"),
+        maxMl: totalMl,
+        open: this.editDrinksOpen,
+        onToggle: () => {
+          this.editDrinksOpen = !this.editDrinksOpen;
+          this.render();
+        },
+        onInput: () => {
+          if (this.flow.errorCode === "invalidInput") {
+            this.flow.errorCode = null;
+            this.syncError();
+          }
+        },
+        onValidChange: () => {
+          this.runFlow(this.flow.refreshEstimate());
+        },
+        onInvalidChange: () => {
+          this.flow.errorCode = "invalidInput";
+          this.syncError();
+        },
+      }),
     ]);
-
-    if (this.editFoodOpen) {
-      const foodInput = el("input", {
-        className: "field__input",
-        attrs: {
-          id: "onb-edit-food",
-          type: "number",
-          inputmode: "numeric",
-          min: "0",
-          max: String(totalMl),
-          value: String(foodMl),
-          "aria-label": t(loc, "ui.onboarding.editFoodAria"),
-        },
-        on: {
-          change: () => {
-            const parsed = Math.max(0, Math.min(totalMl, Math.round(Number(foodInput.value) || 0)));
-            this.flow.foodMl = parsed;
-            void this.flow.refreshEstimate().then(() => this.render());
-          },
-        },
-      });
-      foodInput.value = String(foodMl);
-      rows.appendChild(
-        el("div", { className: "row-expand" }, [
-          el("div", { className: "field" }, [
-            foodInput,
-            el("span", { className: "field__unit", text: "ml" }),
-          ]),
-        ]),
-      );
-    }
-
-    rows.appendChild(drinksRow);
-    if (this.editDrinksOpen) {
-      const drinksInput = el("input", {
-        className: "field__input",
-        attrs: {
-          id: "onb-edit-drinks",
-          type: "number",
-          inputmode: "numeric",
-          min: "0",
-          max: String(totalMl),
-          value: String(drinksMl),
-          "aria-label": t(loc, "ui.onboarding.editDrinksAria"),
-        },
-        on: {
-          change: () => {
-            const parsed = Math.max(0, Math.min(totalMl, Math.round(Number(drinksInput.value) || 0)));
-            this.flow.drinksMl = parsed;
-            void this.flow.refreshEstimate().then(() => this.render());
-          },
-        },
-      });
-      drinksInput.value = String(drinksMl);
-      rows.appendChild(
-        el("div", { className: "row-expand" }, [
-          el("div", { className: "field" }, [
-            drinksInput,
-            el("span", { className: "field__unit", text: "ml" }),
-          ]),
-        ]),
-      );
-    }
 
     append(
       body,
-      this.renderError(),
       el("h1", { className: "panel-title-lg", text: t(loc, "ui.onboarding.estimateTitle") }),
       el("div", { className: "gap-16" }),
       el("div", { className: "goal-display" }, [
@@ -897,7 +979,7 @@ export class OnboardingView {
         className: "btn btn--primary btn--fill",
         text: t(loc, "ui.onboarding.useGoalMl", { ml: formatNumber(loc, pureMl) }),
         attrs: { type: "button", disabled: this.flow.pending || pureMl <= 0 || undefined },
-        on: { click: () => void this.flow.finishCalculated().then(() => this.render()) },
+        on: { click: () => this.runFlow(this.flow.finishCalculated()) },
       }),
       el("button", {
         className: "btn btn--link btn--fill",
@@ -923,36 +1005,26 @@ export class OnboardingView {
         ? msg(loc, `evaluation.${reason}`, t(loc, "ui.onboarding.manualSub"))
         : t(loc, "ui.onboarding.manualSub");
 
-    const goalInput = el("input", {
-      className: "field__input",
-      attrs: {
-        id: "onb-manual-goal",
-        type: "number",
-        inputmode: "numeric",
-        min: "1",
-        max: "10000",
-        value: this.manualDraft,
-        "aria-label": t(loc, "ui.onboarding.manualTitle"),
-      },
-      on: {
-        input: () => {
-          this.manualDraft = goalInput.value;
-          this.flow.validationMessage = null;
-        },
+    const { field: goalField } = createUnitField({
+      id: "onb-manual-goal",
+      value: this.manualDraft,
+      unit: t(loc, "ui.onboarding.mlPerDay"),
+      min: "1",
+      max: "10000",
+      ariaLabel: t(loc, "ui.onboarding.manualTitle"),
+      onInput: (val) => {
+        this.manualDraft = val;
+        this.flow.validationMessage = null;
+        this.syncError();
       },
     });
-    goalInput.value = this.manualDraft;
 
     append(
       body,
-      this.renderError(),
       el("h1", { className: "panel-title-lg", text: t(loc, "ui.onboarding.manualTitle") }),
       el("p", { className: "panel-sub", text: subText }),
       el("div", { className: "gap-18" }),
-      el("div", { className: "field" }, [
-        goalInput,
-        el("span", { className: "field__unit", text: t(loc, "ui.onboarding.mlPerDay") }),
-      ]),
+      goalField,
       el("div", { className: "gap-12" }),
       el("p", { className: "note", text: t(loc, "ui.onboarding.manualWarning") }),
       el("div", { className: "gap-18" }),
@@ -986,14 +1058,35 @@ export class OnboardingView {
               const parsed = Math.round(Number(this.manualDraft));
               if (!Number.isFinite(parsed) || parsed < 1 || parsed > 10_000) {
                 this.flow.validationMessage = t(loc, "ui.onboarding.invalidGoal");
-                this.render();
+                this.syncError();
                 return;
               }
-              void this.flow.finishManual(parsed).then(() => this.render());
+              this.runFlow(this.flow.finishManual(parsed));
             },
           },
         }),
       ]),
+    );
+  }
+
+  private renderNotifNotice(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
+    append(
+      body,
+      el("h1", { className: "panel-title-lg", text: t(loc, "ui.onboarding.notifDeniedTitle") }),
+      el("p", { className: "panel-sub", text: t(loc, "ui.onboarding.notifDeniedBody") }),
+      !this.flow.tray
+        ? el("p", { className: "note", text: t(loc, "ui.onboarding.noTrayNote") })
+        : false,
+      el("div", { className: "panel-spacer" }),
+    );
+
+    footer.appendChild(
+      el("button", {
+        className: "btn btn--primary btn--fill",
+        text: t(loc, "ui.onboarding.done"),
+        attrs: { type: "button", disabled: this.flow.pending || undefined },
+        on: { click: () => this.runFlow(this.flow.closeNotice()) },
+      }),
     );
   }
 }

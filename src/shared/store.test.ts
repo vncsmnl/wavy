@@ -111,4 +111,69 @@ describe("SnapshotStore", () => {
     expect(store.snapshot?.pureMl).toBe(1000);
     store.stop();
   });
+
+  it("Finding 4: rolls back partial subscriptions, deduplicates overlapping starts, and leaks zero listeners", async () => {
+    let activeListeners = 0;
+    let subCalls = 0;
+    let faultCalls = 0;
+    const firstSub = deferred<() => void>();
+
+    const store = new SnapshotStore({
+      subscribe: async () => {
+        subCalls += 1;
+        if (subCalls === 1) {
+          const un = await firstSub.promise;
+          return un;
+        }
+        activeListeners += 1;
+        let released = false;
+        return () => {
+          if (!released) {
+            released = true;
+            activeListeners -= 1;
+          }
+        };
+      },
+      subscribeFault: async () => {
+        faultCalls += 1;
+        if (faultCalls === 1) {
+          throw new Error("fault subscribe failed");
+        }
+        activeListeners += 1;
+        let released = false;
+        return () => {
+          if (!released) {
+            released = true;
+            activeListeners -= 1;
+          }
+        };
+      },
+      getSnapshot: async () => makeSnap(250),
+    });
+
+    // Overlapping start() calls share the single in-flight subscription attempt.
+    const attempt1 = store.start();
+    const attempt2 = store.start();
+    await Promise.resolve();
+    expect(subCalls).toBe(1);
+
+    activeListeners += 1;
+    let releasedFirst = false;
+    firstSub.resolve(() => {
+      if (!releasedFirst) {
+        releasedFirst = true;
+        activeListeners -= 1;
+      }
+    });
+
+    await expect(attempt1).rejects.toThrow("fault subscribe failed");
+    await expect(attempt2).rejects.toThrow("fault subscribe failed");
+    expect(activeListeners).toBe(0);
+
+    // Retry succeeds and stop() cleans up every registered listener.
+    await store.start();
+    expect(activeListeners).toBe(2);
+    store.stop();
+    expect(activeListeners).toBe(0);
+  });
 });

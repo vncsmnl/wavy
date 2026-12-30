@@ -717,4 +717,6 @@
   margin-bottom: 0.75rem;
 }
 
-/* Ensure intrinsic wrapping works cleanly without media-query rem assumptions. */
+.callout + .callout {
+  margin-top: 8px;
+}

@@ -1,5 +1,4 @@
 {
-  "ui.app.name": "Wavy",
   "ui.app.onboardingTitle": "Wavy — Primeira vez",
   "ui.app.historyTitle": "Wavy — Histórico",
   "ui.app.settingsTitle": "Wavy — Ajustes",
@@ -51,9 +50,10 @@
   "ui.widget.snoozed": "Adiado por {min} min.",
   "ui.widget.pausedStatus": "Lembretes pausados.",
   "ui.widget.resumedStatus": "Lembretes retomados.",
+  "ui.common.retry": "Tentar de novo",
+
+  "ui.widget.errorStatus": "Erro",
   "ui.widget.invalidVolume": "Digite um volume entre 1 e 5.000 ml.",
-  "ui.widget.passiveLabel": "Só registro",
-  "ui.widget.noGoalLabel": "Sem meta",
   "ui.widget.loading": "Carregando…",
 
   "ui.onboarding.healthTitle": "Antes de tudo",
@@ -100,7 +100,9 @@
   "ui.onboarding.wakeTime": "Acordar",
   "ui.onboarding.sleepTime": "Dormir",
   "ui.onboarding.continue": "Continuar",
-  "ui.onboarding.answerHeatPrompt": "Escolha Não ou Sim para continuar.",
+  "ui.onboarding.notifDeniedTitle": "Avisos desligados",
+  "ui.onboarding.notifDeniedBody": "Os avisos do sistema não foram permitidos. O Wavy vai abrir o próprio widget perto do ícone no lugar. Você pode mudar isso nos ajustes do sistema.",
+  "ui.onboarding.done": "Concluir",
 
   "ui.onboarding.estimateTitle": "Sua meta de água",
   "ui.onboarding.mlPerDay": "ml por dia",
@@ -177,6 +179,7 @@
   "ui.history.drinkLabelPlaceholder": "Café, chá…",
   "ui.history.amountLabel": "Volume em ml",
   "ui.history.timeLabel": "Horário",
+  "ui.history.timeZoneNote": "Fuso horário: {zone}",
   "ui.history.editTimeValue": "{day}, {time}",
   "ui.history.editNote": "Mudar um registro muda também o total e a sequência daquele dia.",
   "ui.history.deleteEntry": "Excluir registro",
@@ -221,6 +224,7 @@
   "ui.settings.langEn": "English",
   "ui.settings.autostart": "Abrir com o sistema",
   "ui.settings.yourData": "Seus dados",
+  "ui.settings.quit": "Sair do Wavy",
   "ui.settings.testReminder": "Testar aviso",
   "ui.settings.testSent": "Aviso de teste enviado.",
   "ui.settings.notifPermissionLabel": "Notificações",
@@ -278,6 +282,7 @@
   "ui.settings.foodRow": "Vem da comida",
   "ui.settings.foodMl": "{ml} ml",
   "ui.settings.drinksCustomLabel": "Outras bebidas (ml)",
+  "ui.settings.drinksExact": "{ml} ml",
   "ui.settings.cancel": "Cancelar",
   "ui.settings.save": "Salvar",
   "ui.settings.efsaEstimateLabel": "Referência EFSA: {total} ml · Comida: −{food} ml · Bebidas: {drinks}",

@@ -172,7 +172,6 @@ export interface Commands {
   get_settings: [Record<string, never>, FullSettings];
   save_preferences: [{ preferences: Preferences }, Snapshot];
   set_autostart: [{ enabled: boolean }, boolean];
-  save_goal: [{ goal: GoalInput }, Snapshot];
   evaluate_profile: [{ profile: Profile; foodMl: number | null; drinksMl: number | null }, Evaluation];
   save_profile: [{ profile: Profile; goal: GoalInput }, Snapshot];
   get_history: [{ from: Day; to: Day }, History];

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Evaluation, FullSettings, GoalInput, Profile, Snapshot } from "../shared/contract";
+import type { Evaluation, GoalInput, Profile, Snapshot } from "../shared/contract";
 import { OnboardingFlow } from "./onboarding";
 
 function makeSnap(): Snapshot {
@@ -29,9 +29,8 @@ function makeDeps(evalResult: Evaluation) {
   const closeWindow = vi.fn(async () => null);
   const evaluateProfile = vi.fn(async () => evalResult);
   const savePreferences = vi.fn(async () => makeSnap());
-  const getSettings = vi.fn(async () => ({}) as FullSettings);
   return {
-    deps: { getSettings, evaluateProfile, savePreferences, saveProfile, requestNotifications, closeWindow },
+    deps: { evaluateProfile, savePreferences, saveProfile, requestNotifications, closeWindow },
     saveProfile,
     requestNotifications,
     closeWindow,

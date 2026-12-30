@@ -220,6 +220,11 @@ export function buildMonthGrid(year: number, month1to12: number): (Day | null)[]
   return rows;
 }
 
+export function localDayOf(ms: number): Day {
+  const date = new Date(ms);
+  return formatDay(date.getFullYear(), date.getMonth() + 1, date.getDate());
+}
+
 export function extractLocalTimeInput(ms: number): string {
   const date = new Date(ms);
   const h = String(date.getHours()).padStart(2, "0");
@@ -235,4 +240,52 @@ export function combineDayAndTime(day: Day, timeStr: string): number | null {
   if (h < 0 || h > 23 || m < 0 || m > 59) return null;
   const { year, month, day: d } = parseDay(day);
   return new Date(year, month - 1, d, h, m, 0, 0).getTime();
+}
+
+export interface SavedFocus {
+  id: string | null;
+  focusKey: string | null;
+  selStart: number | null;
+  selEnd: number | null;
+}
+
+export function captureFocus(root: HTMLElement): SavedFocus | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !root.contains(active)) return null;
+  const id = active.id || null;
+  const focusKey = active.getAttribute("data-focus-key");
+  if (!id && !focusKey) return null;
+  const isInput = active instanceof HTMLInputElement;
+  let selStart: number | null = null;
+  let selEnd: number | null = null;
+  if (isInput) {
+    try {
+      selStart = active.selectionStart;
+      selEnd = active.selectionEnd;
+    } catch {
+      selStart = null;
+      selEnd = null;
+    }
+  }
+  return { id, focusKey, selStart, selEnd };
+}
+
+export function restoreFocus(root: HTMLElement, saved: SavedFocus | null): void {
+  if (!saved) return;
+  let target: HTMLElement | null = null;
+  if (saved.id) {
+    target = root.querySelector(`[id="${saved.id}"]`);
+  }
+  if (!target && saved.focusKey) {
+    target = root.querySelector(`[data-focus-key="${saved.focusKey}"]`);
+  }
+  if (!target || (target as HTMLButtonElement).disabled) return;
+  target.focus();
+  if (target instanceof HTMLInputElement && saved.selStart !== null && saved.selEnd !== null) {
+    try {
+      target.setSelectionRange(saved.selStart, saved.selEnd);
+    } catch {
+      // number/time inputs do not support setSelectionRange.
+    }
+  }
 }

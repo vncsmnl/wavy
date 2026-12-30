@@ -1,0 +1,1281 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  Commands,
+  Evaluation,
+  Events,
+  FullSettings,
+  History,
+  Snapshot,
+} from "../shared/contract";
+
+const mockCall = vi.fn();
+const mockOn = vi.fn();
+
+vi.mock("../shared/api", () => ({
+  call: (...args: unknown[]) => mockCall(...args),
+  on: (...args: unknown[]) => mockOn(...args),
+}));
+
+import { SnapshotStore } from "../shared/store";
+import { HistoryView } from "./history";
+import { OnboardingView } from "./onboarding";
+import { SettingsView } from "./settings";
+
+type CommandName = keyof Commands;
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 12; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
+  return {
+    day: "2026-12-30",
+    pureMl: 1000,
+    otherMl: 0,
+    goalMl: 2000,
+    mode: "active",
+    hold: null,
+    nextMs: new Date(2026, 11, 30, 18, 0, 0, 0).getTime(),
+    paused: null,
+    level: 3,
+    ignored: 0,
+    messageId: "widget.normal.1",
+    openNoticeId: null,
+    quickMl: 250,
+    snoozeMin: 10,
+    onboarded: true,
+    locale: "en",
+    ...overrides,
+  };
+}
+
+function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
+  return {
+    profile: {
+      age: 30,
+      sex: "m",
+      weightG: null,
+      heightMm: null,
+      activity: "moderate",
+      heat: "moderate",
+      screening: "no",
+      professionalMl: null,
+    },
+    preferences: {
+      wakeMin: 7 * 60,
+      sleepMin: 23 * 60,
+      quickMl: 250,
+      snoozeMin: 10,
+      initialLevel: 3,
+      sound: true,
+      language: "en",
+    },
+    goal: {
+      id: "g-1",
+      effectiveDay: "2026-12-01",
+      method: "efsa2010-v1",
+      pureMl: 2000,
+      totalMl: 2500,
+      foodMl: 500,
+      drinksMl: 0,
+      createdMs: new Date(2026, 11, 1, 8, 0, 0, 0).getTime(),
+    },
+    evaluation: {
+      status: "partial",
+      reason: "ready",
+      totalMl: 2500,
+      foodMl: 500,
+      drinksMl: 0,
+      pureMl: 2000,
+      intervalMin: 120,
+    },
+    autostart: true,
+    notifications: "granted",
+    tray: true,
+    version: "0.1.0",
+    ...overrides,
+  };
+}
+
+function makeHistory(from: string, to: string, overrides: Partial<History> = {}): History {
+  const days: History["days"] = [];
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  const cur = new Date(fy!, fm! - 1, fd!, 12, 0, 0, 0);
+  const end = new Date(ty!, tm! - 1, td!, 12, 0, 0, 0);
+  while (cur <= end) {
+    const day = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}-${String(cur.getDate()).padStart(2, "0")}`;
+    days.push({ day, pureMl: 1000, otherMl: 0, goalMl: 2000, met: false });
+    cur.setDate(cur.getDate() + 1);
+  }
+  return { days, entries: [], notices: [], streak: 0, averageMl: 1000, ...overrides };
+}
+
+function makeStore(initial: Snapshot) {
+  let listener: ((snap: Snapshot) => void) | null = null;
+  const store = new SnapshotStore({
+    getSnapshot: async () => initial,
+    subscribe: async (h) => {
+      listener = h;
+      return () => {};
+    },
+  });
+  return {
+    store,
+    push: (snap: Snapshot) => listener?.(snap),
+  };
+}
+
+beforeEach(() => {
+  vi.resetModules();
+  mockCall.mockReset();
+  mockOn.mockReset();
+  mockOn.mockImplementation(async () => () => {});
+  document.body.innerHTML = `<div id="app"></div><div id="live"></div>`;
+  window.history.replaceState(null, "", "/panel.html#settings");
+});
+
+describe("Audit regressions — panel (Findings 1-7, 9)", () => {
+  it("Finding 1: keeps an off goal off on a weight-only edit", async () => {
+    const offSettings = makeSettings({ goal: null });
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return offSettings;
+      if (name === "save_profile") return makeSnapshot({ goalMl: null, mode: "noGoal" });
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ goalMl: null, mode: "noGoal" }));
+    await store.start();
+    const view = new SettingsView(app, store);
+    await view.mount();
+
+    const goalRow = [...app.querySelectorAll("button.row--button")].find((b) =>
+      b.textContent?.includes("Goal and profile"),
+    ) as HTMLButtonElement;
+    goalRow.click();
+
+    const manualTab = [...app.querySelectorAll('[role="radio"]')].find((b) =>
+      b.textContent?.includes("Chosen by me"),
+    ) as HTMLButtonElement;
+    expect(manualTab.getAttribute("aria-checked")).toBe("true");
+    const manualInput = app.querySelector("#set-manual-ml") as HTMLInputElement;
+    expect(manualInput.value).toBe("");
+
+    const bodyRow = [...app.querySelectorAll("button.row--button")].find((b) =>
+      b.textContent?.includes("Weight and height"),
+    ) as HTMLButtonElement;
+    bodyRow.click();
+
+    const weightInput = app.querySelector("#set-weight") as HTMLInputElement;
+    weightInput.value = "75";
+    weightInput.dispatchEvent(new Event("change"));
+
+    const saveBtn = [...app.querySelectorAll("button")].find(
+      (b) => b.textContent === "Save",
+    ) as HTMLButtonElement;
+    saveBtn.click();
+    await flush();
+
+    const callArgs = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
+    expect(callArgs.goal).toEqual({ method: "off" });
+    expect(callArgs.profile.weightG).toBe(75000);
+  });
+
+  it("Finding 2: clears stale estimate immediately and ignores out-of-order evaluations", async () => {
+    const ev1 = deferred<Evaluation>();
+    const ev2 = deferred<Evaluation>();
+    let evalCount = 0;
+
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return makeSettings();
+      if (name === "evaluate_profile") {
+        evalCount += 1;
+        return evalCount === 1 ? ev1.promise : ev2.promise;
+      }
+      return makeSnapshot();
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    const view = new SettingsView(app, store);
+    await view.mount();
+
+    const goalRow = [...app.querySelectorAll("button.row--button")].find((b) =>
+      b.textContent?.includes("Goal and profile"),
+    ) as HTMLButtonElement;
+    goalRow.click();
+
+    // First change: moderate drinks change (slow ev1).
+    const sexSelect = app.querySelector("#set-sex") as HTMLSelectElement;
+    sexSelect.value = "f";
+    sexSelect.dispatchEvent(new Event("change"));
+
+    // Immediately change heat to hot (ev2).
+    const heatSelect = app.querySelector("#set-heat") as HTMLSelectElement;
+    heatSelect.value = "hot";
+    heatSelect.dispatchEvent(new Event("change"));
+
+    expect(app.querySelector(".goal-display__num")?.textContent).toBe("—");
+    const savePending = [...app.querySelectorAll("button")].find(
+      (b) => b.textContent === "Save",
+    ) as HTMLButtonElement;
+    expect(savePending.disabled).toBe(true);
+
+    ev2.resolve({
+      status: "insufficient",
+      reason: "outsideReference",
+      totalMl: null,
+      foodMl: null,
+      drinksMl: null,
+      pureMl: null,
+      intervalMin: null,
+    });
+    await flush();
+
+    // Stale ev1 arrives afterwards with 2,000 ml.
+    ev1.resolve({
+      status: "partial",
+      reason: "ready",
+      totalMl: 2500,
+      foodMl: 500,
+      drinksMl: 0,
+      pureMl: 2000,
+      intervalMin: 120,
+    });
+    await flush();
+
+    expect(app.querySelector(".goal-display__num")?.textContent).toBe("—");
+    const saveAfter = [...app.querySelectorAll("button")].find(
+      (b) => b.textContent === "Save",
+    ) as HTMLButtonElement;
+    expect(saveAfter.disabled).toBe(true);
+  });
+
+  it("Finding 3: preserves exact occurredMs on volume-only edit and uses local day on travel time edit", async () => {
+    const exactMs = new Date(2026, 11, 30, 14, 22, 43, 789).getTime();
+    const travelMs = new Date(2026, 11, 30, 1, 10, 0, 0).getTime();
+    const entry1 = {
+      id: "e-1",
+      kind: "water" as const,
+      label: null,
+      ml: 250,
+      occurredMs: exactMs,
+      zone: "America/Sao_Paulo",
+      day: "2026-12-30",
+    };
+    const entry2 = {
+      id: "e-2",
+      kind: "water" as const,
+      label: null,
+      ml: 200,
+      occurredMs: travelMs,
+      zone: "Pacific/Honolulu",
+      day: "2026-12-29",
+    };
+
+    mockCall.mockImplementation(async (name: CommandName, args?: { from: string; to: string }) => {
+      if (name === "get_history" && args) {
+        return makeHistory(args.from, args.to, { entries: [entry1, entry2] });
+      }
+      if (name === "edit_entry") return makeSnapshot();
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ day: "2026-12-30" }));
+    await store.start();
+    const view = new HistoryView(app, store);
+    await view.mount();
+
+    // Volume-only edit on entry1 preserves exact milliseconds.
+    const rows1 = [...app.querySelectorAll("button.entry-row")] as HTMLButtonElement[];
+    rows1[0]!.click();
+    const mlInput = app.querySelector("#edit-entry-ml") as HTMLInputElement;
+    mlInput.value = "300";
+    mlInput.dispatchEvent(new Event("input"));
+    const saveBtn = [...app.querySelectorAll("button")].find(
+      (b) => b.textContent === "Save",
+    ) as HTMLButtonElement;
+    saveBtn.click();
+    await flush();
+
+    const editCall1 = mockCall.mock.calls.find((c) => c[0] === "edit_entry")?.[1];
+    expect(editCall1.edit.occurredMs).toBe(exactMs);
+    expect(editCall1.edit.ml).toBe(300);
+
+    // Time edit on entry2 (day differs from local day due to travel) uses local day and displays zone.
+    mockCall.mockClear();
+    (app.querySelector('[data-focus-key="week-2026-12-29"]') as HTMLButtonElement).click();
+    const rows2 = [...app.querySelectorAll("button.entry-row")] as HTMLButtonElement[];
+    rows2[0]!.click();
+    const timeRow = [...app.querySelectorAll("button.row--button")].find((b) =>
+      b.textContent?.includes("Time"),
+    ) as HTMLButtonElement;
+    timeRow.click();
+
+    const timeInput = app.querySelector("#edit-entry-time") as HTMLInputElement;
+    const expectedZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(app.textContent).toContain(expectedZone);
+    timeInput.value = "01:15";
+    timeInput.dispatchEvent(new Event("change"));
+
+    const saveBtn2 = [...app.querySelectorAll("button")].find(
+      (b) => b.textContent === "Save",
+    ) as HTMLButtonElement;
+    saveBtn2.click();
+    await flush();
+
+    const editCall2 = mockCall.mock.calls.find((c) => c[0] === "edit_entry")?.[1];
+    expect(editCall2.edit.occurredMs).toBe(new Date(2026, 11, 30, 1, 15, 0, 0).getTime());
+  });
+
+  it("Finding 4: renders null screening as Not answered instead of Not sure", async () => {
+    const legacySettings = makeSettings({
+      profile: {
+        age: 30,
+        sex: "m",
+        weightG: null,
+        heightMm: null,
+        activity: "moderate",
+        heat: "moderate",
+        screening: null,
+        professionalMl: null,
+      },
+      goal: {
+        id: "g-manual",
+        effectiveDay: "2026-12-01",
+        method: "manual",
+        pureMl: 1800,
+        totalMl: null,
+        foodMl: null,
+        drinksMl: null,
+        createdMs: Date.now(),
+      },
+      evaluation: {
+        status: "insufficient",
+        reason: "notAsked",
+        totalMl: null,
+        foodMl: null,
+        drinksMl: null,
+        pureMl: null,
+        intervalMin: null,
+      },
+    });
+
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return legacySettings;
+      if (name === "evaluate_profile") return legacySettings.evaluation;
+      if (name === "save_profile") return makeSnapshot({ goalMl: 1800, mode: "active" });
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ goalMl: 1800, mode: "active" }));
+    await store.start();
+    const view = new SettingsView(app, store);
+    await view.mount();
+
+    const goalRow = [...app.querySelectorAll("button.row--button")].find((b) =>
+      b.textContent?.includes("Goal and profile"),
+    ) as HTMLButtonElement;
+    goalRow.click();
+
+    const healthSelect = app.querySelector("#set-health") as HTMLSelectElement;
+    expect(healthSelect.selectedOptions[0]?.textContent).toBe("Not answered");
+    expect(healthSelect.value).toBe("");
+
+    // Saving unchanged preserves screening: null and manual goal 1800.
+    const save1 = [...app.querySelectorAll("button")].find(
+      (b) => b.textContent === "Save",
+    ) as HTMLButtonElement;
+    save1.click();
+    await flush();
+    const firstCall = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
+    expect(firstCall.profile.screening).toBeNull();
+    expect(firstCall.goal).toEqual({ method: "manual", pureMl: 1800 });
+
+    // Selecting "unsure" explicitly sends screening: "unsure" and goal: off.
+    mockCall.mockClear();
+    const goalRow2 = [...app.querySelectorAll("button.row--button")].find((b) =>
+      b.textContent?.includes("Goal and profile"),
+    ) as HTMLButtonElement;
+    goalRow2.click();
+    const healthSelect2 = app.querySelector("#set-health") as HTMLSelectElement;
+    healthSelect2.value = "unsure";
+    healthSelect2.dispatchEvent(new Event("change"));
+    await flush();
+    const save2 = [...app.querySelectorAll("button")].find(
+      (b) => b.textContent === "Save",
+    ) as HTMLButtonElement;
+    save2.click();
+    await flush();
+    const secondCall = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
+    expect(secondCall.profile.screening).toBe("unsure");
+    expect(secondCall.goal).toEqual({ method: "off" });
+  });
+
+  it("Finding 5: ignores stale History month and week responses", async () => {
+    const novDeferred = deferred<History>();
+    const decDeferred = deferred<History>();
+    const slowWeek = deferred<History>();
+    const fastWeek = deferred<History>();
+    let monthPrevCount = 0;
+    let weekReqCount = 0;
+
+    mockCall.mockImplementation(async (name: CommandName, args?: { from: string; to: string }) => {
+      const dummyEntry = {
+        id: "e-w",
+        kind: "water" as const,
+        label: null,
+        ml: 500,
+        occurredMs: new Date(2026, 11, 30, 10, 0, 0, 0).getTime(),
+        zone: "America/Sao_Paulo",
+        day: "2026-12-30",
+      };
+      if (name === "get_history" && args) {
+        if (args.from === "2026-11-01") {
+          monthPrevCount += 1;
+          return novDeferred.promise;
+        }
+        if (args.from === "2026-12-01") {
+          return monthPrevCount > 0 ? decDeferred.promise : makeHistory(args.from, args.to, { entries: [dummyEntry] });
+        }
+        if (args.from === "2026-12-24") {
+          weekReqCount += 1;
+          if (weekReqCount === 1) return makeHistory(args.from, args.to, { averageMl: 1000, entries: [dummyEntry] });
+          if (weekReqCount === 2) return slowWeek.promise;
+          return fastWeek.promise;
+        }
+        return makeHistory(args.from, args.to, { entries: [dummyEntry] });
+      }
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store, push } = makeStore(makeSnapshot({ day: "2026-12-30" }));
+    await store.start();
+    const view = new HistoryView(app, store);
+    await view.mount();
+
+    // Two overlapping week refreshes via snapshot updates.
+    push(makeSnapshot({ day: "2026-12-30", pureMl: 1200 }));
+    view.onSnapshot();
+    push(makeSnapshot({ day: "2026-12-30", pureMl: 1500 }));
+    view.onSnapshot();
+
+    const dummyEntry = {
+      id: "e-w",
+      kind: "water" as const,
+      label: null,
+      ml: 500,
+      occurredMs: new Date(2026, 11, 30, 10, 0, 0, 0).getTime(),
+      zone: "America/Sao_Paulo",
+      day: "2026-12-30",
+    };
+    fastWeek.resolve(makeHistory("2026-12-24", "2026-12-30", { averageMl: 1750, entries: [dummyEntry] }));
+    await flush();
+    slowWeek.resolve(makeHistory("2026-12-24", "2026-12-30", { averageMl: 999, entries: [dummyEntry] }));
+    await flush();
+    expect(app.querySelector(".stat__num")?.textContent).toBe("1,750 ml");
+
+    // Switch to Month tab, go Prev (Nov, slow), then Next (Dec, fast with day 15 met).
+    const monthTab = [...app.querySelectorAll('[role="tab"]')].find(
+      (b) => b.textContent === "Month",
+    ) as HTMLButtonElement;
+    monthTab.click();
+    (app.querySelector('button[aria-label="Previous month"]') as HTMLButtonElement).click();
+    (app.querySelector('button[aria-label="Next month"]') as HTMLButtonElement).click();
+
+    const decHistory = makeHistory("2026-12-01", "2026-12-31");
+    decHistory.days.find((d) => d.day === "2026-12-15")!.met = true;
+    decDeferred.resolve(decHistory);
+    await flush();
+
+    const novHistory = makeHistory("2026-11-01", "2026-11-30");
+    novHistory.days.find((d) => d.day === "2026-11-15")!.met = false;
+    novDeferred.resolve(novHistory);
+    await flush();
+
+    const day15 = [...app.querySelectorAll("button.cal-day")].find((b) => b.textContent === "15");
+    expect(day15?.classList.contains("is-met")).toBe(true);
+  });
+
+  it("Finding 6: advances default History selection across midnight while keeping explicit selection", async () => {
+    const sampleEntry = {
+      id: "e-m",
+      kind: "water" as const,
+      label: null,
+      ml: 500,
+      occurredMs: new Date(2026, 11, 31, 10, 0, 0, 0).getTime(),
+      zone: "America/Sao_Paulo",
+      day: "2026-12-31",
+    };
+    mockCall.mockImplementation(async (name: CommandName, args?: { from: string; to: string }) => {
+      if (name === "get_history" && args) return makeHistory(args.from, args.to, { entries: [sampleEntry] });
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store, push } = makeStore(makeSnapshot({ day: "2026-12-31" }));
+    await store.start();
+    const view = new HistoryView(app, store);
+    await view.mount();
+
+    // Midnight rollover while following today.
+    push(makeSnapshot({ day: "2027-01-01" }));
+    view.onSnapshot();
+    await flush();
+
+    const todayBar = [...app.querySelectorAll("button.week-day")].find((b) =>
+      b.textContent?.includes("Today"),
+    );
+    expect(todayBar?.classList.contains("is-selected")).toBe(true);
+
+    const monthTab = [...app.querySelectorAll('[role="tab"]')].find(
+      (b) => b.textContent === "Month",
+    ) as HTMLButtonElement;
+    monthTab.click();
+    expect(app.querySelector(".month-title")?.textContent).toBe("January");
+
+    // Explicit older day + older month must survive the next rollover.
+    (app.querySelector('button[aria-label="Previous month"]') as HTMLButtonElement).click();
+    await flush();
+    const day29 = [...app.querySelectorAll("button.cal-day")].find(
+      (b) => b.textContent === "29",
+    ) as HTMLButtonElement;
+    day29.click();
+
+    push(makeSnapshot({ day: "2027-01-02" }));
+    view.onSnapshot();
+    await flush();
+    expect(app.querySelector(".month-title")?.textContent).toBe("December 2026");
+    const day29After = [...app.querySelectorAll("button.cal-day")].find(
+      (b) => b.textContent === "29",
+    );
+    expect(day29After?.classList.contains("is-selected")).toBe(true);
+  });
+
+  it("Finding 7: keeps focus on the health screening checkbox when toggled", async () => {
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") {
+        return makeSettings({
+          profile: {
+            age: null,
+            sex: null,
+            weightG: null,
+            heightMm: null,
+            activity: "moderate",
+            heat: "unknown",
+            screening: null,
+            professionalMl: null,
+          },
+          goal: null,
+        });
+      }
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ goalMl: null, mode: "noGoal", onboarded: false }));
+    await store.start();
+    const view = new OnboardingView(app, store);
+    await view.mount();
+
+    const checkbox = app.querySelector("#health-check-1") as HTMLInputElement;
+    checkbox.focus();
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change"));
+
+    expect(document.activeElement).toBe(checkbox);
+    expect(app.textContent).toContain("Continue without estimate");
+  });
+
+  it("Finding 9: detaches old panel root so a late History mount cannot repaint Settings", async () => {
+    const slowHistory = deferred<History>();
+    let panelHandler: ((panel: Events["wavy://panel"]) => void) | null = null;
+
+    mockOn.mockImplementation(async (event: keyof Events, handler: (p: unknown) => void) => {
+      if (event === "wavy://panel") panelHandler = handler as (p: Events["wavy://panel"]) => void;
+      return () => {};
+    });
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_snapshot") return makeSnapshot();
+      if (name === "get_history") return slowHistory.promise;
+      if (name === "get_settings") return makeSettings();
+      return null;
+    });
+
+    window.history.replaceState(null, "", "/panel.html#history");
+    await import("./main");
+    await flush();
+
+    // Switch to Settings before slow History mount resolves.
+    panelHandler!("settings");
+    await flush();
+    expect(document.getElementById("app")?.querySelector("h1")?.textContent).toBe("Settings");
+
+    slowHistory.resolve(makeHistory("2026-12-24", "2026-12-30"));
+    await flush();
+
+    expect(document.getElementById("app")?.querySelector("h1")?.textContent).toBe("Settings");
+    expect(document.getElementById("app")?.querySelector(".week-chart")).toBeNull();
+  });
+});
+
+describe("Audit 2 regressions (Findings 1-3, 5)", () => {
+  it("Finding 1: disposed onboarding ignores late save_profile and late request_notifications without closing Settings", async () => {
+    // Part A: passive save resolves after switching to Settings.
+    const slowPassiveSave = deferred<Snapshot>();
+    let panelHandler: ((panel: Events["wavy://panel"]) => void) | null = null;
+    mockOn.mockImplementation(async (event: keyof Events, handler: (p: unknown) => void) => {
+      if (event === "wavy://panel") panelHandler = handler as (p: Events["wavy://panel"]) => void;
+      return () => {};
+    });
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_snapshot") return makeSnapshot({ onboarded: false, mode: "noGoal", goalMl: null });
+      if (name === "get_settings") return makeSettings({ goal: null });
+      if (name === "save_profile") return slowPassiveSave.promise;
+      if (name === "request_notifications") return "granted";
+      if (name === "close_window") return null;
+      return null;
+    });
+
+    window.history.replaceState(null, "", "/panel.html#onboarding");
+    await import("./main");
+    await flush();
+
+    const app = document.getElementById("app")!;
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Not sure")!.click();
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Get started")!.click();
+    panelHandler!("settings");
+    await flush();
+    expect(app.querySelector("h1")?.textContent).toBe("Settings");
+
+    slowPassiveSave.resolve(makeSnapshot({ onboarded: true, mode: "passive", goalMl: null }));
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "request_notifications")).toHaveLength(0);
+    expect(mockCall.mock.calls.filter((c) => c[0] === "close_window")).toHaveLength(0);
+    expect(app.querySelector("h1")?.textContent).toBe("Settings");
+
+    // Part B: active request_notifications resolves after switching to Settings.
+    vi.resetModules();
+    mockCall.mockReset();
+    mockOn.mockReset();
+    document.body.innerHTML = `<div id="app"></div><div id="live"></div>`;
+    const slowNotif = deferred<"granted">();
+    mockOn.mockImplementation(async (event: keyof Events, handler: (p: unknown) => void) => {
+      if (event === "wavy://panel") panelHandler = handler as (p: Events["wavy://panel"]) => void;
+      return () => {};
+    });
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_snapshot") return makeSnapshot({ onboarded: false });
+      if (name === "get_settings") return makeSettings();
+      if (name === "evaluate_profile") {
+        return {
+          status: "partial",
+          reason: "ready",
+          totalMl: 2500,
+          foodMl: 500,
+          drinksMl: 0,
+          pureMl: 2000,
+          intervalMin: 120,
+        };
+      }
+      if (name === "save_profile") return makeSnapshot({ onboarded: true, mode: "active", goalMl: 2000 });
+      if (name === "request_notifications") return slowNotif.promise;
+      if (name === "close_window") return null;
+      return null;
+    });
+
+    window.history.replaceState(null, "", "/panel.html#onboarding");
+    await import("./main");
+    await flush();
+
+    const app2 = document.getElementById("app")!;
+    [...app2.querySelectorAll("button")].find((b) => b.textContent?.trim() === "None of these")!.click();
+    (app2.querySelector('[data-focus-key="onb-continue"]') as HTMLButtonElement).click();
+    await flush();
+    [...app2.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Use 2,000 ml")!.click();
+    await flush();
+    panelHandler!("settings");
+    await flush();
+    expect(app2.querySelector("h1")?.textContent).toBe("Settings");
+
+    slowNotif.resolve("granted");
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "close_window")).toHaveLength(0);
+    expect(app2.querySelector("h1")?.textContent).toBe("Settings");
+  });
+
+  it("Finding 2: fault updates only the status banner without rebuilding forms or losing uncommitted drafts", async () => {
+    const slowEval = deferred<Evaluation>();
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return makeSettings();
+      if (name === "evaluate_profile") return slowEval.promise;
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    const settingsView = new SettingsView(app, store);
+    await settingsView.mount();
+
+    (app.querySelector('[data-focus-key="nav-goal"]') as HTMLButtonElement).click();
+    (app.querySelector('[data-focus-key="set-drinks-toggle"]') as HTMLButtonElement).click();
+    (app.querySelector('[data-focus-key="set-food-toggle"]') as HTMLButtonElement).click();
+
+    const drinksInput = app.querySelector("#set-drinks-ml") as HTMLInputElement;
+    drinksInput.focus();
+    drinksInput.value = "450";
+    drinksInput.dispatchEvent(new Event("input"));
+
+    settingsView.showExternalError("storage");
+    const alertEl = app.querySelector('[role="alert"]');
+    expect(alertEl?.textContent).toContain("Could not save or read local data. Try again.");
+    expect(app.querySelector("#set-drinks-ml")).toBe(drinksInput);
+    expect(document.activeElement).toBe(drinksInput);
+    expect(drinksInput.value).toBe("450");
+
+    // Late evaluation must also keep uncommitted food draft.
+    const foodInput = app.querySelector("#set-food-ml") as HTMLInputElement;
+    foodInput.value = "480";
+    foodInput.dispatchEvent(new Event("input"));
+    const sexSelect = app.querySelector("#set-sex") as HTMLSelectElement;
+    sexSelect.value = "f";
+    sexSelect.dispatchEvent(new Event("change"));
+    slowEval.resolve({
+      status: "partial",
+      reason: "ready",
+      totalMl: 2000,
+      foodMl: 400,
+      drinksMl: 0,
+      pureMl: 1600,
+      intervalMin: 140,
+    });
+    await flush();
+    expect((app.querySelector("#set-food-ml") as HTMLInputElement).value).toBe("480");
+    expect((app.querySelector("#set-drinks-ml") as HTMLInputElement).value).toBe("450");
+
+    // Onboarding fault keeps focused age input mounted.
+    const onbRoot = document.createElement("div");
+    app.replaceChildren(onbRoot);
+    const onbView = new OnboardingView(onbRoot, store);
+    await onbView.mount();
+    [...onbRoot.querySelectorAll("button")].find((b) => b.textContent?.trim() === "None of these")!.click();
+    const ageInput = onbRoot.querySelector("#onb-age") as HTMLInputElement;
+    ageInput.focus();
+    ageInput.value = "29";
+    ageInput.dispatchEvent(new Event("input"));
+    onbView.showExternalError("storage");
+    expect(onbRoot.querySelector("#onb-age")).toBe(ageInput);
+    expect(document.activeElement).toBe(ageInput);
+    expect(onbRoot.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not save or read local data. Try again.",
+    );
+
+    // History edit fault keeps focused volume input mounted.
+    const sampleEntry = {
+      id: "e-fault",
+      kind: "water" as const,
+      label: null,
+      ml: 250,
+      occurredMs: new Date(2026, 11, 30, 12, 0, 0, 0).getTime(),
+      zone: "America/Sao_Paulo",
+      day: "2026-12-30",
+    };
+    mockCall.mockImplementation(async (name: CommandName, args?: { from: string; to: string }) => {
+      if (name === "get_history" && args) return makeHistory(args.from, args.to, { entries: [sampleEntry] });
+      return null;
+    });
+    const histRoot = document.createElement("div");
+    app.replaceChildren(histRoot);
+    const histView = new HistoryView(histRoot, store);
+    await histView.mount();
+    (histRoot.querySelector("button.entry-row") as HTMLButtonElement).click();
+    const editMl = histRoot.querySelector("#edit-entry-ml") as HTMLInputElement;
+    editMl.focus();
+    editMl.value = "350";
+    editMl.dispatchEvent(new Event("input"));
+    histView.showExternalError("storage");
+    expect(histRoot.querySelector("#edit-entry-ml")).toBe(editMl);
+    expect(document.activeElement).toBe(editMl);
+    expect(histRoot.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not save or read local data. Try again.",
+    );
+  });
+
+  it("Finding 3: tracks History week and month errors independently per range", async () => {
+    const monthDeferred = deferred<History>();
+    let failWeek = true;
+    const sampleEntry = {
+      id: "e-rec",
+      kind: "water" as const,
+      label: null,
+      ml: 300,
+      occurredMs: new Date(2026, 11, 30, 11, 0, 0, 0).getTime(),
+      zone: "America/Sao_Paulo",
+      day: "2026-12-30",
+    };
+
+    mockCall.mockImplementation(async (name: CommandName, args?: { from: string; to: string }) => {
+      if (name === "get_history" && args) {
+        if (args.from === "2026-12-24") {
+          if (failWeek) throw "storage";
+          return makeHistory(args.from, args.to, { entries: [sampleEntry], averageMl: 300 });
+        }
+        return monthDeferred.promise;
+      }
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ day: "2026-12-30" }));
+    await store.start();
+    const view = new HistoryView(app, store);
+    const mountPromise = view.mount();
+    await flush();
+
+    // Month resolves after week rejected.
+    monthDeferred.resolve(makeHistory("2026-12-01", "2026-12-31"));
+    await mountPromise;
+
+    // Week tab still shows the week storage error.
+    expect(app.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not save or read local data. Try again.",
+    );
+
+    // Month tab renders cleanly with no error.
+    const monthTab = [...app.querySelectorAll('[role="tab"]')].find(
+      (b) => b.textContent === "Month",
+    ) as HTMLButtonElement;
+    monthTab.click();
+    expect(app.querySelector(".cal-grid")).not.toBeNull();
+    expect(app.querySelector('[role="alert"]')).toBeNull();
+
+    // Back on Week tab, error is still visible until week succeeds.
+    const weekTab = [...app.querySelectorAll('[role="tab"]')].find(
+      (b) => b.textContent === "Week",
+    ) as HTMLButtonElement;
+    weekTab.click();
+    expect(app.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not save or read local data. Try again.",
+    );
+
+    failWeek = false;
+    view.onSnapshot();
+    await flush();
+    expect(app.querySelector('[role="alert"]')).toBeNull();
+    expect(app.querySelector(".week-chart")).not.toBeNull();
+  });
+
+  it("Finding 5: guards wavy://panel registration with rollback and Retry", async () => {
+    let activeListeners = 0;
+    let panelSubCalls = 0;
+    let panelHandler: ((panel: Events["wavy://panel"]) => void) | null = null;
+
+    mockOn.mockImplementation(async (event: keyof Events, handler: (p: unknown) => void) => {
+      if (event === "wavy://panel") {
+        panelSubCalls += 1;
+        if (panelSubCalls === 1) {
+          throw "internal";
+        }
+        panelHandler = handler as (p: Events["wavy://panel"]) => void;
+      }
+      activeListeners += 1;
+      let released = false;
+      return () => {
+        if (!released) {
+          released = true;
+          activeListeners -= 1;
+        }
+      };
+    });
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_snapshot") return makeSnapshot();
+      if (name === "get_settings") return makeSettings();
+      if (name === "get_history") return makeHistory("2026-12-24", "2026-12-30");
+      return null;
+    });
+
+    window.history.replaceState(null, "", "/panel.html#settings");
+    await import("./main");
+    await flush();
+
+    const app = document.getElementById("app")!;
+    expect(app.textContent).toContain("Something unexpected happened. Try again.");
+    expect(app.textContent).toContain("Try again");
+    expect(activeListeners).toBe(0);
+
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again")!.click();
+    await flush();
+    expect(app.querySelector("h1")?.textContent).toBe("Settings");
+    expect(activeListeners).toBe(3);
+
+    panelHandler!("history");
+    await flush();
+    expect(app.querySelector("h1")?.textContent).toBe("History");
+  });
+});
+
+describe("Audit 3 regressions — deduction drafts", () => {
+  it("Finding 1: keeps typed 450 in Other drinks across eval rebuild, evaluates it, saves 450, and blocks empty/invalid Save", async () => {
+    const slowEval = deferred<Evaluation>();
+    const seenEvals: { foodMl: number | null; drinksMl: number | null }[] = [];
+    let firstEval = true;
+
+    mockCall.mockImplementation(
+      async (name: CommandName, args?: { foodMl: number | null; drinksMl: number | null }) => {
+        if (name === "get_settings") return makeSettings();
+        if (name === "evaluate_profile" && args) {
+          seenEvals.push({ foodMl: args.foodMl, drinksMl: args.drinksMl });
+          if (firstEval) {
+            firstEval = false;
+            return slowEval.promise;
+          }
+          const foodMl = args.foodMl ?? 500;
+          const drinksMl = args.drinksMl ?? 0;
+          return {
+            status: "partial",
+            reason: "ready",
+            totalMl: 2500,
+            foodMl,
+            drinksMl,
+            pureMl: 2500 - foodMl - drinksMl,
+            intervalMin: 120,
+          };
+        }
+        if (name === "save_profile") return makeSnapshot();
+        return null;
+      },
+    );
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    const view = new SettingsView(app, store);
+    await view.mount();
+
+    (app.querySelector('[data-focus-key="nav-goal"]') as HTMLButtonElement).click();
+    (app.querySelector('[data-focus-key="set-drinks-toggle"]') as HTMLButtonElement).click();
+
+    // Start a pending eval via sex change, then type 450 without firing change.
+    const sexSelect = app.querySelector("#set-sex") as HTMLSelectElement;
+    sexSelect.value = "f";
+    sexSelect.dispatchEvent(new Event("change"));
+
+    const drinksInput = app.querySelector("#set-drinks-ml") as HTMLInputElement;
+    drinksInput.value = "450";
+    drinksInput.dispatchEvent(new Event("input"));
+
+    slowEval.resolve({
+      status: "partial",
+      reason: "ready",
+      totalMl: 2500,
+      foodMl: 500,
+      drinksMl: 0,
+      pureMl: 2000,
+      intervalMin: 120,
+    });
+    await flush();
+
+    expect((app.querySelector("#set-drinks-ml") as HTMLInputElement).value).toBe("450");
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save")!.click();
+    await flush();
+
+    expect(seenEvals.at(-1)).toEqual({ foodMl: 500, drinksMl: 450 });
+    const saveCall = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
+    expect(saveCall.goal).toEqual({ method: "efsa2010-v1", foodMl: 500, drinksMl: 450 });
+
+    // Empty Other drinks blocks Save with error.
+    mockCall.mockClear();
+    (app.querySelector('[data-focus-key="nav-goal"]') as HTMLButtonElement).click();
+    (app.querySelector('[data-focus-key="set-drinks-toggle"]') as HTMLButtonElement).click();
+    const drinks2 = app.querySelector("#set-drinks-ml") as HTMLInputElement;
+    drinks2.value = "";
+    drinks2.dispatchEvent(new Event("input"));
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save")!.click();
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "save_profile")).toHaveLength(0);
+    expect(app.querySelector('[role="alert"]')?.textContent).toContain(
+      "Check the entered values and try again.",
+    );
+
+    // Invalid negative From food blocks Save with error.
+    (app.querySelector('[data-focus-key="set-food-toggle"]') as HTMLButtonElement).click();
+    drinks2.value = "0";
+    drinks2.dispatchEvent(new Event("input"));
+    const food2 = app.querySelector("#set-food-ml") as HTMLInputElement;
+    food2.value = "-5";
+    food2.dispatchEvent(new Event("input"));
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save")!.click();
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "save_profile")).toHaveLength(0);
+    expect(app.querySelector('[role="alert"]')?.textContent).toContain(
+      "Check the entered values and try again.",
+    );
+  });
+
+  it("Finding 2: cleared food field stays empty after eval rebuild and blocks Save in Settings and Onboarding", async () => {
+    // Settings
+    const slowSetEval = deferred<Evaluation>();
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return makeSettings();
+      if (name === "evaluate_profile") return slowSetEval.promise;
+      if (name === "save_profile") return makeSnapshot();
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    const settingsView = new SettingsView(app, store);
+    await settingsView.mount();
+
+    (app.querySelector('[data-focus-key="nav-goal"]') as HTMLButtonElement).click();
+    (app.querySelector('[data-focus-key="set-food-toggle"]') as HTMLButtonElement).click();
+    expect((app.querySelector("#set-food-ml") as HTMLInputElement).value).toBe("500");
+
+    const sexSelect = app.querySelector("#set-sex") as HTMLSelectElement;
+    sexSelect.value = "f";
+    sexSelect.dispatchEvent(new Event("change"));
+
+    const foodInput = app.querySelector("#set-food-ml") as HTMLInputElement;
+    foodInput.value = "";
+    foodInput.dispatchEvent(new Event("input"));
+
+    slowSetEval.resolve({
+      status: "partial",
+      reason: "ready",
+      totalMl: 2500,
+      foodMl: 500,
+      drinksMl: 0,
+      pureMl: 2000,
+      intervalMin: 120,
+    });
+    await flush();
+
+    expect((app.querySelector("#set-food-ml") as HTMLInputElement).value).toBe("");
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save")!.click();
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "save_profile")).toHaveLength(0);
+    expect(app.querySelector('[role="alert"]')?.textContent).toContain(
+      "Check the entered values and try again.",
+    );
+
+    // Onboarding
+    mockCall.mockClear();
+    const slowOnbEval = deferred<Evaluation>();
+    let onbEvalCount = 0;
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return makeSettings();
+      if (name === "evaluate_profile") {
+        onbEvalCount += 1;
+        if (onbEvalCount === 1) {
+          return {
+            status: "partial",
+            reason: "ready",
+            totalMl: 2500,
+            foodMl: 500,
+            drinksMl: 0,
+            pureMl: 2000,
+            intervalMin: 120,
+          };
+        }
+        return slowOnbEval.promise;
+      }
+      if (name === "save_profile") return makeSnapshot();
+      if (name === "request_notifications") return "granted";
+      if (name === "close_window") return null;
+      return null;
+    });
+
+    const onbRoot = document.createElement("div");
+    app.replaceChildren(onbRoot);
+    const onbView = new OnboardingView(onbRoot, store);
+    await onbView.mount();
+
+    [...onbRoot.querySelectorAll("button")].find((b) => b.textContent?.trim() === "None of these")!.click();
+    (onbRoot.querySelector('[data-focus-key="onb-continue"]') as HTMLButtonElement).click();
+    await flush();
+
+    (onbRoot.querySelector('[data-focus-key="onb-food-row"]') as HTMLButtonElement).click();
+    (onbRoot.querySelector('[data-focus-key="onb-drinks-row"]') as HTMLButtonElement).click();
+    expect((onbRoot.querySelector("#onb-edit-food") as HTMLInputElement).value).toBe("500");
+
+    const onbDrinks = onbRoot.querySelector("#onb-edit-drinks") as HTMLInputElement;
+    onbDrinks.value = "100";
+    onbDrinks.dispatchEvent(new Event("change"));
+
+    const onbFood = onbRoot.querySelector("#onb-edit-food") as HTMLInputElement;
+    onbFood.value = "";
+    onbFood.dispatchEvent(new Event("input"));
+
+    slowOnbEval.resolve({
+      status: "partial",
+      reason: "ready",
+      totalMl: 2500,
+      foodMl: 500,
+      drinksMl: 100,
+      pureMl: 1900,
+      intervalMin: 120,
+    });
+    await flush();
+
+    expect((onbRoot.querySelector("#onb-edit-food") as HTMLInputElement).value).toBe("");
+    [...onbRoot.querySelectorAll("button")].find((b) => b.textContent?.includes("Use 1,900 ml"))!.click();
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "save_profile")).toHaveLength(0);
+    expect(onbRoot.querySelector('[role="alert"]')?.textContent).toContain(
+      "Check the entered values and try again.",
+    );
+  });
+
+  const deductionCases = [
+    {
+      name: "Settings Other drinks",
+      surface: "settings" as const,
+      toggleKey: "set-drinks-toggle",
+      selector: "#set-drinks-ml",
+      typedValue: "450",
+      payloadKey: "drinksMl" as const,
+    },
+    {
+      name: "Settings From food",
+      surface: "settings" as const,
+      toggleKey: "set-food-toggle",
+      selector: "#set-food-ml",
+      typedValue: "420",
+      payloadKey: "foodMl" as const,
+    },
+    {
+      name: "Onboarding Other drinks",
+      surface: "onboarding" as const,
+      toggleKey: "onb-drinks-row",
+      siblingToggleKey: "onb-food-row",
+      siblingSelector: "#onb-edit-food",
+      siblingValue: "550",
+      selector: "#onb-edit-drinks",
+      typedValue: "350",
+      payloadKey: "drinksMl" as const,
+    },
+    {
+      name: "Onboarding From food",
+      surface: "onboarding" as const,
+      toggleKey: "onb-food-row",
+      siblingToggleKey: "onb-drinks-row",
+      siblingSelector: "#onb-edit-drinks",
+      siblingValue: "100",
+      selector: "#onb-edit-food",
+      typedValue: "480",
+      payloadKey: "foodMl" as const,
+    },
+  ];
+
+  it.each(deductionCases)(
+    "visible value equals saved payload after eval rebuild ($name)",
+    async (tc) => {
+      const pendingEval = deferred<Evaluation>();
+      const evalCalls: { foodMl: number | null; drinksMl: number | null }[] = [];
+      let evalIdx = 0;
+
+      mockCall.mockImplementation(
+        async (name: CommandName, args?: { foodMl: number | null; drinksMl: number | null }) => {
+          if (name === "get_settings") return makeSettings();
+          if (name === "evaluate_profile" && args) {
+            evalIdx += 1;
+            evalCalls.push({ foodMl: args.foodMl, drinksMl: args.drinksMl });
+            const shouldDefer = tc.surface === "settings" ? evalIdx === 1 : evalIdx === 2;
+            if (shouldDefer) return pendingEval.promise;
+            const foodMl = args.foodMl ?? 500;
+            const drinksMl = args.drinksMl ?? 0;
+            return {
+              status: "partial",
+              reason: "ready",
+              totalMl: 2500,
+              foodMl,
+              drinksMl,
+              pureMl: 2500 - foodMl - drinksMl,
+              intervalMin: 120,
+            };
+          }
+          if (name === "save_profile") return makeSnapshot();
+          if (name === "request_notifications") return "granted";
+          if (name === "close_window") return null;
+          return null;
+        },
+      );
+
+      const app = document.getElementById("app")!;
+      const { store } = makeStore(makeSnapshot());
+      await store.start();
+
+      if (tc.surface === "settings") {
+        const view = new SettingsView(app, store);
+        await view.mount();
+        (app.querySelector('[data-focus-key="nav-goal"]') as HTMLButtonElement).click();
+        (app.querySelector(`[data-focus-key="${tc.toggleKey}"]`) as HTMLButtonElement).click();
+
+        const sexSelect = app.querySelector("#set-sex") as HTMLSelectElement;
+        sexSelect.value = "f";
+        sexSelect.dispatchEvent(new Event("change"));
+      } else {
+        const view = new OnboardingView(app, store);
+        await view.mount();
+        [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "None of these")!.click();
+        (app.querySelector('[data-focus-key="onb-continue"]') as HTMLButtonElement).click();
+        await flush();
+
+        (app.querySelector(`[data-focus-key="${tc.toggleKey}"]`) as HTMLButtonElement).click();
+        (app.querySelector(`[data-focus-key="${tc.siblingToggleKey}"]`) as HTMLButtonElement).click();
+
+        const sibling = app.querySelector(tc.siblingSelector!) as HTMLInputElement;
+        sibling.value = tc.siblingValue!;
+        sibling.dispatchEvent(new Event("change"));
+      }
+
+      const target = app.querySelector(tc.selector) as HTMLInputElement;
+      target.value = tc.typedValue;
+      target.dispatchEvent(new Event("input"));
+
+      pendingEval.resolve({
+        status: "partial",
+        reason: "ready",
+        totalMl: 2500,
+        foodMl: 500,
+        drinksMl: 0,
+        pureMl: 2000,
+        intervalMin: 120,
+      });
+      await flush();
+
+      const visible = (app.querySelector(tc.selector) as HTMLInputElement).value;
+      expect(visible).toBe(tc.typedValue);
+
+      const submitBtn =
+        tc.surface === "settings"
+          ? [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Save")!
+          : [...app.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Use "))!;
+      submitBtn.click();
+      await flush();
+
+      const saveCall = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
+      expect(saveCall.goal[tc.payloadKey]).toBe(Number(visible));
+      expect(evalCalls.at(-1)?.[tc.payloadKey]).toBe(Number(visible));
+    },
+  );
+});

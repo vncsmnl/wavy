@@ -130,7 +130,7 @@ function evaluateMock(
   if (profile.screening === null) {
     return { status: "insufficient", reason: "notAsked", totalMl: null, foodMl: null, drinksMl: null, pureMl: null, intervalMin: null };
   }
-  if (profile.sex === null || profile.heat === "unknown") {
+  if (profile.age === null || profile.sex === null || profile.heat === "unknown") {
     return { status: "insufficient", reason: "missingData", totalMl: null, foodMl: null, drinksMl: null, pureMl: null, intervalMin: null };
   }
   if (profile.activity !== "moderate" || profile.heat !== "moderate") {
@@ -682,17 +682,6 @@ export async function mockCall<K extends keyof Commands>(
       const { enabled } = args as CommandArgs<"set_autostart">;
       state.autostart = enabled;
       return enabled as CommandResult<K>;
-    }
-
-    case "save_goal": {
-      const { goal } = args as CommandArgs<"save_goal">;
-      state.goal = resolveGoalMock(state.profile, state.preferences, goal);
-      if (state.goal) {
-        state.nextMs = localMs(state.day, 18, 0);
-      } else {
-        state.nextMs = null;
-      }
-      return publish() as CommandResult<K>;
     }
 
     case "evaluate_profile": {
