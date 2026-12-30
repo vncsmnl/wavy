@@ -30,7 +30,7 @@ body:
     id: system
     attributes:
       label: System
-      options: [Windows, macOS on Intel, macOS on Apple Silicon, Linux]
+      options: [Windows x64, Windows x86 (32-bit), Windows ARM64, macOS on Intel, macOS on Apple Silicon, Linux x64, Linux ARM64]
     validations: { required: true }
   - type: input
     id: details
