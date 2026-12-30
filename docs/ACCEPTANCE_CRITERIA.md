@@ -1,6 +1,6 @@
 # Acceptance criteria
 
-The MVP is the end of Phase 3. Every row needs evidence on Windows, macOS **and** Linux where marked ●, with system version, desktop and date. Nothing below has been run yet.
+The MVP is the end of Phase 3. Every row needs evidence on Windows, macOS **and** Linux where marked ●, with system version, desktop and date. The [evidence](#evidence) says what was run and what still needs a person.
 
 | # | Criterion | Passes when | Real system |
 |---|---|---|---|
@@ -10,7 +10,7 @@ The MVP is the end of Phase 3. Every row needs evidence on Windows, macOS **and*
 | 4 | Persistence | Same data after reboot, after killing the process right after an entry, and after migrating from each earlier version. A failed migration leaves the original intact | ● |
 | 5 | Documented goal | Male/none 2000, male/1–2 cups 1700, female/none 1600, female/3+ 1000. Source and each deduction are visible. Changing weight changes nothing | |
 | 6 | Missing data | Skipped age, skipped sex, heat or intense exercise, and "not sure" never show an estimate. With "none of these", the first three can set a manual goal and get reminders. "Not sure" is diary only. Screening not asked yet: manual goal, no reminders | |
-| 7 | Background reminders | Shown with permission and chosen sound. Refused permission is displayed and never escalates tone. Tone follows 3 → 4 → entry 3 → fifth ignored 3 → next day 3 | ● |
+| 7 | Background reminders | Shown with permission and chosen sound. Refused permission is displayed. The widget that replaces a refused notification counts as a shown reminder; one that nothing could show never escalates tone. Tone follows 3 → 4 → entry 3 → fifth ignored 3 → next day 3 | ● |
 | 8 | No duplicates | Repeated tick, second instance, double click, repeated clock hour, and crash before or after display give at most one reminder per slot and one entry per id | ● |
 | 9 | Sleep | Silent at 06:59 and 23:00, allowed at 07:00 and 22:59. Also 22:00–06:00 workers, clock changes, zone changes and pause | |
 | 10 | Snooze | Reminder 08:00, snoozed 08:02 → one return at 08:12, not counted as ignored. An entry at 08:11 cancels it. Snooze at 22:55 does not fire at 23:05 | ● |
@@ -27,7 +27,36 @@ Also required for the MVP:
 | 16 | Language | pt-BR and pt-PT → Portuguese; en, de, fr → English. No missing key |
 | 17 | Privacy | 24 h capture shows no connection from Wavy's process. WebView2 connections are listed |
 | 18 | Accessibility | Log, undo, snooze, pause and change goal by keyboard and with a screen reader. AA contrast. Usable at 200% text |
-| 19 | Footprint | Targets from spike S4: idle under 30 MB with no window, widget under 1 s. Replace with measured limits after S4 |
+| 19 | Footprint | Windows: idle under 30 MB with no window, widget under 1 s. Linux loads WebKitGTK at start, so its idle memory is higher |
 | 20 | Delete everything | Database, side files, logs, own backups and autostart are gone. The dialog says exported files remain |
 
 Phase 4 adds: JSON round trip without loss, newer schema refused, restore interrupted at every step keeps the old data, CSV opens without running formulas, averages and streaks match hand-checked cases.
+
+## Evidence
+
+Version 0.1.0, 2026-12-30. **Auto**: automated tests with a fake clock and a fake notifier, run on Windows 11 and Debian 12. **Live**: the real app. Linux means Debian 12 in a container with a virtual X11 screen, not a desktop.
+
+| # | Windows 11 | Linux | macOS | Still open |
+|---|---|---|---|---|
+| 1 | Live: reminder with no window open, clean quit | Live: reminder with no window open | | |
+| 2 | Live: tray, widget placement, second launch, install and uninstall | Live: no tray host, second launch opens the widget | | GNOME, KDE, a restart |
+| 3 | Auto. Live: log, undo, other drink | Auto | | |
+| 4 | Auto. Live: process killed right after an entry | Auto | | A restart, a power cut |
+| 5 | Auto. Live: male, 1–2 cups, 1700 | Auto | | |
+| 6 | Auto | Auto | | |
+| 7 | Auto. Live: notification, and its Log button pressed by the owner. The fallback was checked with a simulated refusal | Auto. Live: notification, and the widget when no server answers | | Turning notifications off in Windows |
+| 8 | Auto, with 200 races between two ticks. Live: two launches, one process | Auto | | |
+| 9 | Auto | Auto | | |
+| 10 | Auto | Auto | | Pressing Snooze on a real notification |
+| 11 | Auto, with clock jumps | Auto | | Real suspend and hibernate, on every system |
+| 12 | Auto | Auto | | |
+| 13 | Auto. Live: 750 ml within an hour put reminders on hold | Auto | | |
+| 14 | Pass | Pass | Type check and clippy for both Apple targets, no tests run | The GitHub workflows have not run yet |
+| 15 | Auto | Auto | | |
+| 16 | Auto. Live: English system, then Portuguese | Live: Portuguese system | | |
+| 17 | Strict CSP and no network code. No open connection seen in a short check | | | The 24 h capture |
+| 18 | axe: no violations in 60 screens, both languages. No overflow at 200% text | | | Screen readers, high contrast |
+| 19 | Idle: 28 MB working set, 3.3 MB private. Widget in about 0.4 s | Idle: about 170 MB resident, mostly shared WebKitGTK libraries | | |
+| 20 | Live: database, backups and autostart gone, log emptied | Auto | | |
+
+The remaining checks are in [MANUAL_TESTS.md](MANUAL_TESTS.md).

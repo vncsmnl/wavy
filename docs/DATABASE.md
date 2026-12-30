@@ -73,7 +73,7 @@ Numbered SQL files, embedded, forward only, each in one transaction. Wavy backs 
 
 ## Deleting everything
 
-Asks for confirmation, stops the scheduler, closes connections, removes the database, `-wal`, `-shm`, logs and Wavy's own backups, and turns off autostart. Files the user exported stay where they are, and the dialog says so. This is not forensic erasure.
+Asks for confirmation, stops the scheduler, closes connections, removes the database, `-wal`, `-shm`, rotated logs and Wavy's own backups, empties the current log, and turns off autostart. Files the user exported stay where they are, and the dialog says so. This is not forensic erasure.
 
 ## Encryption
 

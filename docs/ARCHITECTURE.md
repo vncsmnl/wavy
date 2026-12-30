@@ -1,6 +1,6 @@
 # Architecture
 
-Status: approved on 2026-12-30. Links for the main platform claims are under [Evidence](#evidence). Nothing here has been run on macOS or Linux yet; the spikes in [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) test what is uncertain.
+Status: approved on 2026-12-30. Links for the main platform claims are under [Evidence](#evidence). What was run on each system is in [ACCEPTANCE_CRITERIA.md](ACCEPTANCE_CRITERIA.md#evidence).
 
 ## Shape
 
