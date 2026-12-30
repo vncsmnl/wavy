@@ -328,6 +328,13 @@
   padding-block: 0.125rem;
 }
 
+/* Forced colours give the control a border, which would make the screen scroll. */
+@media (forced-colors: active) {
+  .row--segmented {
+    padding-block: 0;
+  }
+}
+
 /* History: Week */
 .stats-row {
   display: flex;
