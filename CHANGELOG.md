@@ -4,6 +4,8 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
 
 - Light mode. Wavy follows your system, or you choose System, Light or Dark in **Settings → Appearance**.
@@ -11,6 +13,12 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 ### Changed
 
 - Backups now include the appearance. Wavy 0.1.0 cannot restore a backup made by a newer version.
+
+### Known limits
+
+- Wavy has not been tested by hand on macOS, on Linux desktops or on ARM computers. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list what to check.
+- The installers have no paid certificate, so Windows and macOS show a warning the first time.
+- On a Linux desktop without a settings portal, going back to System after choosing Light or Dark shows the light appearance.
 
 ## [0.1.0] - 2026-12-30
 
@@ -31,5 +39,6 @@ The first version.
 - The installers have no paid certificate, so Windows and macOS show a warning the first time.
 - Wavy has not been tested by hand on macOS, on Linux desktops or on ARM computers. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list what to check.
 
-[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.1.0...main
+[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.2.0...main
+[0.2.0]: https://github.com/vncsmnl/wavy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/vncsmnl/wavy/releases/tag/v0.1.0
