@@ -16,7 +16,7 @@ use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use wavy_core::i18n::{resolve_locale, text};
-use wavy_core::{ErrorCode, Language, Locale, Snapshot};
+use wavy_core::{ErrorCode, Language, Locale, Snapshot, Theme};
 use wavy_engine::{Config, Engine, Scheduler, SystemClock};
 
 use crate::logging::Log;
@@ -36,6 +36,7 @@ struct Shell {
     quitting: AtomicBool,
     onboarded: AtomicBool,
     locale: Mutex<Locale>,
+    theme: Mutex<Theme>,
 }
 
 /// The user opened Wavy since the start, or since the last window closed. Kept apart from `Shell`,
@@ -148,7 +149,13 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
         quitting: AtomicBool::new(false),
         onboarded: AtomicBool::new(snapshot.onboarded),
         locale: Mutex::new(snapshot.locale),
+        theme: Mutex::new(snapshot.theme),
     });
+    // Only a choice is applied at the start: on Linux, `None` overrides the dark preference of a
+    // desktop without the settings portal.
+    if snapshot.theme != Theme::System {
+        windows::apply_theme(app, snapshot.theme);
+    }
     // Without a tray, a second launch still opens the widget.
     match Tray::create(app) {
         Ok(tray) => {
@@ -202,6 +209,10 @@ fn publish(app: &AppHandle, snapshot: &Snapshot) {
     let old_locale = std::mem::replace(&mut *lock(&shell.locale), snapshot.locale);
     if old_locale != snapshot.locale {
         windows::retitle_panel(app, snapshot.locale);
+    }
+    let old_theme = std::mem::replace(&mut *lock(&shell.theme), snapshot.theme);
+    if old_theme != snapshot.theme {
+        windows::apply_theme(app, snapshot.theme);
     }
     tray::refresh(app, snapshot);
     let _ = app.emit("wavy://changed", snapshot);
@@ -274,6 +285,10 @@ fn explain_and_exit(app: &AppHandle, locale: Locale, error: ErrorCode) {
 
 fn locale(app: &AppHandle) -> Locale {
     *lock(&app.state::<Shell>().locale)
+}
+
+fn theme(app: &AppHandle) -> Theme {
+    *lock(&app.state::<Shell>().theme)
 }
 
 /// Whether the user can see the tray icon.
