@@ -13,6 +13,7 @@ Before you start, set **Wake and sleep** so that now is inside the window. Remin
 | 3 | Left click the icon (menu → Open Wavy on Linux) | The widget opens beside the icon, fully on screen |
 | 3b | With the widget open, click the icon again, once fast and once slowly (Windows, macOS) | It closes and stays closed |
 | 4 | Log 250 ml, then Undo | The number rises, then returns |
+| 4b | With a reminder open, choose yesterday in History, select Add entry and save a glass | Yesterday stays selected and its total rises. The reminder stays open and the tone stays the same |
 | 5 | Settings → Test reminder | A notification with two buttons |
 | 6 | Press its **Log 250 ml** button | The widget shows 250 ml more, once |
 | 7 | Test again, press **Snooze** | Nothing is logged |
