@@ -81,6 +81,6 @@ Builds after 0.3.0, on Windows 11 Pro 26200 and in Windows Sandbox (Windows 11 E
 | Breaks | Done and Snooze on the notification, the return after a snooze with no second Snooze, removal after 2 minutes, a notice left by an earlier run, and Quiet with no notification | |
 | Appearance | A change of the system theme with the widget and Settings open, a choice against the system, a restart, and no flash of the other colours | |
 
-No run by hand is recorded here for the released 0.4.0, for 0.4.1 or for 0.5.0.
+No run by hand is recorded here for the released 0.4.0 or for 0.5.0.
 
 The remaining checks are in [MANUAL_TESTS.md](MANUAL_TESTS.md) and in the [issues labelled testing](https://github.com/vncsmnl/wavy/issues?q=label%3Atesting).
