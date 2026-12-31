@@ -21,28 +21,86 @@
   gap: 0;
 }
 
-[data-step-enter] > :is(.panel-body, .panel-footer) {
-  --step-offset: 12px;
-  animation: panel-step-enter var(--dur-move) var(--ease-out);
-}
+@media (prefers-reduced-motion: no-preference) {
+  [data-step-enter] {
+    --panel-offset: 40px;
+  }
 
-[data-step-enter="back"] > :is(.panel-body, .panel-footer) {
-  --step-offset: -12px;
-}
+  [data-step-enter="back"] {
+    --panel-offset: -40px;
+  }
 
-@keyframes panel-step-enter {
-  from {
-    opacity: 0;
-    transform: translateX(var(--step-offset));
+  [data-step-enter] > .panel-body > :not(.panel-spacer, [class^="gap-"], .panel-error-box),
+  [data-step-enter] > .panel-footer {
+    animation: panel-slide-enter var(--dur-move) var(--ease-out) calc(var(--stagger) * var(--step-group, 4)) backwards;
+  }
+
+  [data-step-enter] > .panel-body > :nth-child(1 of :not(.panel-spacer, [class^="gap-"], .panel-error-box)) {
+    --step-group: 0;
+  }
+
+  [data-step-enter] > .panel-body > :nth-child(2 of :not(.panel-spacer, [class^="gap-"], .panel-error-box)) {
+    --step-group: 1;
+  }
+
+  [data-step-enter] > .panel-body > :nth-child(3 of :not(.panel-spacer, [class^="gap-"], .panel-error-box)) {
+    --step-group: 2;
+  }
+
+  [data-step-enter] > .panel-body > :nth-child(4 of :not(.panel-spacer, [class^="gap-"], .panel-error-box)) {
+    --step-group: 3;
+  }
+
+  [data-step-enter] > .panel-footer {
+    --step-group: 5;
+  }
+
+  [data-settings-enter] > :is(.panel-body, .panel-footer) {
+    --panel-offset: 28px;
+    animation: panel-slide-enter var(--dur-quick) var(--ease-out);
+  }
+
+  [data-settings-enter="back"] > :is(.panel-body, .panel-footer) {
+    --panel-offset: -28px;
+  }
+
+  .history-tab-enter,
+  .history-month-enter {
+    animation: panel-rise-enter var(--dur-quick) var(--ease-out);
+  }
+
+  .history-range-repeat {
+    animation-duration: var(--dur-press);
+  }
+
+  .panel-message-enter {
+    animation: panel-rise-enter var(--dur-quick) var(--ease-settle);
+  }
+
+  .panel-error-box.panel-message-enter {
+    animation-name: panel-error-enter;
   }
 }
 
-.panel-message-enter {
-  animation: panel-message-enter var(--dur-quick) var(--ease-out);
+@keyframes panel-slide-enter {
+  from {
+    opacity: 0.2;
+    transform: translateX(var(--panel-offset));
+  }
 }
 
-@keyframes panel-message-enter {
-  from { opacity: 0; }
+@keyframes panel-rise-enter {
+  from {
+    opacity: 0.35;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes panel-error-enter {
+  from {
+    opacity: 0.92;
+    transform: translateY(10px);
+  }
 }
 
 .panel-spacer {
@@ -449,7 +507,12 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .week-chart--enter .week-day__fill {
-    animation: week-bar-enter var(--dur-quick) var(--ease-out) var(--bar-delay, 0ms) backwards;
+    animation: week-bar-enter var(--dur-move) var(--ease-settle) calc(var(--stagger) * var(--bar-index, 0)) backwards;
+  }
+
+  .week-chart--enter.history-range-repeat .week-day__fill {
+    animation-duration: var(--dur-quick);
+    animation-delay: 0ms;
   }
 }
 

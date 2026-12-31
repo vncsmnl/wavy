@@ -47,6 +47,7 @@ import {
   toErrorCode,
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
+import { renderSegmentSelection } from "./segment-arrival";
 
 type HistoryTab = "week" | "month" | "notices";
 
@@ -81,6 +82,9 @@ export class HistoryView {
   private initialized = false;
   private disposed = false;
   private wasEditing = false;
+  private lastRangeChange = -Infinity;
+  private monthMotion: { started: number; repeat: boolean } | null = null;
+  private lastRenderedTab: HistoryTab | null = null;
   private lastWeekRange: string | null = null;
 
   constructor(container: HTMLElement, store: SnapshotStore) {
@@ -323,7 +327,7 @@ export class HistoryView {
     });
   }
 
-  render(animateRange = true): void {
+  render(animateRange = true, monthMotion?: { started: number; repeat: boolean }): void {
     if (!this.isAlive()) return;
     const snap = this.store.snapshot;
     const loc = this.locale;
@@ -392,16 +396,30 @@ export class HistoryView {
           { value: "notices", label: t(loc, "ui.history.tabNotices") },
         ],
         onSelect: (next) => {
+          if (next !== this.tab) this.monthMotion = null;
           this.tab = next;
           this.userSwitchedTab = true;
-          this.render();
+          renderSegmentSelection(this.container, `history-tab-${next}`, () => this.render());
         },
       }),
     ]);
 
     const body = el("div", { className: "panel-body", attrs: { role: "tabpanel" } });
+    const tabChanged = this.lastRenderedTab !== null && this.lastRenderedTab !== this.tab;
+    this.lastRenderedTab = this.tab;
+    const rangeChanged = tabChanged;
+    const repeat = rangeChanged && performance.now() - this.lastRangeChange < 1500;
+    if (rangeChanged) this.lastRangeChange = performance.now();
+    if (animateRange && tabChanged) body.classList.add("history-tab-enter");
+    if (animateRange && monthMotion && this.tab === "month") {
+      body.classList.add("history-month-enter");
+      body.classList.toggle("history-range-repeat", monthMotion.repeat);
+      body.style.animationDelay = `${-Math.max(0, performance.now() - monthMotion.started)}ms`;
+    } else if (repeat) {
+      body.classList.add("history-range-repeat");
+    }
     if (this.tab === "week") {
-      this.renderWeek(body, loc, snap, animateRange);
+      this.renderWeek(body, loc, snap, animateRange, repeat);
     } else {
       this.lastWeekRange = null;
       if (this.tab === "month") this.renderMonth(body, loc, snap);
@@ -413,7 +431,7 @@ export class HistoryView {
     restoreViewFocus(this.container, shell, savedFocus, editTransition);
   }
 
-  private renderWeek(body: HTMLElement, loc: Locale, snap: Snapshot | null, animateRange: boolean): void {
+  private renderWeek(body: HTMLElement, loc: Locale, snap: Snapshot | null, animateRange: boolean, repeat: boolean): void {
     const history = this.weekHistory;
     if (!history) {
       if (this.weekError) body.appendChild(this.renderRangeRetry(loc, () => this.loadWeek()));
@@ -447,6 +465,7 @@ export class HistoryView {
     const range = `${history.days[0]?.day}/${history.days.at(-1)?.day}`;
     const animateBars = animateRange && range !== this.lastWeekRange;
     if (animateBars) chart.classList.add("week-chart--enter");
+    if (repeat) chart.classList.add("history-range-repeat");
     this.lastWeekRange = range;
     for (const dayStat of history.days) {
       const denom = activeMode && dayStat.goalMl ? dayStat.goalMl : maxPure;
@@ -471,7 +490,7 @@ export class HistoryView {
       });
       fill.style.height = `${pct}%`;
       if (animateBars) {
-        fill.style.setProperty("--bar-delay", `${chart.childElementCount * 4}ms`);
+        fill.style.setProperty("--bar-index", String(chart.childElementCount));
       }
 
       chart.appendChild(
@@ -518,9 +537,15 @@ export class HistoryView {
       // Clear stale month stats and error while the new range loads.
       this.monthHistory = null;
       this.monthError = null;
-      this.render();
+      const started = performance.now();
+      const motion = { started, repeat: started - this.lastRangeChange < 1500 };
+      this.lastRangeChange = started;
+      this.monthMotion = motion;
+      this.render(true, motion);
       void this.loadMonth().then(() => {
-        if (this.isAlive()) this.render();
+        if (this.isAlive() && this.tab === "month" && this.monthMotion === motion) {
+          this.render(true, motion);
+        }
       });
     };
 
@@ -864,7 +889,7 @@ export class HistoryView {
         ],
         onSelect: (kind) => {
           this.editKind = kind;
-          this.render();
+          renderSegmentSelection(this.container, `history-entry-kind-${kind}`, () => this.render());
         },
       }),
       el("div", { className: "gap-14" }),

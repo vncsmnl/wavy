@@ -48,6 +48,7 @@ import {
   toErrorCode,
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
+import { renderSegmentSelection } from "./segment-arrival";
 
 type SettingsScreen = "main" | "goal" | "data" | "erase";
 
@@ -123,7 +124,7 @@ export class SettingsView {
 
   private runTask(
     task: () => Promise<void>,
-    opts: { lock?: boolean; ignoreCancelled?: boolean } = {},
+    opts: { lock?: boolean; ignoreCancelled?: boolean; segmentArrival?: string } = {},
   ): void {
     if (opts.lock && this.pending) return;
     if (opts.lock) {
@@ -140,7 +141,10 @@ export class SettingsView {
       })
       .finally(() => {
         if (opts.lock) this.pending = false;
-        if (this.isAlive()) this.render();
+        if (!this.isAlive()) return;
+        if (opts.segmentArrival) {
+          renderSegmentSelection(this.container, opts.segmentArrival, () => this.render());
+        } else this.render();
       });
   }
 
@@ -220,7 +224,7 @@ export class SettingsView {
     return p.screening === "yes" || p.screening === "unsure" || (p.age !== null && p.age < 18);
   }
 
-  private savePrefs(next: Preferences): void {
+  private savePrefs(next: Preferences, segmentArrival?: string): void {
     if (!this.settings) return;
     this.runTask(
       async () => {
@@ -236,7 +240,7 @@ export class SettingsView {
         this.toast = t(this.locale, "ui.settings.saved");
         announce(this.toast);
       },
-      { lock: true },
+      { lock: true, segmentArrival },
     );
   }
 
@@ -409,6 +413,10 @@ export class SettingsView {
     this.shownEvalReason = shell.querySelector(".settings-eval-reason")
       ? this.draftEval?.reason ?? null
       : null;
+    if (this.lastScreen && screenChanged) {
+      const depth = { main: 0, goal: 1, data: 1, erase: 2 };
+      shell.dataset.settingsEnter = depth[this.screen] > depth[this.lastScreen] ? "forward" : "back";
+    }
     this.lastScreen = this.screen;
     this.container.appendChild(shell);
     restoreViewFocus(this.container, shell, savedFocus, screenChanged && savedFocus !== null);
@@ -587,7 +595,7 @@ export class SettingsView {
             { value: "light", label: t(loc, "ui.settings.themeLight") },
             { value: "dark", label: t(loc, "ui.settings.themeDark") },
           ],
-          onSelect: (theme) => this.savePrefs({ ...preferences, theme }),
+          onSelect: (theme) => this.savePrefs({ ...preferences, theme }, `settings-theme-${theme}`),
         }),
       ]),
       el("div", { className: "row" }, [
@@ -647,7 +655,7 @@ export class SettingsView {
           { value: "3", label: t(loc, "ui.settings.tone3") },
           { value: "4", label: t(loc, "ui.settings.tone4") },
         ],
-        onSelect: (val) => this.savePrefs({ ...preferences, initialLevel: Number(val) as Level }),
+        onSelect: (val) => this.savePrefs({ ...preferences, initialLevel: Number(val) as Level }, `settings-tone-${val}`),
       }),
       el("div", { className: "gap-8" }),
       el("p", { className: "note", text: t(loc, `ui.settings.tonePreview${preferences.initialLevel}`) }),
@@ -749,8 +757,10 @@ export class SettingsView {
           ],
           onSelect: (mode) => {
             this.draftGoalMode = mode;
-            if (mode === "calc") void this.refreshDraftEval();
-            else this.render();
+            renderSegmentSelection(this.container, `settings-goal-mode-${mode}`, () => {
+              if (mode === "calc") void this.refreshDraftEval();
+              else this.render();
+            });
           },
         }),
         el("div", { className: "gap-14" }),
@@ -898,7 +908,9 @@ export class SettingsView {
           ],
           onSelect: (val) => {
             setDeductionDraft(this.drinksDraft, val);
-            void this.refreshDraftEval();
+            renderSegmentSelection(this.container, `set-drinks-ml-${val}`, () => {
+              void this.refreshDraftEval();
+            });
           },
         },
         onInput: () => {

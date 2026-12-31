@@ -1471,6 +1471,7 @@ describe("Panel motion", () => {
 
     const barsEnter = () => app.querySelector(".week-chart--enter");
     expect(barsEnter()).not.toBeNull();
+    expect(barsEnter()?.querySelector<HTMLElement>(".week-day:last-child .week-day__fill")?.style.getPropertyValue("--bar-index")).toBe("6");
     push({ ...snap });
     await flush();
     expect(barsEnter()).toBeNull();
@@ -1480,9 +1481,17 @@ describe("Panel motion", () => {
 
     const tabs = () => app.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     tabs()[1]!.click();
+    expect([...app.querySelectorAll("[data-arrival]")]).toEqual([tabs()[1]]);
+    tabs()[1]!.click();
+    expect(app.querySelector("[data-arrival]")).toBeNull();
+    tabs()[2]!.click();
+    expect([...app.querySelectorAll("[data-arrival]")]).toEqual([tabs()[2]]);
+    push({ ...snap });
+    await flush();
+    expect(app.querySelector("[data-arrival]")).toBeNull();
     expect(barsEnter()).toBeNull();
     tabs()[0]!.click();
-    expect(barsEnter()).not.toBeNull();
+    expect(barsEnter()?.classList.contains("history-range-repeat")).toBe(true);
     app.querySelector<HTMLButtonElement>(".week-day")!.click();
     expect(barsEnter()).toBeNull();
   });

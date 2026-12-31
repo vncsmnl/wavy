@@ -41,6 +41,7 @@ import {
   toErrorCode,
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
+import { renderSegmentSelection } from "./segment-arrival";
 
 export type OnboardingStep =
   | "health"
@@ -798,7 +799,7 @@ export class OnboardingView {
         ],
         onSelect: (val) => {
           this.flow.profile = { ...this.flow.profile, sex: val === "skip" ? null : val };
-          this.render();
+          renderSegmentSelection(this.container, `onboarding-sex-${val}`, () => this.render());
         },
       }),
       el("div", { className: "gap-16" }),
@@ -814,7 +815,7 @@ export class OnboardingView {
         ],
         onSelect: (val) => {
           setDeductionDraft(this.flow.drinksDraft, val);
-          this.render();
+          renderSegmentSelection(this.container, `onboarding-other-drinks-${val}`, () => this.render());
         },
       }),
       el("div", { className: "gap-16" }),
@@ -829,7 +830,7 @@ export class OnboardingView {
         ],
         onSelect: (val) => {
           this.flow.setHeatExercise(val);
-          this.render();
+          renderSegmentSelection(this.container, `onboarding-heat-exercise-${val}`, () => this.render());
         },
       }),
       el("div", { className: "gap-10" }),
