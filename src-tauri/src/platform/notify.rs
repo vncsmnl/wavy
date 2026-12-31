@@ -75,14 +75,17 @@ pub struct Notifications {
 
 impl Notifications {
     pub fn new(app_id: String, on_answer: OnAnswer) -> Self {
-        Self {
+        let notifications = Self {
             app_id,
             on_answer,
             #[cfg(target_os = "linux")]
             shown: Mutex::default(),
             #[cfg(windows)]
             break_toasts: Mutex::default(),
-        }
+        };
+        #[cfg(windows)]
+        notifications.clear_breaks();
+        notifications
     }
 }
 
@@ -247,6 +250,14 @@ mod toast {
 
         /// Only an installed app has a Start menu shortcut with Wavy's id, and Windows silently
         /// drops toasts from unknown ones. Development builds borrow the id of PowerShell.
+        /// Buttons of a break left by an earlier run would answer nothing.
+        pub fn clear_breaks(&self) {
+            let app_id = HSTRING::from(self.toast_id());
+            if let Ok(history) = ToastNotificationManager::History() {
+                let _ = history.RemoveGroupWithId(BREAK_GROUP, &app_id);
+            }
+        }
+
         fn toast_id(&self) -> &str {
             if cfg!(debug_assertions) {
                 Toast::POWERSHELL_APP_ID
