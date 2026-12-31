@@ -45,6 +45,7 @@
   "ui.widget.nextReminderAria": "Next reminder at {time}",
   "ui.widget.ignoredStatusLabel": "Next reminder at {time}, reminders unanswered",
   "ui.widget.goalMetAria": "Goal met. Next reminder tomorrow",
+  "ui.widget.goalMetOnlyAria": "Goal met",
   "ui.widget.asleepAria": "Quiet until wake time at {time}",
   "ui.widget.undone": "Entry undone.",
   "ui.widget.snoozed": "Snoozed for {min} min.",

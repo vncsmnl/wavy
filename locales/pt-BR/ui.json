@@ -45,6 +45,7 @@
   "ui.widget.nextReminderAria": "Próximo lembrete às {time}",
   "ui.widget.ignoredStatusLabel": "Próximo lembrete às {time}, avisos sem registro",
   "ui.widget.goalMetAria": "Meta atingida. Próximo lembrete amanhã",
+  "ui.widget.goalMetOnlyAria": "Meta atingida",
   "ui.widget.asleepAria": "Silêncio até acordar às {time}",
   "ui.widget.undone": "Registro desfeito.",
   "ui.widget.snoozed": "Adiado por {min} min.",

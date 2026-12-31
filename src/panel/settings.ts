@@ -494,22 +494,23 @@ export class SettingsView {
       );
     }
 
-    const pausedLabel =
-      snap?.paused && snap.paused.untilMs !== null
-        ? t(loc, "ui.settings.pauseUntil", { time: formatTime(loc, snap.paused.untilMs) })
-        : t(loc, "ui.settings.pauseTomorrow");
-    const pauseOptions: { value: PauseFor; label: string }[] = [
+    type PauseChoice = PauseFor | "until";
+    const timedPause = snap?.paused && snap.paused.untilMs !== null ? snap.paused.untilMs : null;
+    const pauseOptions: { value: PauseChoice; label: string }[] = [
+      ...(timedPause !== null
+        ? [{ value: "until" as const, label: t(loc, "ui.settings.pauseUntil", { time: formatTime(loc, timedPause) }) }]
+        : []),
       { value: "off", label: t(loc, "ui.settings.pauseOff") },
       { value: "1h", label: t(loc, "ui.settings.pause1h") },
       { value: "2h", label: t(loc, "ui.settings.pause2h") },
-      { value: "tomorrow", label: pausedLabel },
+      { value: "tomorrow", label: t(loc, "ui.settings.pauseTomorrow") },
       { value: "forever", label: t(loc, "ui.settings.pauseForever") },
     ];
-    const currentPause: PauseFor = snap?.paused
-      ? snap.paused.untilMs === null
+    const currentPause: PauseChoice = timedPause !== null
+      ? "until"
+      : snap?.paused
         ? "forever"
-        : "tomorrow"
-      : "off";
+        : "off";
 
     const goalSummary =
       settings.goal?.pureMl !== null && settings.goal?.pureMl !== undefined
@@ -550,14 +551,16 @@ export class SettingsView {
         label: t(loc, "ui.settings.pause"),
         options: pauseOptions,
         selected: currentPause,
-        onChange: (duration) =>
+        onChange: (duration) => {
+          if (duration === "until") return;
           this.runTask(async () => {
             const startGen = this.store.generation;
             const nextSnap = await call("pause", { duration });
             if (!this.isAlive()) return;
             this.store.applyMutationResult(nextSnap, startGen);
             this.errorCode = null;
-          }),
+          });
+        },
       }),
       createSelectRow({
         id: "set-snooze",

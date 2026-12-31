@@ -268,7 +268,7 @@ export class WidgetView {
         "check",
         t(locale, "ui.widget.tomorrow"),
         "widget-status",
-        t(locale, "ui.widget.goalMetAria"),
+        t(locale, nextMs !== null ? "ui.widget.goalMetAria" : "ui.widget.goalMetOnlyAria"),
       );
     } else if (hold === "asleep" && nextMs !== null) {
       const timeStr = formatTime(locale, nextMs);
@@ -336,13 +336,16 @@ export class WidgetView {
       this.announceOnce(`undone:${pureMl}`, t(locale, "ui.widget.undone"));
       ui.statusNotice = null;
     } else if (ui.statusNotice === "snoozed") {
-      this.announceOnce(`snoozed:${nextMs ?? 0}`, t(locale, "ui.widget.snoozed", { min: snapshot.snoozeMin }));
+      this.lastAnnouncedKey = "";
+      announce(t(locale, "ui.widget.snoozed", { min: snapshot.snoozeMin }));
       ui.statusNotice = null;
     } else if (ui.statusNotice === "paused") {
-      this.announceOnce(`paused:${paused?.untilMs ?? "forever"}`, t(locale, "ui.widget.pausedStatus"));
+      this.lastAnnouncedKey = "";
+      announce(t(locale, "ui.widget.pausedStatus"));
       ui.statusNotice = null;
     } else if (ui.statusNotice === "resumed") {
-      this.announceOnce(`resumed:${nextMs ?? 0}`, t(locale, "ui.widget.resumedStatus"));
+      this.lastAnnouncedKey = "";
+      announce(t(locale, "ui.widget.resumedStatus"));
       ui.statusNotice = null;
     }
 
@@ -758,11 +761,12 @@ export class WidgetView {
   }
 
   private renderMenuDrawer(snapshot: Snapshot, showQuick: boolean): void {
-    const { locale, quickMl, snoozeMin, mode, hold } = snapshot;
+    const { locale, quickMl, snoozeMin, mode, paused, nextMs, openNoticeId, nextBreak, openBreak } = snapshot;
     const { ui } = this.controller;
     const presets = secondaryVolumes(quickMl);
     if (showQuick) presets.unshift(quickMl);
-    const canPauseOrSnooze = mode === "active";
+    const canSnooze = mode === "active" && (nextMs !== null || openNoticeId !== null);
+    const canPause = mode === "active" || nextBreak !== null || openBreak !== null || paused !== null;
 
     const volGrid = el("div", { className: "volume-grid" });
     for (const ml of presets) {
@@ -796,7 +800,7 @@ export class WidgetView {
       }),
     );
 
-    const isPaused = hold === "paused";
+    const isPaused = paused !== null;
     const toolGrid = el("div", { className: "tool-grid" }, [
       el(
         "button",
@@ -806,7 +810,7 @@ export class WidgetView {
             type: "button",
             "data-focus-key": "snooze",
             "aria-label": t(locale, "ui.widget.snoozeAria", { min: snoozeMin }),
-            disabled: (!canPauseOrSnooze && !ui.pending) || undefined,
+            disabled: (!canSnooze && !ui.pending) || undefined,
             "aria-disabled": ui.pending ? "true" : undefined,
           },
           on: { click: () => void this.controller.snooze() },
@@ -820,7 +824,7 @@ export class WidgetView {
           attrs: {
             type: "button",
             "data-focus-key": "open-pause",
-            disabled: (!canPauseOrSnooze && !ui.pending) || undefined,
+            disabled: (!canPause && !ui.pending) || undefined,
             "aria-disabled": ui.pending ? "true" : undefined,
           },
           on: {

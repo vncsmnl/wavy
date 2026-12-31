@@ -149,4 +149,24 @@ describe("appearance", () => {
     expect(contrastFallback.tokens).toBe(contrast.tokens);
     expect(contrastFallback.at).toBeGreaterThan(css.indexOf("@media (prefers-contrast: more) {"));
   });
+
+  it("avoids light-dark() and keeps the pour drop token in dark and light palettes", () => {
+    expect(base).not.toContain("light-dark(");
+    expect(panel).not.toContain("light-dark(");
+    expect(widget).not.toContain("light-dark(");
+    expect(widget).toMatch(/\.pour\s*\{[^}]*color:\s*var\(--pour\);/);
+
+    const css = base.replace(/\r/g, "");
+    const darkRoot = css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {")));
+    expect(darkRoot).toContain("--pour: #70cfff;");
+    const lightHead = "@media (prefers-color-scheme: light) {\n  :root {\n";
+    const lightRoot = css.slice(css.indexOf(lightHead) + lightHead.length).split("}")[0]!;
+    expect(lightRoot).toContain("--pour: #12628e;");
+  });
+
+  it("keeps .reminder-try at least 32 px tall via .btn--link", () => {
+    expect(base).toMatch(/\.btn--link\s*\{[^}]*min-height:\s*2rem;/);
+    const tryBlock = panel.slice(panel.indexOf(".reminder-try {")).split("}")[0]!;
+    expect(tryBlock).not.toMatch(/min-height:/);
+  });
 });
