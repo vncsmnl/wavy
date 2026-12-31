@@ -21,6 +21,7 @@ const COMMANDS: &[&str] = &[
     "backup_now",
     "preview_import",
     "apply_import",
+    "discard_import",
     "erase_all",
     "open_panel",
     "resize_widget",

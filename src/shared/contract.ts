@@ -200,7 +200,7 @@ export interface ImportPreview {
 
 export type ErrorCode =
   | "invalidInput" | "notFound" | "healthBlocked" | "unsafeGoal" | "permissionDenied"
-  | "unsupported" | "storage" | "invalidBackup" | "newerSchema" | "cancelled" | "internal";
+  | "unsupported" | "storage" | "invalidBackup" | "exportTooLarge" | "newerSchema" | "cancelled" | "internal";
 
 /** Every command: argument object and result. A rejected call rejects with an ErrorCode string. */
 export interface Commands {
@@ -224,6 +224,7 @@ export interface Commands {
   export_data: [{ format: "json" | "csv" }, number];
   backup_now: [Record<string, never>, null];
   preview_import: [Record<string, never>, ImportPreview];
+  discard_import: [{ token: string }, null];
   apply_import: [{ token: string }, Snapshot];
   erase_all: [{ confirmed: true }, Snapshot];
   open_panel: [{ panel: Panel }, null];

@@ -71,6 +71,7 @@ pub fn run() {
             commands::backup_now,
             commands::preview_import,
             commands::apply_import,
+            commands::discard_import,
             commands::erase_all,
             commands::open_panel,
             commands::resize_widget,

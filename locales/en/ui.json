@@ -347,6 +347,7 @@
   "ui.error.permissionDenied": "Permission denied by the system.",
   "ui.error.unsupported": "Not supported on this system.",
   "ui.error.storage": "Could not save or read local data. Try again.",
+  "ui.error.exportTooLarge": "This diary is too big for a JSON file that Wavy can restore, so nothing was written. Use Back up now instead.",
   "ui.error.invalidBackup": "This backup file is invalid or damaged.",
   "ui.error.newerSchema": "This data was created by a newer version of Wavy. Update the app to open it.",
   "ui.error.internal": "Something unexpected happened. Try again.",

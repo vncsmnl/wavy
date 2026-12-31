@@ -25,7 +25,7 @@ use crate::storage::{EntryRow, Everything, Flags, NoticeRow};
 pub const BACKUP_PREFIX: &str = "wavy-";
 const FORMAT: &str = "wavy";
 const SCHEMA_VERSION: u32 = 4;
-const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
 /// Another computer's clock may be a little ahead of this one.
 const FUTURE_TOLERANCE_MS: Ms = 24 * 60 * 60 * 1000;
 
@@ -342,8 +342,18 @@ impl Envelope {
 
 // ---------------------------------------------------------------- export
 
-pub fn to_json(data: Everything, now: Timestamp) -> Result<Vec<u8>> {
-    serde_json::to_vec_pretty(&Envelope::new(data, now)).map_err(|_| ErrorCode::Internal)
+pub fn to_json(data: Everything, now: Timestamp, limit: u64) -> Result<Vec<u8>> {
+    let envelope = Envelope::new(data, now);
+    let pretty = serde_json::to_vec_pretty(&envelope).map_err(|_| ErrorCode::Internal)?;
+    if pretty.len() as u64 <= limit {
+        return Ok(pretty);
+    }
+    drop(pretty);
+    let compact = serde_json::to_vec(&envelope).map_err(|_| ErrorCode::Internal)?;
+    if compact.len() as u64 > limit {
+        return Err(ErrorCode::ExportTooLarge);
+    }
+    Ok(compact)
 }
 
 pub fn to_csv(entries: &[EntryRow]) -> Vec<u8> {

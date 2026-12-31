@@ -297,6 +297,51 @@ describe("Adding an entry in History", () => {
   });
 });
 
+describe("Import preview lifetime", () => {
+  it.each(["cancel", "back", "dispose", "late back", "late dispose", "retry"])(
+    "handles %s",
+    async (action) => {
+      const result = deferred<{ token: string; schemaVersion: number; entries: number }>();
+      mockCall.mockImplementation(async (name: CommandName) => {
+        if (name === "get_settings") return makeSettings();
+        if (name === "preview_import") return result.promise;
+        if (name === "apply_import") throw "storage";
+        return null;
+      });
+      const app = document.getElementById("app")!;
+      const { store } = makeStore(makeSnapshot());
+      await store.start();
+      const view = new SettingsView(app, store);
+      await view.mount();
+      const click = (text: string) =>
+        [...app.querySelectorAll("button")].find((b) => b.textContent?.includes(text))!.click();
+      click("Your data");
+      click("Restore from JSON");
+      const preview = { token: "test", schemaVersion: 3, entries: 2 };
+      if (!action.startsWith("late")) {
+        result.resolve(preview);
+        await flush();
+      }
+      if (action === "retry") {
+        click("Replace data");
+        await flush();
+        click("Replace data");
+        await flush();
+        expect(mockCall.mock.calls.filter(([name]) => name === "apply_import")).toHaveLength(2);
+        expect(mockCall).not.toHaveBeenCalledWith("discard_import", { token: "test" });
+        return;
+      }
+      if (action === "cancel") click("Cancel");
+      else if (action.endsWith("back")) app.querySelector<HTMLButtonElement>(".back-btn")!.click();
+      else view.dispose();
+      result.resolve(preview);
+      await flush();
+      expect(mockCall).toHaveBeenCalledWith("discard_import", { token: "test" });
+      expect(mockCall.mock.calls.filter(([name]) => name === "discard_import")).toHaveLength(1);
+    },
+  );
+});
+
 describe("Audit regressions — panel (Findings 1-7, 9)", () => {
   it("Finding 1: keeps an off goal off on a weight-only edit", async () => {
     const offSettings = makeSettings({ goal: null });

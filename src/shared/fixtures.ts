@@ -318,6 +318,7 @@ export const errors = [
   "unsupported",
   "storage",
   "invalidBackup",
+  "exportTooLarge",
   "newerSchema",
   "cancelled",
   "internal"

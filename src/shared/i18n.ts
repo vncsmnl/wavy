@@ -90,6 +90,7 @@ const KNOWN_ERROR_CODES = new Set<ErrorCode>([
   "unsupported",
   "storage",
   "invalidBackup",
+  "exportTooLarge",
   "newerSchema",
   "cancelled",
   "internal",

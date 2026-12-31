@@ -86,7 +86,7 @@ impl Engine {
             on_change,
             state: Mutex::new(state),
             outbox: Mutex::new(Outbox::default()),
-            pending_import: Mutex::new(None),
+            pending_import: Mutex::default(),
             waker: Mutex::new(None),
         })
     }
@@ -384,12 +384,27 @@ impl Engine {
 
     /// Returns how many entries were written.
     pub fn export(&self, format: ExportFormat, path: &Path) -> Result<u32> {
-        // One connection behind one lock: nothing can change between these reads.
-        let data = storage::read_all(self.state()?.conn()?)?;
-        let count = count(data.entries.len());
-        let bytes = match format {
-            ExportFormat::Json => backup::to_json(data, self.clock.now().timestamp())?,
-            ExportFormat::Csv => backup::to_csv(&data.entries),
+        self.export_with_limit(format, path, backup::MAX_IMPORT_BYTES)
+    }
+
+    pub(crate) fn export_with_limit(
+        &self,
+        format: ExportFormat,
+        path: &Path,
+        limit: u64,
+    ) -> Result<u32> {
+        let (count, bytes) = match format {
+            ExportFormat::Json => {
+                let data = storage::read_all(self.state()?.conn()?)?;
+                (
+                    count(data.entries.len()),
+                    backup::to_json(data, self.clock.now().timestamp(), limit)?,
+                )
+            }
+            ExportFormat::Csv => {
+                let entries = storage::entries(self.state()?.conn()?)?;
+                (count(entries.len()), backup::to_csv(&entries))
+            }
         };
         backup::write_file(path, &bytes)?;
         Ok(count)
@@ -397,24 +412,56 @@ impl Engine {
 
     /// Validates a JSON export and keeps it in memory under a token.
     pub fn preview_import(&self, path: &Path) -> Result<ImportPreview> {
-        let bytes = backup::read_file(path)?;
+        self.preview_with_reader(|| backup::read_file(path))
+    }
+
+    pub(crate) fn preview_with_reader(
+        &self,
+        read: impl FnOnce() -> Result<Vec<u8>>,
+    ) -> Result<ImportPreview> {
+        let generation = {
+            let mut imports = lock(&self.pending_import);
+            imports.generation += 1;
+            imports.generation
+        };
+        let bytes = read()?;
         let (schema_version, data) = backup::from_json(&bytes, &self.clock.now())?;
         let preview = ImportPreview {
             token: new_id(),
             schema_version,
             entries: count(data.entries.len()),
         };
-        *lock(&self.pending_import) = Some(PendingImport {
+        let mut imports = lock(&self.pending_import);
+        // An erase or a newer request may have overtaken the file read.
+        if imports.generation != generation {
+            return Err(ErrorCode::Cancelled);
+        }
+        imports.pending = Some(PendingImport {
             token: preview.token.clone(),
             data,
         });
         Ok(preview)
     }
 
+    pub fn discard_import(&self, token: &str) {
+        let mut imports = lock(&self.pending_import);
+        if imports.pending.as_ref().is_some_and(|p| p.token == token) {
+            imports.pending = None;
+        }
+    }
+
+    /// A closed panel cannot dismiss its preview or receive a late token.
+    pub fn close_import_panel(&self) {
+        let mut imports = lock(&self.pending_import);
+        imports.generation += 1;
+        imports.pending = None;
+    }
+
     /// Backs up, replaces everything in one transaction and pauses reminders.
     pub fn apply_import(&self, token: &str) -> Result<Snapshot> {
-        let mut pending = lock(&self.pending_import);
-        let import = pending
+        let mut imports = lock(&self.pending_import);
+        let import = imports
+            .pending
             .as_ref()
             .filter(|import| import.token == token)
             .ok_or(ErrorCode::NotFound)?;
@@ -449,16 +496,17 @@ impl Engine {
             )?
         };
         // Kept until here, so a failed import can be tried again.
-        *pending = None;
-        drop(pending);
+        imports.pending = None;
+        drop(imports);
         Ok(self.after(Caller::Operation, done).1)
     }
 
     /// Removes the database, side files and backups, then starts an empty database.
     pub fn erase_all(&self) -> Result<Snapshot> {
         // Held to the end, so no import prepared before the erase can be applied after it.
-        let mut pending = lock(&self.pending_import);
-        *pending = None;
+        let mut imports = lock(&self.pending_import);
+        imports.generation += 1;
+        imports.pending = None;
         let (done, removed) = {
             let mut state = self.state()?;
             let open = storage::open_notice(state.conn()?)?;
@@ -487,7 +535,7 @@ impl Engine {
             done.dismissed.append(&mut breaks);
             (done, removed)
         };
-        drop(pending);
+        drop(imports);
         let (_, snapshot) = self.after(Caller::Operation, done);
         removed.map(|()| snapshot)
     }

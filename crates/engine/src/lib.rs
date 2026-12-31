@@ -122,7 +122,7 @@ pub struct Engine {
     on_change: OnChange,
     state: Mutex<State>,
     outbox: Mutex<Outbox>,
-    pending_import: Mutex<Option<PendingImport>>,
+    pending_import: Mutex<Imports>,
     waker: Mutex<Option<Sender<()>>>,
 }
 
@@ -143,6 +143,12 @@ struct Outbox {
     newest: u64,
     waiting: Option<Snapshot>,
     delivering: bool,
+}
+
+#[derive(Default)]
+struct Imports {
+    generation: u64,
+    pending: Option<PendingImport>,
 }
 
 struct PendingImport {
