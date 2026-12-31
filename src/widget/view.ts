@@ -50,6 +50,10 @@ export class WidgetView {
   private customValidationError: string | null = null;
   private lastDrawer: DrawerMode = "closed";
   private lastCustomKey = "";
+  private lastSnapshot: Snapshot | null = null;
+  private pendingGoalArrival = false;
+  private lastLogId: string | undefined;
+  private waterMotion: Animation | undefined;
 
   constructor(container: HTMLElement, controller: WidgetController) {
     this.controller = controller;
@@ -98,6 +102,11 @@ export class WidgetView {
   }
 
   renderLoading(): void {
+    this.lastSnapshot = null;
+    this.pendingGoalArrival = false;
+    this.lastDrawer = "closed";
+    delete this.drawerEl.dataset.entrance;
+    this.waterMotion?.cancel();
     this.waterEl.hidden = true;
     this.drawerEl.hidden = true;
     clear(this.contentEl);
@@ -108,6 +117,11 @@ export class WidgetView {
 
   renderStartupError(locale: Locale, code: ErrorCode, onRetry: () => void): void {
     document.documentElement.lang = locale;
+    this.lastSnapshot = null;
+    this.pendingGoalArrival = false;
+    this.lastDrawer = "closed";
+    delete this.drawerEl.dataset.entrance;
+    this.waterMotion?.cancel();
     this.waterEl.hidden = true;
     this.drawerEl.hidden = true;
     const message = errorText(locale, code) ?? t(locale, "ui.error.internal");
@@ -147,17 +161,28 @@ export class WidgetView {
     const showWater = mode === "active" && goalMl !== null && goalMl > 0;
     const ratio = showWater ? Math.min(1, Math.max(0, pureMl / goalMl)) : 0;
 
-    if (showWater && ratio > 0) {
-      this.waterEl.hidden = false;
-      this.waterEl.classList.toggle("water--paused", hold === "paused");
-      this.waterLevelEl.style.setProperty(
-        "--water-offset",
-        ratio >= 1 ? "-24px" : `calc(${(1 - ratio) * 100}% - 10px)`,
-      );
-    } else {
-      this.waterEl.hidden = true;
-      this.waterLevelEl.style.removeProperty("--water-offset");
-    }
+    const previous = this.lastSnapshot;
+    const sameDay = previous?.day === snapshot.day;
+    const grew = sameDay && pureMl > previous.pureMl;
+    const reachedGoal = sameDay && hold === "goalMet" && previous.hold !== "goalMet";
+    if (!sameDay || hold !== "goalMet") this.pendingGoalArrival = false;
+    if (reachedGoal) this.pendingGoalArrival = true;
+    const logId = ui.justLogged?.id;
+    const logged = previous !== null && logId !== undefined && logId !== this.lastLogId;
+    this.lastSnapshot = snapshot;
+    this.lastLogId = logId;
+
+    // Keep the water offscreen at zero so the first pour and an undo to zero can travel.
+    const offset = ratio === 0 ? "calc(100% + 4px)"
+      : ratio >= 1 ? "-24px"
+      : `calc(${(1 - ratio) * 100}% - 10px)`;
+    const oldOffset = this.waterLevelEl.style.getPropertyValue("--water-offset");
+    const waterChanged = oldOffset !== offset || this.waterEl.hidden === showWater || reachedGoal;
+    const canMove = waterChanged && showWater && !this.waterEl.hidden && sameDay &&
+      (pureMl !== previous.pureMl || reachedGoal) &&
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches &&
+      typeof this.waterLevelEl.animate === "function";
+    const from = canMove ? getComputedStyle(this.waterLevelEl).transform : "";
 
     // Progressbar lives on a non-interactive sibling so buttons never nest inside it.
     if (showWater) {
@@ -376,28 +401,103 @@ export class WidgetView {
       );
     }
 
-    clear(this.contentEl);
-    this.contentEl.append(
-      el("div", { className: "widget-top" }, [
-        el("h1", { className: "widget-amount", text: formatNumber(locale, pureMl) }),
-        statusNode,
-      ]),
-      el("p", { className: "widget-sub", text: subText }),
-      el("div", { className: "widget-spacer" }),
-      el("div", { className: "widget-bottom" }, [
-        el("p", {
-          className: "widget-msg",
-          text: messageText,
-          attrs: actionErrorText ? { role: "alert" } : undefined,
-        }),
-        el("div", { className: "widget-actions" }, actions),
-      ]),
-    );
+    if (!previous) {
+      this.contentEl.replaceChildren(
+        el("div", { className: "widget-top" }),
+        el("p", { className: "widget-sub" }),
+        el("div", { className: "widget-spacer" }),
+        el("div", { className: "widget-bottom" }, [
+          el("p", { className: "widget-msg" }),
+          el("div", { className: "widget-actions" }),
+        ]),
+      );
+    }
+
+    const top = this.contentEl.querySelector<HTMLElement>(".widget-top")!;
+    const amountText = formatNumber(locale, pureMl);
+    const oldAmount = top.querySelector(".widget-amount");
+    if (oldAmount?.textContent !== amountText || grew) {
+      const amount = el("h1", {
+        className: grew ? "widget-amount widget-amount--pop" : "widget-amount",
+        text: amountText,
+      });
+      if (oldAmount) oldAmount.replaceWith(amount);
+      else top.prepend(amount);
+    }
+    const oldStatus = top.querySelector<HTMLElement>(".widget-status");
+    const showGoalArrival = this.pendingGoalArrival && statusNode !== null &&
+      hold === "goalMet" && !ui.failedEntry && !actionErrorText;
+    if (!statusNode) oldStatus?.remove();
+    else if (oldStatus?.innerHTML !== statusNode.innerHTML ||
+             oldStatus.className !== statusNode.className || showGoalArrival) {
+      if (showGoalArrival) {
+        this.pendingGoalArrival = false;
+        statusNode.dataset.arrival = "";
+      }
+      if (oldStatus) oldStatus.replaceWith(statusNode);
+      else top.append(statusNode);
+    }
+    this.contentEl.querySelector(".widget-sub")!.textContent = subText;
+    const message = this.contentEl.querySelector<HTMLElement>(".widget-msg")!;
+    if (message.textContent !== messageText || logged) {
+      const line = el("p", {
+        className: logged ? "widget-msg widget-msg--logged" : "widget-msg",
+        text: messageText,
+        attrs: actionErrorText ? { role: "alert" } : undefined,
+      });
+      message.replaceWith(line);
+    } else if (actionErrorText) {
+      message.setAttribute("role", "alert");
+    } else {
+      message.removeAttribute("role");
+    }
+    this.contentEl.querySelector(".widget-actions")!.replaceChildren(...actions);
+
+    if (waterChanged) {
+      this.waterMotion?.cancel();
+      this.waterMotion = undefined;
+      this.waterEl.hidden = !showWater;
+      this.waterLevelEl.style.setProperty("--water-offset", offset);
+      this.waterLevelEl.toggleAttribute("data-filled", ratio > 0);
+      if (canMove) {
+        const style = getComputedStyle(this.waterLevelEl);
+        const to = style.transform;
+        if (from !== to || reachedGoal) {
+          const swell = reachedGoal ? 13 : 4;
+          const peak = `clamp(var(--water-min), calc(${offset} - ${swell}px), var(--water-max))`;
+          const easeOut = style.getPropertyValue("--ease-out").trim() || "linear";
+          this.waterMotion = grew || reachedGoal
+            ? this.waterLevelEl.animate(
+                [
+                  { transform: from, easing: easeOut },
+                  { transform: `translateY(${peak})`, offset: 0.68, easing: easeOut },
+                  { transform: to },
+                ],
+                580,
+              )
+            : this.waterLevelEl.animate(
+                [{ transform: from }, { transform: to }],
+                { duration: 240, easing: easeOut },
+              );
+        }
+      }
+    }
+    this.waterEl.classList.toggle("water--paused", hold === "paused");
 
     // Drawer.
     this.drawerEl.id = "widget-drawer";
     const drawerChanged = prevDrawer !== ui.drawer;
     this.lastDrawer = ui.drawer;
+    if (drawerChanged) {
+      delete this.drawerEl.dataset.entrance;
+      if (previous && ui.drawer !== "closed") {
+        // A rapid switch can reuse the same keyframes on this persistent container.
+        void this.drawerEl.offsetWidth;
+        this.drawerEl.dataset.entrance = ui.drawer === "menu" && prevDrawer !== "closed"
+          ? "back"
+          : "forward";
+      }
+    }
 
     const restoreActionFocus = () => {
       restoreFocus(this.root, savedFocus);

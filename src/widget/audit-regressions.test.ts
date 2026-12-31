@@ -288,3 +288,135 @@ describe("Keyboard accessibility — widget", () => {
     expect(document.activeElement?.textContent).toContain("250");
   });
 });
+it("animates only same-day water growth and preserves the pop on an identical snapshot", () => {
+  const app = document.getElementById("app")!;
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(),
+    deleteEntry: vi.fn(),
+    snooze: vi.fn(),
+    pause: vi.fn(),
+    openPanel: vi.fn(),
+    closeWindow: vi.fn(),
+    startDragging: vi.fn(),
+  });
+  const view = new WidgetView(app, controller);
+  const level = app.querySelector<HTMLElement>(".water-level")!;
+  const animate = vi.fn((_frames: Keyframe[], _timing: number | KeyframeAnimationOptions) => ({ cancel: vi.fn() }));
+  Object.defineProperty(level, "animate", { value: animate });
+  // jsdom does not load the widget stylesheet in these view tests.
+  level.style.transform = "translateY(var(--water-offset))";
+
+  view.render(makeSnapshot({ pureMl: 0 }));
+  expect(animate).not.toHaveBeenCalled();
+  const logged = makeSnapshot({ pureMl: 250 });
+  controller.ui.justLogged = { id: "first", ml: 250 };
+  view.render(logged);
+  const amount = app.querySelector(".widget-amount--pop");
+  const message = app.querySelector(".widget-msg--logged");
+  expect(amount).not.toBeNull();
+  expect(message).not.toBeNull();
+  expect(animate).toHaveBeenCalledTimes(1);
+  expect(animate.mock.calls[0]).toHaveLength(2);
+
+  view.render({ ...logged });
+  view.render({ ...logged, ignored: 1 });
+  expect(app.querySelector(".widget-amount")).toBe(amount);
+  expect(app.querySelector(".widget-msg")).toBe(message);
+  expect(animate).toHaveBeenCalledTimes(1);
+
+  controller.ui.justLogged = null;
+  level.style.setProperty("--dur-move", ".24s");
+  view.render(makeSnapshot({ pureMl: 0 }));
+  expect(app.querySelector(".widget-amount--pop")).toBeNull();
+  expect(app.querySelector(".widget-msg--logged")).toBeNull();
+  expect(animate).toHaveBeenCalledTimes(2);
+
+  view.render(makeSnapshot({ day: "2026-12-31", pureMl: 250, locale: "pt-BR" }));
+  expect(app.querySelector(".widget-amount--pop")).toBeNull();
+  expect(animate).toHaveBeenCalledTimes(2);
+  expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 240 });
+
+  level.style.setProperty("--dur-move", "240ms");
+  view.render(makeSnapshot({ day: "2026-12-31", pureMl: 0 }));
+  expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 240 });
+});
+
+it("keeps the approved resting levels from empty to full", () => {
+  const app = document.getElementById("app")!;
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(),
+    deleteEntry: vi.fn(),
+    snooze: vi.fn(),
+    pause: vi.fn(),
+    openPanel: vi.fn(),
+    closeWindow: vi.fn(),
+    startDragging: vi.fn(),
+  });
+  const view = new WidgetView(app, controller);
+  const level = app.querySelector<HTMLElement>(".water-level")!;
+
+  for (const [pureMl, offset] of [
+    [0, "calc(100% + 4px)"],
+    [250, "calc(87.5% - 10px)"],
+    [1000, "calc(50% - 10px)"],
+    [2000, "-24px"],
+    [0, "calc(100% + 4px)"],
+  ] as const) {
+    view.render(makeSnapshot({ pureMl }));
+    expect(level.style.getPropertyValue("--water-offset")).toBe(offset);
+    expect(level.hasAttribute("data-filled")).toBe(pureMl > 0);
+  }
+});
+
+it("only celebrates a new goal status and animates drawer navigation in either direction", () => {
+  const app = document.getElementById("app")!;
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(),
+    deleteEntry: vi.fn(),
+    snooze: vi.fn(),
+    pause: vi.fn(),
+    openPanel: vi.fn(),
+    closeWindow: vi.fn(),
+    startDragging: vi.fn(),
+  });
+  const view = new WidgetView(app, controller);
+  const atGoal = makeSnapshot({ hold: "goalMet", pureMl: 2000 });
+  view.render(atGoal);
+  expect(app.querySelector("[data-arrival]")).toBeNull();
+
+  view.render(makeSnapshot());
+  // A snapshot may arrive before a successful retry clears the prior error.
+  controller.ui.failedEntry = { id: "retry", kind: "water", ml: 1000, label: null, occurredMs: null };
+  view.render(atGoal);
+  expect(app.querySelector("[data-arrival]")).toBeNull();
+  controller.ui.failedEntry = null;
+  view.render({ ...atGoal });
+  const check = app.querySelector("[data-arrival]");
+  expect(check).not.toBeNull();
+  view.render({ ...atGoal });
+  expect(app.querySelector("[data-arrival]")).toBe(check);
+  view.render({ ...atGoal, locale: "pt-BR" });
+  expect(app.querySelector("[data-arrival]")).toBeNull();
+
+  const drawer = app.querySelector<HTMLElement>(".widget-drawer")!;
+  controller.setDrawer("menu");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBe("forward");
+  controller.setDrawer("custom");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBe("forward");
+  const input = drawer.querySelector("input");
+  view.render({ ...atGoal });
+  expect(drawer.querySelector("input")).toBe(input);
+
+  controller.setDrawer("menu");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBe("back");
+  controller.setDrawer("pause");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBe("forward");
+  controller.setDrawer("closed");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBeUndefined();
+  expect(drawer.hidden).toBe(true);
+});
