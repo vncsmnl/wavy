@@ -36,7 +36,7 @@
 
   <img width="380" src="docs/images/history.png" alt="The history: seven days as filling glasses, and today's drinks">
 
-- **Take short breaks, if you want them.** Turn on reminders to rest your eyes, change position or move a little. Each one is off until you choose it, and can send a notification or just show a dot on the icon.
+- **Take short breaks, if you want them.** Turn on reminders to rest your eyes, stretch or move a little. Each one is off until you choose it, and can send a notification or just wake up the dot on the icon: it drips, looks around, stretches or rolls.
 - **Work without constant pinging.** Break reminders wait for a pause in your typing. If you step away, that counts as a break. Water and breaks together send at most two notifications in an hour, plus any water reminder you snoozed.
 - **Light or dark.** Wavy follows your computer, or you choose in Settings.
 - **Get a goal that makes sense.** Answer a few short questions for a suggestion, or set your own goal.

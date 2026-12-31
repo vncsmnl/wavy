@@ -4,6 +4,14 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Added
+
+- The dot on the tray icon acts out each reminder. It drips for water, looks around and blinks for your eyes, stretches, or rolls on the wave to get you moving. It moves for about ten seconds, then holds still until you answer. It does not move when your system reduces motion.
+
+### Changed
+
+- The reminder to change position is now a reminder to stretch. Your choice and interval stay as they were.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
