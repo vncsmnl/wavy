@@ -49,9 +49,10 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | Normal | Next reminder | + quick volume | Water height = pure water ÷ goal |
 | Reminders unanswered | Next reminder, orange | + quick volume | Text also changes; colour is never the only signal |
 | Just logged | Next reminder | Undo, for 10 s | Then returns to normal |
-| Goal met | Check, "Tomorrow" | More | Water stops at 100%. No praise for drinking beyond it |
+| Goal met | Check, "Tomorrow", or the day when it is later | More | Water stops at 100%. No praise for drinking beyond it |
 | Paused | "Paused" | Resume | Water turns gray |
 | Asleep | Wake time | More | Logging still works |
+| Day off | Day and time of the next reminder | + quick volume | Weekend with reminders off |
 | No goal | Empty | Set goal | Amount only, no reminders |
 | Passive (health) | Empty | + quick volume | Amount only: no fill, percent, streak or reminders |
 | Break waiting | Unchanged | Done, or a 20 s countdown for the eyes | Snooze stays beside it. A water notification waiting for an answer comes first |
@@ -80,12 +81,13 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | F17 | Break reminders for eyes, stretching and movement. Each is off by default and has its own interval | 6 |
 | F18 | Every goal, water included, can be off, quiet or notify | 6 |
 | F19 | Few interruptions: wait for a pause in typing, count time away as a break, combine breaks, send at most two notifications an hour, and slow down when breaks are ignored | 6 |
+| F20 | Weekends with the same hours as weekdays, their own hours, or no reminders. Set in Settings, not in onboarding | 6 |
 
 A basic "delete everything" ships with Phase 1, because the app stores personal data from its first build.
 
 ## Defaults
 
-Wake 07:00, sleep 23:00, every day. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Break reminders: off, with 30 min for eyes, 45 min for stretching and 60 min for movement once turned on, and no sound. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
+Wake 07:00, sleep 23:00, every day. The weekend can have its own hours or no reminders. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Break reminders: off, with 30 min for eyes, 45 min for stretching and 60 min for movement once turned on, and no sound. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
 
 Snooze choices are 10, 15, 20 and 30 min. The 10-minute floor matches the cooldown.
 

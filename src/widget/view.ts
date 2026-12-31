@@ -9,7 +9,7 @@ import {
 } from "../shared/dom";
 import { createUnitField } from "../shared/fields";
 import { createIcon, type IconName } from "../shared/icons";
-import { errorText, formatNumber, formatTime, msg, t } from "../shared/i18n";
+import { errorText, formatNumber, formatWhen, msg, t, tWhen } from "../shared/i18n";
 import { Swell } from "./swell";
 import { secondaryVolumes, type DrawerMode, type WidgetController } from "./state";
 
@@ -264,33 +264,38 @@ export class WidgetView {
         t(locale, "ui.widget.paused"),
       );
     } else if (hold === "goalMet") {
+      // A silent weekend may come first. A time alone means the next one is tomorrow.
+      const when = nextMs === null ? "" : formatWhen(locale, nextMs, snapshot);
       statusNode = this.buildStatus(
         "check",
-        t(locale, "ui.widget.tomorrow"),
+        when.includes(" ") ? when : t(locale, "ui.widget.tomorrow"),
         "widget-status",
-        t(locale, "ui.widget.goalMetAria"),
+        nextMs === null
+          ? t(locale, "ui.widget.goalMetAria")
+          : tWhen(locale, "ui.widget.goalMetAria", nextMs, snapshot),
       );
-    } else if (hold === "asleep" && nextMs !== null) {
-      const timeStr = formatTime(locale, nextMs);
+    } else if ((hold === "asleep" || hold === "dayOff") && nextMs !== null) {
       statusNode = this.buildStatus(
         "clock",
-        timeStr,
+        formatWhen(locale, nextMs, snapshot),
         "widget-status",
-        t(locale, "ui.widget.asleepAria", { time: timeStr }),
+        tWhen(locale, `ui.widget.${hold}Aria`, nextMs, snapshot),
       );
     } else if (!openBreak && snapshot.waterDueNow) {
       const label = t(locale, "ui.widget.waterDue");
       statusNode = this.buildStatus("clock", label, `widget-status${scrimClass}`, label);
     } else if (mode === "active" && nextMs !== null) {
-      const timeStr = formatTime(locale, nextMs);
       const isIgnored = ignored > 0;
       statusNode = this.buildStatus(
         "clock",
-        timeStr,
+        formatWhen(locale, nextMs, snapshot),
         isIgnored ? `widget-status widget-status--ignored${scrimClass}` : "widget-status",
-        t(locale, isIgnored ? "ui.widget.ignoredStatusLabel" : "ui.widget.nextReminderAria", {
-          time: timeStr,
-        }),
+        tWhen(
+          locale,
+          isIgnored ? "ui.widget.ignoredStatusLabel" : "ui.widget.nextReminderAria",
+          nextMs,
+          snapshot,
+        ),
       );
     }
 
@@ -318,7 +323,7 @@ export class WidgetView {
     } else if (hold === "paused") {
       messageText =
         paused && paused.untilMs !== null
-          ? t(locale, "ui.widget.pausedUntil", { time: formatTime(locale, paused.untilMs) })
+          ? tWhen(locale, "ui.widget.pausedUntil", paused.untilMs, snapshot)
           : t(locale, "ui.widget.pausedForever");
     }
 

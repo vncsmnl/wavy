@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use rusqlite_migration::M;
 use serde_json::{Value, json};
-use wavy_core::{Language, Mode, PauseFor, Preferences, Theme};
+use wavy_core::{Language, Mode, PauseFor, Preferences, Theme, Weekend};
 
 use super::*;
 use crate::{ExportFormat, storage};
@@ -143,7 +143,8 @@ fn migrating_backs_up_first_and_a_failure_changes_nothing() {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "ALTER TABLE preferences DROP COLUMN breaks;
+                "ALTER TABLE preferences DROP COLUMN weekend;
+             ALTER TABLE preferences DROP COLUMN breaks;
              ALTER TABLE preferences DROP COLUMN water_alert;
              ALTER TABLE preferences DROP COLUMN break_sound;
              PRAGMA user_version = 2;",
@@ -282,7 +283,7 @@ fn a_bad_file_is_refused_before_anything_changes() {
     for content in &bad {
         assert_eq!(import(&rig, content), Err(ErrorCode::InvalidBackup));
     }
-    let newer = changed("/schemaVersion", json!(4));
+    let newer = changed("/schemaVersion", json!(5));
     assert_eq!(import(&rig, &newer), Err(ErrorCode::NewerSchema));
     assert_eq!(export(&rig, "after.json"), good);
     assert!(backups(&rig).is_empty());
@@ -562,7 +563,7 @@ fn the_chosen_appearance_survives_a_round_trip() {
         Theme::Light
     );
     let saved = export(&rig, "light.json");
-    assert_eq!(saved["schemaVersion"], 3);
+    assert_eq!(saved["schemaVersion"], 4);
     let other = Rig::empty(rig.clock.now());
     assert_eq!(import(&other, &saved).unwrap().theme, Theme::Light);
     assert_eq!(other.restart().snapshot().theme, Theme::Light);
@@ -578,7 +579,8 @@ fn version_two_migrates_with_data_and_breaks_off() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "ALTER TABLE preferences DROP COLUMN breaks;
+            "ALTER TABLE preferences DROP COLUMN weekend;
+         ALTER TABLE preferences DROP COLUMN breaks;
          ALTER TABLE preferences DROP COLUMN water_alert;
          ALTER TABLE preferences DROP COLUMN break_sound;
          PRAGMA user_version = 2;",
@@ -588,7 +590,7 @@ fn version_two_migrates_with_data_and_breaks_off() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
     assert_eq!(storage::entries(&conn).unwrap().len(), 2);
     let (preferences, _) = storage::preferences(&conn).unwrap();
     assert_eq!(preferences.breaks, wavy_core::BreakPreferences::default());
@@ -597,17 +599,17 @@ fn version_two_migrates_with_data_and_breaks_off() {
 }
 
 #[test]
-fn version_two_backup_restores_with_defaults_and_exports_schema_three() {
+fn version_two_backup_restores_with_defaults_and_exports_schema_four() {
     let rig = lived_in();
     let mut file = export(&rig, "new.json");
     file["schemaVersion"] = json!(2);
-    for field in ["breaks", "waterAlert", "breakSound"] {
+    for field in ["breaks", "waterAlert", "breakSound", "weekend"] {
         file["preferences"].as_object_mut().unwrap().remove(field);
     }
     let other = Rig::empty(rig.clock.now());
     import(&other, &file).unwrap();
     let saved = export(&other, "again.json");
-    assert_eq!(saved["schemaVersion"], 3);
+    assert_eq!(saved["schemaVersion"], 4);
     assert_eq!(saved["entries"], file["entries"]);
     assert_eq!(
         saved["preferences"]["breaks"],
@@ -663,4 +665,81 @@ fn an_export_can_be_restored_after_the_clock_was_moved_back() {
     assert_eq!(rig.snapshot().goal_ml, Some(2000), "the last choice wins");
     let content = export(&rig, "own.json");
     import(&rig, &content).unwrap();
+}
+
+#[test]
+fn a_schema_3_database_keeps_its_hours_every_day() {
+    let dir = TempDir::new().unwrap();
+    let (path, folder) = (dir.path().join("wavy.db"), dir.path().join("backups"));
+    let old = storage::open(&path, &folder, &storage::MIGRATIONS[..3]).unwrap();
+    old.execute_batch("UPDATE preferences SET wake_min = 480, sleep_min = 60, onboarded = 1")
+        .unwrap();
+    drop(old);
+
+    let conn = storage::open(&path, &folder, storage::MIGRATIONS).unwrap();
+    let version: u32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "backed up first");
+    let (preferences, flags) = storage::preferences(&conn).unwrap();
+    assert_eq!(preferences, hours(480, 60));
+    assert!(flags.onboarded);
+}
+
+#[test]
+fn backups_before_schema_4_keep_the_same_hours_every_day() {
+    let rig = lived_in();
+    let file = export(&rig, "new.json");
+    for version in 1..=3 {
+        for weekend in [None, Some(json!({"mode": "off"}))] {
+            let mut old = file.clone();
+            old["schemaVersion"] = json!(version);
+            let preferences = old["preferences"].as_object_mut().unwrap();
+            preferences.remove("weekend");
+            preferences.extend(weekend.map(|value| ("weekend".to_owned(), value)));
+            let other = Rig::empty(rig.clock.now());
+            import(&other, &old).unwrap();
+            let restored = other.engine.settings().unwrap().preferences;
+            assert_eq!(restored.weekend, Weekend::Same);
+        }
+    }
+}
+
+#[test]
+fn a_schema_4_backup_states_the_weekend_and_checks_it() {
+    let rig = lived_in();
+    let own = Weekend::Own {
+        wake_min: 600,
+        sleep_min: 60,
+    };
+    for weekend in [own, Weekend::Off] {
+        let preferences = Preferences {
+            weekend,
+            ..rig.engine.settings().unwrap().preferences
+        };
+        rig.engine.save_preferences(preferences.clone()).unwrap();
+        let other = Rig::empty(rig.clock.now());
+        import(&other, &export(&rig, "weekend.json")).unwrap();
+        assert_eq!(other.engine.settings().unwrap().preferences, preferences);
+    }
+    let good = export(&rig, "good.json");
+    let mut missing = good.clone();
+    missing["preferences"]
+        .as_object_mut()
+        .unwrap()
+        .remove("weekend");
+    assert_eq!(import(&rig, &missing), Err(ErrorCode::InvalidBackup));
+    for weekend in [
+        json!({"mode": "never"}),
+        json!({"mode": "own", "wakeMin": 600}),
+        json!({"mode": "own", "wakeMin": 600, "sleepMin": 660}),
+        json!({"mode": "own", "wakeMin": 600, "sleepMin": 900, "extra": 1}),
+        // 1800 ml in two hours is unsafe, even if weekdays are long.
+        json!({"mode": "own", "wakeMin": 600, "sleepMin": 720}),
+    ] {
+        let mut bad = good.clone();
+        bad["preferences"]["weekend"] = weekend;
+        assert_eq!(import(&rig, &bad), Err(ErrorCode::InvalidBackup));
+    }
 }

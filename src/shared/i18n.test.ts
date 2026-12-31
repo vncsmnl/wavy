@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import enUi from "../../locales/en/ui.json";
 import ptBrUi from "../../locales/pt-BR/ui.json";
 import type { ErrorCode } from "./contract";
-import { errorText, formatMinutes, formatNumber, formatTime, plural, readTyped } from "./i18n";
+import { errorText, formatMinutes, formatNumber, formatTime, formatWhen, plural, readTyped, tWhen } from "./i18n";
 
 function extractParams(text: string): string[] {
   return [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).sort();
@@ -74,5 +74,19 @@ describe("i18n", () => {
       ["24:00", null], ["12:60", null], ["7:3", null], ["7 PM", null], ["", null],
     ];
     for (const [value, time] of typed) expect(readTyped(value), value).toBe(time);
+  });
+
+  it("names the day of a time that is not today or tomorrow", () => {
+    const monday = new Date(2027, 0, 4, 8, 0).getTime();
+    const friday = { day: "2027-01-01", hold: null } as const;
+    const sunday = { day: "2027-01-03", hold: null } as const;
+    expect(formatWhen("en", monday, friday)).toBe("Mon 08:00");
+    expect(formatWhen("pt-BR", monday, friday)).toBe("Seg 08:00");
+    expect(formatWhen("en", monday, sunday)).toBe("08:00");
+    // On a day off, tomorrow at 08:00 may be more than 24 hours away.
+    expect(formatWhen("en", monday, { ...sunday, hold: "dayOff" })).toBe("Mon 08:00");
+    expect(tWhen("en", "ui.widget.nextReminderAria", monday, sunday)).toBe("Next reminder at 08:00");
+    expect(tWhen("en", "ui.widget.nextReminderAria", monday, friday)).toBe("Next reminder on Monday at 08:00");
+    expect(tWhen("pt-BR", "ui.widget.pausedUntil", monday, friday)).toBe("Silêncio até seg, 08:00.");
   });
 });

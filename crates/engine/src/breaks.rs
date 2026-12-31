@@ -342,7 +342,12 @@ impl Work<'_> {
             }
             if next < now + HOUR
                 && let Some((_, goal_ml)) = self.reminder_goal()?
-                && next + i64::from(schedule::interval_min(preferences, goal_ml)) * MINUTE_MS
+                && next
+                    + i64::from(schedule::interval_at(
+                        &self.zoned(next)?,
+                        preferences,
+                        goal_ml,
+                    )) * MINUTE_MS
                     < now + HOUR
             {
                 return Ok(false);

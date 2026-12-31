@@ -17,7 +17,7 @@ Status: approved on 2026-12-30. SQLite through `rusqlite` 0.43 (`bundled`, `back
 | Table | Columns |
 |---|---|
 | `profile` (one row) | `id=1`, `age?`, `sex?` m/f, `weight_g?`, `height_mm?`, `activity` low/moderate/high/unknown, `heat` moderate/hot/cold/unknown, `screening?` yes/no/unsure (null = not asked yet), `professional_ml?`, `reviewed_ms` |
-| `preferences` (one row) | `id=1`, `wake_min`, `sleep_min`, `quick_ml`, `snooze_min` 10–30, `initial_level` 1–4, `sound`, `language` system/pt-BR/en, `theme` system/light/dark, `paused_until_ms?`, `paused_forever`, `onboarded` |
+| `preferences` (one row) | `id=1`, `wake_min`, `sleep_min`, `weekend?` JSON (null = same as weekdays), `quick_ml`, `snooze_min` 10–30, `initial_level` 1–4, `sound`, `language` system/pt-BR/en, `theme` system/light/dark, `paused_until_ms?`, `paused_forever`, `onboarded` |
 | `goal` | `id`, `effective_day`, `method` manual/efsa2010-v1/off, `pure_ml?`, `total_ml?`, `food_ml?`, `drinks_ml?`, `created_ms` |
 | `entry` | `id`, `kind` water/other, `label?`, `ml` > 0, `occurred_ms`, `zone`, `offset_min`, `day`, `live`, `created_ms`, `updated_ms` |
 | `notice` | `id`, `slot` unique, `kind` normal/snooze/test, `goal_id?` → goal, `day`, `level`, `message_id`, `status` reserved/accepted/failed/unknown, `response?` logged/snoozed/ignored/cancelled, `attempted_ms`, `deadline_ms?`, `resolved_ms?` |
@@ -45,7 +45,7 @@ Constraints between columns:
 ## Rules
 
 - Goal for a day: the latest row with `effective_day` ≤ that day. A new goal applies to the whole current day.
-- A day counts as met when pure water ≥ its goal. Days with no goal do not count and do not break a streak. Today breaks a streak only after it ends.
+- A day counts as met when pure water ≥ its goal. Days with no goal do not count and do not break a streak. Neither do Saturdays and Sundays below the goal with weekend reminders off, by the setting in force now. Today breaks a streak only after it ends.
 - The weekly average uses the last seven finished days since tracking started, with days without entries as 0 ml **logged**.
 - Editing or deleting an entry changes history and streaks. Entries in the future are rejected.
 
@@ -63,13 +63,14 @@ Numbered SQL files, embedded, forward only, each in one transaction. Wavy backs 
 - **JSON:** complete, readable, versioned.
 
 ```json
-{"format":"wavy","schemaVersion":3,"exportedAt":"2026-12-30T12:00:00Z",
+{"format":"wavy","schemaVersion":4,"exportedAt":"2026-12-30T12:00:00Z",
  "profile":null,"preferences":null,"goals":[],"entries":[],"notices":[]}
 ```
 
 - **CSV:** entries only. `id,day,occurred_at,zone,kind,label,ml`, UTF-8, ISO 8601, cells that start with `=`, `+`, `-` or `@` escaped.
 - **Import** replaces, it does not merge. Validate size, version, ranges and references first, show a count, confirm, back up the current data, then write in one transaction. Reminders come back paused. A failure leaves the old data untouched.
 - Older schema versions are upgraded in memory with tests. Newer ones are refused.
+- Schema 4 adds `weekend` to the preferences, and requires it when they are present. Older files import with the same hours every day. Migration 004 adds the column, and nothing changes for existing users.
 - Schema 3 adds break settings, a separate break sound setting and the water alert mode. They are required when preferences are present. Schema 1 and 2 restore with all breaks off, break sound off and water notifications on. Migration 003 adds these settings to the preferences row. Break clocks, notices and backoff are kept in memory.
 - Schema 2 added `theme` to the preferences, and requires it when they are present. A schema 1 file imports with `system`.
 

@@ -5,6 +5,7 @@ mod data;
 mod reminders;
 mod rules;
 mod threads;
+mod weekend;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

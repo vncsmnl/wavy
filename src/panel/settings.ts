@@ -11,6 +11,7 @@ import type {
   PauseFor,
   Preferences,
   Profile,
+  Weekend,
 } from "../shared/contract";
 import {
   announce,
@@ -26,6 +27,7 @@ import {
   createDeductionDraft,
   createDeductionRows,
   createSelectRow,
+  createTimeRangeFields,
   createTimeRangeRows,
   createUnitField,
   parseDeduction,
@@ -42,11 +44,11 @@ import {
   errorText,
   formatMinutes,
   formatNumber,
-  formatTime,
   msg,
   plural,
   t,
   toErrorCode,
+  tWhen,
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
 import { breakKinds } from "../shared/breaks";
@@ -74,6 +76,7 @@ export class SettingsView {
   private draftHeightText = "";
   private wakeDraft = "07:00";
   private sleepDraft = "23:00";
+  private weekendDraft = { wake: "", sleep: "" };
   private draftEval: Evaluation | null = null;
   private evalSeq = 0;
   private evalPending = false;
@@ -156,8 +159,7 @@ export class SettingsView {
       const settings = await call("get_settings");
       if (!this.isAlive()) return;
       this.settings = settings;
-      this.wakeDraft = formatMinutes(settings.preferences.wakeMin);
-      this.sleepDraft = formatMinutes(settings.preferences.sleepMin);
+      this.resetHourDrafts(settings.preferences);
       this.resetDraftFromSettings();
       if (import.meta.env.DEV || import.meta.env.MODE === "mock") {
         const s = new URLSearchParams(window.location.search).get("screen");
@@ -170,6 +172,17 @@ export class SettingsView {
       this.errorCode = toErrorCode(err);
     }
     this.render();
+  }
+
+  private resetHourDrafts({ wakeMin, sleepMin, weekend }: Preferences): void {
+    this.wakeDraft = formatMinutes(wakeMin);
+    this.sleepDraft = formatMinutes(sleepMin);
+    if (weekend.mode === "own") {
+      this.weekendDraft = {
+        wake: formatMinutes(weekend.wakeMin),
+        sleep: formatMinutes(weekend.sleepMin),
+      };
+    }
   }
 
   private makeEvalKey(profile: Profile, foodMl: number | null, drinksMl: number): string {
@@ -237,8 +250,7 @@ export class SettingsView {
         const updated = await call("get_settings");
         if (!this.isAlive()) return;
         this.settings = updated;
-        this.wakeDraft = formatMinutes(updated.preferences.wakeMin);
-        this.sleepDraft = formatMinutes(updated.preferences.sleepMin);
+        this.resetHourDrafts(updated.preferences);
         this.toast = t(this.locale, "ui.settings.saved");
         announce(this.toast);
       },
@@ -474,7 +486,7 @@ export class SettingsView {
 
     const pausedLabel =
       snap?.paused && snap.paused.untilMs !== null
-        ? t(loc, "ui.settings.pauseUntil", { time: formatTime(loc, snap.paused.untilMs) })
+        ? tWhen(loc, "ui.settings.pauseUntil", snap.paused.untilMs, snap)
         : t(loc, "ui.settings.pauseTomorrow");
     const pauseOptions: { value: PauseFor; label: string }[] = [
       { value: "off", label: t(loc, "ui.settings.pauseOff") },
@@ -593,6 +605,37 @@ export class SettingsView {
         },
         onCommit: (w, s) => this.savePrefs({ ...preferences, wakeMin: w, sleepMin: s }),
       }),
+      createSelectRow<Weekend["mode"]>({
+        id: "set-weekend",
+        label: t(loc, "ui.settings.weekend"),
+        options: [
+          { value: "same", label: t(loc, "ui.settings.weekendSame") },
+          { value: "own", label: t(loc, "ui.settings.weekendOwn") },
+          { value: "off", label: t(loc, "ui.settings.weekendOff") },
+        ],
+        selected: preferences.weekend.mode,
+        onChange: (mode) => {
+          const { wakeMin, sleepMin } = preferences;
+          // Own hours start as the weekday ones, so nothing changes until a time is edited.
+          const weekend: Weekend = mode === "own" ? { mode, wakeMin, sleepMin } : { mode };
+          this.savePrefs({ ...preferences, weekend });
+        },
+      }),
+      preferences.weekend.mode === "own"
+        ? createTimeRangeFields({
+            wakeId: "set-weekend-wake",
+            sleepId: "set-weekend-sleep",
+            wakeLabel: t(loc, "ui.settings.weekendWakeTime"),
+            sleepLabel: t(loc, "ui.settings.weekendSleepTime"),
+            wakeValue: this.weekendDraft.wake,
+            sleepValue: this.weekendDraft.sleep,
+            onDraftChange: (wake, sleep) => {
+              this.weekendDraft = { wake, sleep };
+            },
+            onCommit: (wakeMin, sleepMin) =>
+              this.savePrefs({ ...preferences, weekend: { mode: "own", wakeMin, sleepMin } }),
+          })
+        : false,
       createSelectRow({
         id: "set-lang",
         label: t(loc, "ui.settings.language"),

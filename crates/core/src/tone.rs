@@ -97,6 +97,7 @@ const IGNORED: &[&str] = &[
 const GOAL_MET: &[&str] = &["widget.goalMet.1", "widget.goalMet.2"];
 const PAUSED: &[&str] = &["widget.paused.1", "widget.paused.2"];
 const ASLEEP: &[&str] = &["widget.asleep.1", "widget.asleep.2"];
+const DAY_OFF: &[&str] = &["widget.dayOff.1", "widget.dayOff.2"];
 const ZERO: &[&str] = &["widget.zero.1", "widget.zero.2"];
 const NO_GOAL: &[&str] = &["widget.noGoal.1", "widget.noGoal.2"];
 const PASSIVE: &[&str] = &["widget.passive.1", "widget.passive.2"];
@@ -134,6 +135,7 @@ pub fn pick_widget_line(snapshot: &Snapshot) -> &'static str {
         (_, Some(Hold::GoalMet)) => GOAL_MET,
         (_, Some(Hold::Paused)) => PAUSED,
         (_, Some(Hold::Asleep)) => ASLEEP,
+        (_, Some(Hold::DayOff)) => DAY_OFF,
         (_, Some(Hold::TooFast)) => TOO_FAST,
         _ if snapshot.ignored > 0 => IGNORED,
         _ if snapshot.pure_ml == 0 && snapshot.other_ml == 0 => ZERO,
@@ -152,7 +154,7 @@ pub fn all_keys() -> Vec<&'static str> {
     NOTICES
         .into_iter()
         .chain([
-            NORMAL, IGNORED, GOAL_MET, PAUSED, ASLEEP, ZERO, NO_GOAL, PASSIVE, TOO_FAST,
+            NORMAL, IGNORED, GOAL_MET, PAUSED, ASLEEP, DAY_OFF, ZERO, NO_GOAL, PASSIVE, TOO_FAST,
         ])
         .flatten()
         .copied()

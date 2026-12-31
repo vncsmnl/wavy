@@ -15,6 +15,7 @@ use wavy_core::hydration::{
 use wavy_core::{
     Activity, Alert, BreakPreferences, Entry, ErrorCode, Goal, Heat, Kind, Language, Method, Ms,
     Notice, NoticeKind, NoticeResponse, NoticeStatus, Preferences, Profile, Screening, Sex, Theme,
+    Weekend,
 };
 
 use crate::Result;
@@ -23,7 +24,7 @@ use crate::storage::{EntryRow, Everything, Flags, NoticeRow};
 
 pub const BACKUP_PREFIX: &str = "wavy-";
 const FORMAT: &str = "wavy";
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
 /// Another computer's clock may be a little ahead of this one.
 const FUTURE_TOLERANCE_MS: Ms = 24 * 60 * 60 * 1000;
@@ -89,6 +90,8 @@ struct PreferencesFile {
     breaks: Option<BreakPreferences>,
     water_alert: Option<Alert>,
     break_sound: Option<bool>,
+    /// Since schema 4.
+    weekend: Option<Weekend>,
     paused_until_ms: Option<Ms>,
     paused_forever: bool,
     onboarded: bool,
@@ -178,6 +181,7 @@ impl Envelope {
                 breaks: Some(preferences.breaks),
                 water_alert: Some(preferences.water_alert),
                 break_sound: Some(preferences.break_sound),
+                weekend: Some(preferences.weekend),
                 paused_until_ms: flags.paused_until_ms,
                 paused_forever: flags.paused_forever,
                 onboarded: flags.onboarded,
@@ -265,6 +269,7 @@ impl Envelope {
                         breaks: file.breaks.unwrap_or_default(),
                         water_alert: file.water_alert.unwrap_or(Alert::Notify),
                         break_sound: file.break_sound.unwrap_or_default(),
+                        weekend: file.weekend.unwrap_or_default(),
                     };
                     let flags = Flags {
                         paused_until_ms: file.paused_until_ms,
@@ -443,6 +448,11 @@ pub fn from_json(bytes: &[u8], now: &ZonedDateTime) -> Result<(u32, Everything)>
             || preferences.water_alert.is_none()
             || preferences.break_sound.is_none()
         {
+            return Err(ErrorCode::InvalidBackup);
+        }
+        if header.schema_version < 4 {
+            preferences.weekend = None;
+        } else if preferences.weekend.is_none() {
             return Err(ErrorCode::InvalidBackup);
         }
     }
