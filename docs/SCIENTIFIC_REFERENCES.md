@@ -80,7 +80,7 @@ The screening asks about kidney or heart disease, fluid restriction, pregnancy o
 | Rule | Value |
 |---|---|
 | All drinks logged in the last 60 min reach the limit | 700 ml → silence until below it |
-| Goal ÷ waking hours reaches the limit | 700 ml/h → reminders cannot be enabled |
+| Goal ÷ waking hours reaches the limit, on the shortest kind of day with reminders | 700 ml/h → the goal is refused |
 | Progress shown | Stops at 100%; the real sum stays in history |
 | Goal met | No more reminders that day |
 | Late in the day | Never shortens the interval to catch up |
@@ -119,10 +119,10 @@ All are **product rules** with no clinical validation.
 | Rule | Value |
 |---|---|
 | Time between any two notifications | At least 10 min |
-| Notifications per hour, water included | At most 2 |
-| Delivery | Waits for a gap in typing, for at most 5 min |
+| Notifications per hour, water included | At most 2, plus a water reminder the person snoozed |
+| Delivery, water included | Waits for a gap in typing, for at most 5 min |
 | Two unanswered reminders in a row | At least 2 hours between breaks until one is answered or the day ends |
-| Time away from the computer | Counts as a break |
+| Time away from the computer | Counts as a break. A water reminder waits for the return |
 | Movement stands in for eyes | Only when its text also says to look far away |
 
 No source here establishes a minimum spacing, an hourly limit, the two-hour rule or what time away is worth. Substituting one break for another was not tested by any of them. S11 gives limited support: in data-entry workers, extra breaks lowered both discomfort and eyestrain.
