@@ -88,6 +88,7 @@ impl Engine {
             outbox: Mutex::new(Outbox::default()),
             pending_import: Mutex::default(),
             waker: Mutex::new(None),
+            refused_check: Mutex::new(None),
         })
     }
 

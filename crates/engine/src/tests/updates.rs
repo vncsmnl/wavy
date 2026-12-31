@@ -60,6 +60,12 @@ fn wait_for_a_quiet_slot_and_remember_delivery() {
     e.pause(PauseFor::Off).unwrap();
     let (_, v, prev) = e.claim_update().unwrap().unwrap();
     e.retry_update(&v, prev.as_deref()).unwrap();
+    // Refused by the system: silent until the next daily check, even one that finds no network.
+    for time in ["09:01", "11:00"] {
+        rig.jump(&format!("2027-01-04 {time}"));
+        assert_eq!(e.claim_update().unwrap(), None, "{time}");
+    }
+    assert!(e.check_updates(false, |_| None).is_err());
     assert!(e.claim_update().unwrap().is_some());
     let reopened = rig.restart();
     drop(rig);
@@ -88,4 +94,24 @@ fn leave_space_before_and_after_a_break() {
     assert_eq!(e.claim_update().unwrap(), None);
     rig.run_until("2027-01-01 07:41");
     assert!(e.claim_update().unwrap().is_some());
+}
+
+#[test]
+fn a_finished_check_publishes_the_new_version() {
+    let rig = Rig::ready("2027-01-01 09:00");
+    let e = &rig.engine;
+    let last = || lock(&rig.changes).last().unwrap().available_update.clone();
+    for (manual, tag, expected) in [
+        (false, "v99.0.0", Some("99.0.0")),
+        (true, "v99.1.0", Some("99.1.0")),
+        (true, "v0.0.1", None),
+    ] {
+        let body = format!(r#"{{"tag_name":"{tag}","draft":false,"prerelease":false}}"#);
+        let before = lock(&rig.changes).len();
+        e.check_updates(manual, |_| Some(body.into_bytes()))
+            .unwrap();
+        // Read from what was published, because asking for a snapshot would be another action.
+        assert_eq!(lock(&rig.changes).len(), before + 1, "{tag}");
+        assert_eq!(last().as_deref(), expected);
+    }
 }

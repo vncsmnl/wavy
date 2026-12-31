@@ -1,4 +1,4 @@
-use crate::{Caller, Engine, Result, breaks::SPACING, storage};
+use crate::{Caller, Engine, Result, breaks::SPACING, lock, storage};
 use wavy_core::{ErrorCode, Locale, Ms, schedule};
 
 const DAY: Ms = 86_400_000;
@@ -89,12 +89,17 @@ impl Engine {
     /// Reserve before handing off to the OS. Only the update worker can claim a notice.
     pub fn claim_update(&self) -> Result<Option<(Locale, String, Option<String>)>> {
         self.run(Caller::Read, |w| {
-            let (available, previous): (Option<String>, Option<String>) = w
+            let (available, previous, checked): (Option<String>, Option<String>, Option<Ms>) = w
                 .conn
-                .query_row("SELECT available, notified FROM updates", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })
+                .query_row(
+                    "SELECT available, notified, checked_ms FROM updates",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
                 .map_err(|_| ErrorCode::Internal)?;
+            if checked.is_some() && checked == *lock(&self.refused_check) {
+                return Ok(None);
+            }
             let Some(version) = available else {
                 return Ok(None);
             };
@@ -128,8 +133,13 @@ impl Engine {
         .map(|r| r.0)
     }
 
+    /// The system refused the notice. It is offered again after the next check, not every minute.
     pub fn retry_update(&self, version: &str, previous: Option<&str>) -> Result<()> {
         self.run(Caller::Read, |w| {
+            *lock(&self.refused_check) = w
+                .conn
+                .query_row("SELECT checked_ms FROM updates", [], |row| row.get(0))
+                .map_err(|_| ErrorCode::Internal)?;
             w.conn
                 .execute(
                     "UPDATE updates SET notified = ?1 WHERE notified = ?2",

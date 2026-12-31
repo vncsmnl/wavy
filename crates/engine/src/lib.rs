@@ -126,6 +126,8 @@ pub struct Engine {
     outbox: Mutex<Outbox>,
     pending_import: Mutex<Imports>,
     waker: Mutex<Option<Sender<()>>>,
+    /// The update check whose notice the system refused. Kept in memory: a restart may try again.
+    refused_check: Mutex<Option<Ms>>,
 }
 
 struct State {
