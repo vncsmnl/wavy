@@ -30,6 +30,8 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    // Tauri does not watch the icons, so an old one would stay inside the executable.
+    println!("cargo:rerun-if-changed=icons");
     let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
     // A broken configuration must stop the build.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
