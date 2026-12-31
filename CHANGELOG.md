@@ -10,7 +10,7 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 - Every goal, water included, can be **Off**, **Quiet** or **Notify**. Quiet shows a dot on the icon and a line in the widget, with no notification.
 - Wavy keeps notifications few. Breaks wait for a pause in your typing, time away from the computer counts as a break, and water and breaks together send at most two notifications an hour. Ignore two breaks in a row and they slow down.
 - A 20-second countdown in the widget for resting your eyes.
-- Motion in the widget and windows: a drop falls when you log a drink, the water sloshes, and the goal gets a small celebration. It stops when your system reduces motion.
+- Motion in the widget and windows: a drop falls when you log water, a wave spreads from it and raises the level, and the goal gets a small celebration. It stops when your system reduces motion.
 - The widget can be dragged, and stays where you leave it.
 
 ### Changed
