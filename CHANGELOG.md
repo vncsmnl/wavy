@@ -4,6 +4,8 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 ### Added
 
 - The dot on the tray icon acts out each reminder. It drips for water, looks around and blinks for your eyes, stretches, or rolls on the wave to get you moving. It moves for about ten seconds, then holds still until you answer. It does not move when your system reduces motion.
@@ -14,14 +16,20 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ### Fixed
 
-- On Windows, the tray icon no longer stays empty after signing in when Wavy starts before the taskbar is ready.
-- On macOS, **Settings** and **History** open from the widget every time. Before, the window could close at once and then stay closed until you restarted Wavy.
 - With a larger **Text size** in Windows, the widget grows with the text and scrolls when it runs out of room. Before, its buttons were cut off.
-- On macOS, Wavy stays out of the Dock and lives only in the menu bar.
+- On Windows, the tray icon no longer stays empty after signing in when Wavy starts before the taskbar is ready.
 - In Windows contrast themes, today stands out from the other days in the month, and the water line no longer crosses the amount while it changes.
-- On macOS, the widget opens at the right end of the menu bar when a menu bar manager hides the icon, or when Wavy has just started. Before, it opened at the left edge of the screen.
 - Screen readers no longer find an outdated amount while the number is changing.
+- On macOS, **Settings** and **History** open from the widget every time. Before, the window could close at once and then stay closed until you restarted Wavy.
+- On macOS, Wavy stays out of the Dock and lives only in the menu bar.
+- On macOS, the widget opens at the right end of the menu bar when a menu bar manager hides the icon, or when Wavy has just started. Before, it opened at the left edge of the screen.
 - On macOS, the menu bar icon is about the size of the system ones.
+
+### Known limits
+
+- On KDE with Wayland, Wavy cannot tell whether you are typing or away, so breaks arrive when due.
+- Some checks still need a person or a computer the project does not have, such as screen readers, two monitors and ARM. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list them.
+- The installers have no paid certificate, so Windows and macOS show a warning the first time.
 
 ## [0.3.0] - 2026-12-31
 
@@ -86,7 +94,8 @@ The first version.
 - The installers have no paid certificate, so Windows and macOS show a warning the first time.
 - Wavy has not been tested by hand on macOS, on Linux desktops or on ARM computers. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list what to check.
 
-[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.3.0...main
+[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.4.0...main
+[0.4.0]: https://github.com/vncsmnl/wavy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/vncsmnl/wavy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/vncsmnl/wavy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/vncsmnl/wavy/releases/tag/v0.1.0
