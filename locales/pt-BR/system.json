@@ -1,5 +1,6 @@
 {
   "menu.update": "Versão {version} disponível…",
+  "notification.update": "A versão {version} está disponível.",
   "notification.release": "Ver versão",
   "notification.done": "Feito",
   "menu.amount": "{amount} ml",

@@ -103,6 +103,10 @@ pub fn label(locale: Locale, version: &str) -> String {
     text(locale, "menu.update", &[("version", version)])
 }
 
+fn notification_body(locale: Locale, version: &str) -> String {
+    text(locale, "notification.update", &[("version", version)])
+}
+
 pub fn start(app: AppHandle) {
     if cfg!(any(debug_assertions, test)) {
         return;
@@ -116,7 +120,7 @@ pub fn start(app: AppHandle) {
             if let Ok(Some((locale, version, previous))) = engine.claim_update() {
                 let message = Message {
                     id: format!("update:{version}"),
-                    body: label(locale, &version),
+                    body: notification_body(locale, &version),
                     main_label: text(locale, "notification.release", &[]),
                     main_action: ReminderAction::Done,
                     snooze_label: None,
@@ -137,6 +141,17 @@ mod tests {
     #[test]
     fn offline_in_tests() {
         assert!(fetch(&|| true).is_none());
+    }
+    #[test]
+    fn notification_sentences() {
+        assert_eq!(
+            notification_body(Locale::En, "0.6.0"),
+            "Version 0.6.0 is available."
+        );
+        assert_eq!(
+            notification_body(Locale::PtBr, "0.6.0"),
+            "A versão 0.6.0 está disponível."
+        );
     }
     #[test]
     fn menu_lines() {
