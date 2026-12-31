@@ -36,7 +36,11 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 - A backup you chose to restore is dropped if you cancel, close the window or erase your data.
 - **History** keeps its **Week** and **Month** tabs after a week without entries.
 - On macOS 13 and older Linux systems, the falling drop is blue again.
-- Quick changes in **Settings** are all saved, even while an earlier one is still being saved.
+- Quick changes in **Settings** are all saved, even while an earlier one is still being saved or if you switch to **History**.
+- After a restore, **Settings** never offers the same file again or shows the settings from before.
+- If a new goal estimate fails during setup, Wavy no longer offers the old number. You can try again.
+- **History** shows a drink you logged elsewhere while a form was open, also after **Cancel**.
+- The menu no longer offers **Snooze** during a pause without an end, where it did nothing.
 
 ## [0.4.0] - 2026-12-31
 
