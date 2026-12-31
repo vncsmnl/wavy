@@ -451,6 +451,16 @@ pub fn insert_goal(conn: &Connection, goal: &Goal) -> Result<()> {
     .map(drop)
 }
 
+/// Moves the goals that start after `day` to that day.
+pub fn bring_goals_forward(conn: &Connection, day: Date) -> Result<()> {
+    run(
+        conn,
+        "UPDATE goal SET effective_day = ?1 WHERE effective_day > ?1",
+        [day.to_string()],
+    )
+    .map(drop)
+}
+
 // ---------------------------------------------------------------- entries
 
 /// Returns false when the id already exists.

@@ -370,8 +370,8 @@ fn erasing_leaves_an_empty_database_and_foreign_files() {
         (0, Mode::NoGoal, false)
     );
     assert_eq!(after.next_ms, None);
-    assert!(!backup.exists());
-    assert!(foreign.exists() && file(&rig, "mine.json").exists());
+    assert!(!backup.exists() && !unfinished.exists());
+    assert!(foreign.iter().all(|file| file.exists()) && file(&rig, "mine.json").exists());
     assert_eq!(rig.engine.settings().unwrap().profile, Profile::default());
     assert_eq!(rig.engine.apply_import(&token), Err(ErrorCode::NotFound));
     let day = at("2026-12-30 12:00").date();
@@ -645,4 +645,22 @@ fn version_three_checks_break_fields_and_round_trips_preferences() {
     invalid["preferences"]["breaks"]["eyes"]["everyMin"] = json!(45);
     invalid["preferences"]["breaks"]["eyes"]["extra"] = json!(true);
     assert_eq!(import(&other, &invalid), Err(ErrorCode::InvalidBackup));
+}
+
+#[test]
+fn an_export_can_be_restored_after_the_clock_was_moved_back() {
+    let rig = Rig::ready("2026-12-31 07:00");
+    rig.engine.save_goal(manual(9000)).unwrap();
+    rig.jump("2026-12-30 07:00");
+    assert_eq!(
+        rig.engine.save_preferences(hours(7 * 60, 11 * 60)),
+        Err(ErrorCode::UnsafeGoal),
+        "the goal of the next day would not fit"
+    );
+    rig.engine.save_goal(manual(2000)).unwrap();
+    rig.engine.save_preferences(hours(7 * 60, 11 * 60)).unwrap();
+    rig.jump("2026-12-31 07:00");
+    assert_eq!(rig.snapshot().goal_ml, Some(2000), "the last choice wins");
+    let content = export(&rig, "own.json");
+    import(&rig, &content).unwrap();
 }

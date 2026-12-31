@@ -223,8 +223,12 @@ impl Engine {
     pub fn save_preferences(&self, preferences: Preferences) -> Result<Snapshot> {
         let save = |work: &mut Work| {
             validate_preferences(&preferences)?;
-            // A shorter day can make the goal in force unsafe.
-            if let Some(goal) = work.goal()? {
+            // A shorter day can make the goal in force unsafe, or one that starts later because the
+            // clock was moved back.
+            let later = storage::goals(work.conn)?
+                .into_iter()
+                .filter(|goal| goal.effective_day > work.today());
+            for goal in work.goal()?.into_iter().chain(later) {
                 let checked = resolve_goal(&work.profile()?, &preferences, &goal_input(&goal));
                 if checked == Err(ErrorCode::UnsafeGoal) {
                     return Err(ErrorCode::UnsafeGoal);
@@ -606,6 +610,8 @@ fn set_goal(work: &mut Work, input: &GoalInput) -> Result<()> {
         effective_day: work.today(),
         method: match input {
             GoalInput::Off => Method::Off,
+    // One saved before the clock was moved back would replace the new goal on its own day.
+    storage::bring_goals_forward(work.conn, work.today())?;
             GoalInput::Manual { .. } => Method::Manual,
             GoalInput::Efsa { .. } => Method::Efsa,
         },
