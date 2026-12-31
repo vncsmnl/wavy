@@ -203,7 +203,7 @@ describe("Adding an entry in History", () => {
     const view = new HistoryView(document.getElementById("app")!, store);
     store.subscribe(() => view.onSnapshot());
     await view.mount();
-    return { clock, push, snap };
+    return { clock, push, snap, entries };
   }
 
   it.each(["week", "cal"])("adds one glass to an empty %s day and refreshes totals", async (range) => {
@@ -296,6 +296,52 @@ describe("Adding an entry in History", () => {
     button("Save").click();
     expect(adds()).toHaveLength(0);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("Check the entered values");
+  });
+
+  it.each([
+    [5 * 60_000, true],
+    [5 * 60_000 + 1, false],
+    [4 * 3_600_000, false],
+  ])("logs an untouched time as now only while it is fresh (%i ms)", async (age, isNow) => {
+    const opened = new Date(2026, 11, 30, 10, 0, 20).getTime();
+    const { clock } = await open(new Date(opened));
+    button("Add entry").click();
+    clock.mockReturnValue(opened + age);
+    button("Save").click();
+    await flush();
+    expect(adds()[0]![1].entry.occurredMs).toBe(isNow ? null : opened);
+  });
+
+  it.each(["add", "edit"])("shows a drink logged elsewhere after cancelling %s", async (form) => {
+    const { entries, push, snap } = await open();
+    const glass = (id: string, ml: number) => ({
+      id, day: "2026-12-30", occurredMs: Date.now(), zone: "UTC", kind: "water" as const, ml, label: null,
+    });
+    entries.push(glass("old", 200));
+    push({ ...snap });
+    await flush();
+    if (form === "add") button("Add entry").click();
+    else key("entry-old").click();
+    entries.push(glass("tray", 330));
+    push({ ...snap });
+    await flush();
+    button("Cancel").click();
+    expect(key("entry-old")).not.toBeNull();
+    const heading = () => document.querySelector("h1");
+    expect(document.activeElement).toBe(heading());
+    await flush();
+    expect(key("entry-tray")).not.toBeNull();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("does not redraw a form opened while Cancel reloads", async () => {
+    await open();
+    button("Add entry").click();
+    button("Cancel").click();
+    button("Add entry").click();
+    const form = document.querySelector("main");
+    await flush();
+    expect(document.querySelector("main")).toBe(form);
   });
 });
 

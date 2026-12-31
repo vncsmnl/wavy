@@ -56,6 +56,7 @@ type HistoryTab = "week" | "month" | "notices";
 
 // The engine accepts a rolling window, including part of the oldest local day.
 const MAX_AGE_MS = 366 * 24 * 60 * 60 * 1000;
+const NOW_MS = 5 * 60 * 1000;
 
 function newEntryId(): string {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -305,8 +306,9 @@ export class HistoryView {
       const values = { id: entry.id, kind: this.editKind, ml, label, occurredMs };
       const snap = entry.occurredMs === null
         // Without a time it is logged now, which also answers an open reminder.
-        ? await call("add_entry", { entry: occurredMs === entry.nowMs && entry.day === localDayOf(Date.now())
-          ? { ...values, occurredMs: null } : values })
+        // A form left open longer keeps the time it shows.
+        ? await call("add_entry", { entry: occurredMs === entry.nowMs && entry.day === localDayOf(Date.now()) &&
+          Date.now() - occurredMs <= NOW_MS ? { ...values, occurredMs: null } : values })
         : await call("edit_entry", { edit: values });
       if (!this.isAlive()) return;
       this.store.applyMutationResult(snap, startGen);
@@ -374,7 +376,9 @@ export class HistoryView {
     }
 
     const savedFocus = captureFocus(this.container);
-    const editTransition = this.wasEditing !== Boolean(this.editingEntry);
+    // The heading has no focus key, so a redraw must hand its focus to the new one.
+    const focusHeading = this.wasEditing !== Boolean(this.editingEntry) ||
+      (document.activeElement?.tagName === "H1" && this.container.contains(document.activeElement));
     this.wasEditing = Boolean(this.editingEntry);
 
     clear(this.container);
@@ -384,7 +388,7 @@ export class HistoryView {
     if (this.editingEntry) {
       this.renderEdit(shell, loc);
       this.container.appendChild(shell);
-      restoreViewFocus(this.container, shell, savedFocus, editTransition);
+      restoreViewFocus(this.container, shell, savedFocus, focusHeading);
       return;
     }
 
@@ -425,7 +429,7 @@ export class HistoryView {
         ]),
       );
       this.container.appendChild(shell);
-      restoreViewFocus(this.container, shell, savedFocus, false);
+      restoreViewFocus(this.container, shell, savedFocus, focusHeading);
       return;
     }
 
@@ -475,7 +479,7 @@ export class HistoryView {
 
     append(shell, this.errorBanner.el, header, body);
     this.container.appendChild(shell);
-    restoreViewFocus(this.container, shell, savedFocus, editTransition);
+    restoreViewFocus(this.container, shell, savedFocus, focusHeading);
   }
 
   private renderWeek(body: HTMLElement, loc: Locale, snap: Snapshot | null, animateRange: boolean, repeat: boolean): void {
@@ -977,12 +981,13 @@ export class HistoryView {
           on: {
             click: () => {
               this.editingEntry = null;
-              if (adding && this.weekHistory?.days.at(-1)?.day !== this.today) {
-                void this.loadData().then(() => this.render());
-              }
               this.actionError = null;
               this.validationMessage = null;
               this.render();
+              // Loads are skipped while the form is open.
+              void this.loadData().then(() => {
+                if (!this.editingEntry) this.render(false);
+              });
             },
           },
         }),
