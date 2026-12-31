@@ -2026,3 +2026,54 @@ describe("Settings edits and restore", () => {
     expect(app().textContent).toContain("Data restored");
   });
 });
+
+describe("Setup estimate", () => {
+  it("offers no old goal after a new estimate fails, and can try again", async () => {
+    const settings = makeSettings();
+    let broken = false;
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return settings;
+      if (broken) throw "storage";
+      return settings.evaluation;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new OnboardingView(app, store).mount();
+    const key = (name: string) => app.querySelector<HTMLButtonElement>(`[data-focus-key="${name}"]`)!;
+    const goal = () => app.querySelector(".goal-display__num")!.textContent;
+    key("health-none").click();
+    key("onb-continue").click();
+    await flush();
+    expect(goal()).toBe("2,000");
+
+    broken = true;
+    key("onb-drinks-row").click();
+    const drinks = app.querySelector<HTMLInputElement>("#onb-edit-drinks")!;
+    drinks.value = "300";
+    drinks.dispatchEvent(new Event("input"));
+    drinks.dispatchEvent(new Event("change"));
+    const expectNone = () => {
+      expect(goal()).toBe("—");
+      expect(key("onb-use-estimate").disabled).toBe(true);
+      expect(key("onb-use-estimate").textContent).toBe("Use goal");
+    };
+    expectNone();
+    await flush();
+    expectNone();
+    expect(app.querySelector('[role="alert"]')).not.toBeNull();
+
+    key("onb-retry-estimate").focus();
+    key("onb-retry-estimate").click();
+    await flush();
+    expectNone();
+    expect(document.activeElement).toBe(key("onb-retry-estimate"));
+    broken = false;
+    key("onb-retry-estimate").click();
+    await flush();
+    expect(goal()).toBe("2,000");
+    expect(key("onb-retry-estimate")).toBeNull();
+    expect(document.activeElement).toBe(key("onb-use-estimate"));
+    expect(key("onb-use-estimate").disabled).toBe(false);
+  });
+});
