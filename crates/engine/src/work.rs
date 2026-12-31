@@ -10,8 +10,9 @@ use wavy_core::hydration::{self, MAX_ML_PER_HOUR};
 use wavy_core::schedule::{self, ANSWER_MIN, LATE_SECS};
 use wavy_core::tone::{self, Tone};
 use wavy_core::{
-    Alert, DayStats, ErrorCode, Goal, GoalInput, Hold, Kind, Locale, Mode, Ms, Notice, NoticeKind,
-    NoticeResponse, NoticeStatus, Paused, Preferences, Profile, Snapshot, i18n, statistics,
+    Alert, BreakKind, DayStats, ErrorCode, Goal, GoalInput, Hold, Kind, Locale, Mode, Ms, Notice,
+    NoticeKind, NoticeResponse, NoticeStatus, Paused, Preferences, Profile, Snapshot, i18n,
+    statistics,
 };
 
 use crate::storage::{self, DaySum, Flags, NoticeRow, Schedule};
@@ -384,13 +385,13 @@ impl<'a> Work<'a> {
             .map(Timestamp::from_millisecond)
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| ErrorCode::Internal)?;
-        Ok(self.hold()?.is_none()
         // The user asked for a snooze and was told its time, so only the last attempt counts.
         let counted = if self.schedule.due_kind == NoticeKind::Snooze {
             attempts.iter().max().map_or(&[][..], std::slice::from_ref)
         } else {
             &attempts
         };
+        Ok(self.hold()?.is_none()
             && schedule::may_attempt(self.now.timestamp(), counted)
             && storage::open_notice(self.conn)?.is_none())
     }
@@ -530,9 +531,19 @@ impl<'a> Work<'a> {
             hold: if mode == Mode::Active {
                 self.hold()?
             } else {
-                None
+                // Without water reminders, a pause still holds the breaks.
+                (paused
+                    && BreakKind::PRIORITY
+                        .into_iter()
+                        .any(|kind| preferences.breaks.get(kind).alert != Alert::Off))
+                .then_some(Hold::Paused)
             },
-            next_ms: self.water_due_time()?,
+            // The plan goes on while water is off, but nothing will be sent at that time.
+            next_ms: if preferences.water_alert == Alert::Off {
+                None
+            } else {
+                self.water_due_time()?
+            },
             paused: paused.then_some(Paused {
                 until_ms: flags.paused_until_ms,
             }),

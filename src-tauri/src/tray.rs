@@ -218,7 +218,7 @@ impl Tray {
 
         let reminds = snapshot.mode == Mode::Active;
         self.snooze.set_enabled(reminds)?;
-        submenus.pause.set_enabled(reminds)?;
+        submenus.pause.set_enabled(can_pause(snapshot))?;
 
         let paused = snapshot.paused.is_some();
         if paused != shown.paused {
@@ -517,12 +517,18 @@ fn amount_line(snapshot: &Snapshot) -> String {
     }
 }
 
+/// Breaks work without a water goal, and share its pause.
+fn can_pause(snapshot: &Snapshot) -> bool {
+    snapshot.mode == Mode::Active || snapshot.next_break.is_some() || snapshot.open_break.is_some()
+}
+
 fn status_line(snapshot: &Snapshot, zone: &TimeZone) -> String {
     let locale = snapshot.locale;
     let next = snapshot.next_ms;
-    match (snapshot.mode, snapshot.paused, snapshot.hold) {
-        (Mode::Passive, ..) => text(locale, "menu.passive", &[]),
-        (Mode::NoGoal, ..) => text(locale, "menu.noGoal", &[]),
+    let paused = snapshot
+        .paused
+        .filter(|_| snapshot.mode == Mode::Active || snapshot.hold == Some(Hold::Paused));
+    match (snapshot.mode, paused, snapshot.hold) {
         (_, Some(paused), _) => timed(
             locale,
             zone,
@@ -530,6 +536,8 @@ fn status_line(snapshot: &Snapshot, zone: &TimeZone) -> String {
             "menu.pausedUntil",
             "menu.paused",
         ),
+        (Mode::Passive, ..) => text(locale, "menu.passive", &[]),
+        (Mode::NoGoal, ..) => text(locale, "menu.noGoal", &[]),
         (_, _, Some(Hold::GoalMet)) => text(locale, "menu.goalMet", &[]),
         (_, _, Some(Hold::Asleep)) => timed(locale, zone, next, "menu.asleepNext", "menu.asleep"),
         _ => timed(locale, zone, next, "menu.next", "menu.noNext"),
@@ -609,6 +617,27 @@ mod tests {
         assert_eq!(status_line(&snapshot, &sao_paulo()), "Pausado até 18:00");
         snapshot.paused = Some(Paused { until_ms: None });
         assert_eq!(status_line(&snapshot, &sao_paulo()), "Pausado");
+        // Breaks can be paused without a water goal.
+        snapshot.mode = Mode::NoGoal;
+        assert_eq!(status_line(&snapshot, &sao_paulo()), "Pausado");
+        snapshot.hold = None;
+        assert_ne!(status_line(&snapshot, &sao_paulo()), "Pausado");
+    }
+
+    #[test]
+    fn breaks_alone_can_be_paused() {
+        let mut snapshot = Snapshot {
+            mode: Mode::NoGoal,
+            next_break: None,
+            open_break: None,
+            ..test_snapshot()
+        };
+        assert!(!can_pause(&snapshot));
+        snapshot.next_break = Some(wavy_core::NextBreak {
+            kind: wavy_core::BreakKind::Eyes,
+            at_ms: AT,
+        });
+        assert!(can_pause(&snapshot));
     }
 
     #[test]
