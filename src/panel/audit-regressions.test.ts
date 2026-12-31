@@ -667,7 +667,11 @@ describe("Audit 2 regressions (Findings 1-3, 5)", () => {
 
     const app = document.getElementById("app")!;
     [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Not sure")!.click();
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Continue")!.click();
+    await flush();
     [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Get started")!.click();
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "save_profile")).toHaveLength(1);
     panelHandler!("settings");
     await flush();
     expect(app.querySelector("h1")?.textContent).toBe("Settings");
@@ -1279,6 +1283,10 @@ describe("Audit 3 regressions — deduction drafts", () => {
           : [...app.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Use "))!;
       submitBtn.click();
       await flush();
+      if (tc.surface === "onboarding") {
+        [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Get started")!.click();
+        await flush();
+      }
 
       const saveCall = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
       expect(saveCall.goal[tc.payloadKey]).toBe(Number(visible));

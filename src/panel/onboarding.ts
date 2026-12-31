@@ -1,6 +1,7 @@
 import { preferences as defaultPreferences } from "../shared/fixtures";
 import { call } from "../shared/api";
 import type {
+  BreakKind,
   ErrorCode,
   Evaluation,
   GoalInput,
@@ -15,6 +16,7 @@ import {
   captureFocus,
   clear,
   createSegmented,
+  createSwitch,
   el,
 } from "../shared/dom";
 import {
@@ -42,6 +44,7 @@ import {
   toErrorCode,
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
+import { breakKinds } from "../shared/breaks";
 import { renderSegmentSelection } from "./segment-arrival";
 
 export type OnboardingStep =
@@ -50,7 +53,8 @@ export type OnboardingStep =
   | "profile"
   | "estimate"
   | "manual"
-  | "notifNotice";
+  | "notifNotice"
+  | "breaks";
 
 export interface OnboardingDeps {
   evaluateProfile: (
@@ -95,6 +99,11 @@ export class OnboardingFlow {
   };
   preferences: Preferences = structuredClone(defaultPreferences);
   tray = true;
+  notifications: PermissionState = "unknown";
+  breakChoices: Record<BreakKind, boolean> = { eyes: false, posture: false, move: false };
+  private finalGoal: GoalInput | null = null;
+  private breakOrigin: OnboardingStep = "health";
+  private breakBack: OnboardingStep = "health";
   heatAnswer: "no" | "yes" | null = null;
   foodDraft: DeductionDraft = createDeductionDraft(null);
   drinksDraft: DeductionDraft = createDeductionDraft(0);
@@ -249,23 +258,86 @@ export class OnboardingFlow {
     if (this.pending || !this.alive()) return false;
     this.pending = true;
     this.errorCode = null;
+    this.finalGoal = goal;
+    this.breakOrigin = this.step;
+    this.breakBack = this.step;
     try {
-      await this.deps.saveProfile(this.profile, goal);
-      if (!this.alive()) return false;
       if (askNotifications) {
-        let perm: unknown;
+        let permission: unknown;
         try {
-          perm = await this.deps.requestNotifications();
+          permission = await this.deps.requestNotifications();
         } catch {
-          perm = "denied";
+          permission = "denied";
         }
         if (!this.alive()) return false;
-        if (perm === "denied" || perm === "unsupported") {
-          // Show the one-time explanation without blocking onboarding completion.
+        if (permission === "granted" || permission === "denied" || permission === "unsupported") {
+          this.notifications = permission;
+        } else {
+          this.notifications = "unknown";
+        }
+        if (this.notifications === "denied" || this.notifications === "unsupported") {
           this.step = "notifNotice";
+          this.breakBack = "notifNotice";
           return true;
         }
       }
+      this.step = "breaks";
+      return true;
+    } finally {
+      this.pending = false;
+    }
+  }
+
+  continueFromNotice(): void {
+    this.step = "breaks";
+  }
+
+  backFromBreaks(): void {
+    this.errorCode = null;
+    this.step = this.breakBack;
+  }
+
+  backFromNotice(): void {
+    this.errorCode = null;
+    this.step = this.breakOrigin;
+  }
+
+  async finishBreaks(): Promise<boolean> {
+    if (this.pending || !this.alive() || !this.finalGoal) return false;
+    this.pending = true;
+    this.errorCode = null;
+    try {
+      await this.savePrefsQueue;
+      if (!this.alive()) return false;
+      if (this.errorCode) return false;
+      // Nobody was asked yet on the paths without a water goal.
+      if (this.notifications === "unknown" && breakKinds.some((kind) => this.breakChoices[kind])) {
+        try {
+          this.notifications = (await this.deps.requestNotifications()) as PermissionState;
+        } catch {
+          this.notifications = "denied";
+        }
+        if (!this.alive()) return false;
+      }
+      // Some Linux desktops never say. The engine opens the widget when a notification is refused.
+      const refused = this.notifications === "denied" || this.notifications === "unsupported";
+      const enabled = refused ? "quiet" : "notify";
+      const breaks = { ...this.preferences.breaks };
+      let changed = false;
+      for (const kind of breakKinds) {
+        const alert = this.breakChoices[kind] ? enabled : "off";
+        if (alert === breaks[kind].alert) continue;
+        breaks[kind] = { ...breaks[kind], alert };
+        changed = true;
+      }
+      if (changed) {
+        const preferences = { ...this.preferences, breaks };
+        await this.deps.savePreferences(preferences);
+        if (!this.alive()) return false;
+        this.preferences = preferences;
+      }
+      await this.deps.saveProfile(this.profile, this.finalGoal);
+      if (!this.alive()) return false;
       await this.deps.closeWindow();
       return true;
     } catch (err) {
@@ -329,17 +401,7 @@ export class OnboardingFlow {
     return this.finish({ method: "manual", pureMl }, true);
   }
 
-  async closeNotice(): Promise<void> {
-    if (this.pending || !this.alive()) return;
-    this.pending = true;
-    try {
-      await this.deps.closeWindow();
-    } catch (err) {
-      if (this.alive()) this.errorCode = toErrorCode(err);
-    } finally {
-      this.pending = false;
-    }
-  }
+
 }
 
 export class OnboardingView {
@@ -425,6 +487,7 @@ export class OnboardingView {
       this.flow.profile = { ...settings.profile };
       this.flow.preferences = { ...settings.preferences };
       this.flow.tray = settings.tray;
+      this.flow.notifications = settings.notifications;
       this.ageDraft = settings.profile.age !== null ? String(settings.profile.age) : "";
       this.profDraft =
         settings.profile.professionalMl !== null ? String(settings.profile.professionalMl) : "";
@@ -449,7 +512,9 @@ export class OnboardingView {
   private async applyPreviewStep(): Promise<void> {
     const step = new URLSearchParams(window.location.search).get("step");
     if (!step) return;
-    if (step === "health-checked") {
+    if (step === "breaks") {
+      await this.flow.finishPassive();
+    } else if (step === "health-checked") {
       this.flow.setBox(1, true);
       this.flow.step = "health";
     } else if (step === "passive") {
@@ -559,6 +624,7 @@ export class OnboardingView {
     else if (this.flow.step === "passive") this.renderPassive(body, footer, loc);
     else if (this.flow.step === "profile") this.renderProfile(body, footer, loc);
     else if (this.flow.step === "estimate") this.renderEstimate(body, footer, loc);
+    else if (this.flow.step === "breaks") this.renderBreaks(body, footer, loc);
     else if (this.flow.step === "notifNotice") this.renderNotifNotice(body, footer, loc);
     else this.renderManual(body, footer, loc);
 
@@ -703,7 +769,7 @@ export class OnboardingView {
           attrs: { type: "button", disabled: this.flow.pending || undefined },
           on: {
             click: () => {
-              this.flow.step = "health";
+              this.flow.step = this.flow.profile.screening === "no" ? "profile" : "health";
               this.flow.validationMessage = null;
               this.render("back");
             },
@@ -711,7 +777,7 @@ export class OnboardingView {
         }),
         el("button", {
           className: "btn btn--primary",
-          text: t(loc, "ui.onboarding.start"),
+          text: t(loc, "ui.onboarding.continue"),
           attrs: { type: "button", disabled: this.flow.pending || undefined },
           on: {
             click: () => {
@@ -1068,6 +1134,45 @@ export class OnboardingView {
     );
   }
 
+  private renderBreaks(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
+    const rows = el("div", { className: "rows" }, breakKinds.map((kind) => {
+      const label = t(loc, `ui.breaks.onboarding.${kind}`);
+      return el("div", { className: "row" }, [
+        el("span", { className: "row__label", text: label }),
+        createSwitch(this.flow.breakChoices[kind], label, (checked) => {
+          this.flow.breakChoices[kind] = checked;
+          this.render();
+          this.container.querySelector(`[data-focus-key="onb-break-${kind}"]`)?.setAttribute("data-slide", "");
+        }, `onb-break-${kind}`, this.flow.pending),
+      ]);
+    }));
+    append(body,
+      el("h1", { className: "panel-title-lg", text: t(loc, "ui.breaks.onboarding") }),
+      el("p", { className: "panel-sub", text: t(loc, "ui.breaks.onboardingNote") }),
+      rows,
+      el("div", { className: "panel-spacer" }),
+    );
+    this.renderBreakStepFooter(footer, loc, () => this.flow.backFromBreaks(),
+      () => this.runFlow(this.flow.finishBreaks()), "ui.onboarding.start");
+  }
+
+  private renderBreakStepFooter(footer: HTMLElement, loc: Locale, back: () => void, next: () => void, nextKey = "ui.onboarding.continue"): void {
+    footer.append(el("div", { className: "actions-row" }, [
+      el("button", {
+        className: "btn btn--secondary",
+        text: t(loc, "ui.onboarding.back"),
+        attrs: { type: "button", disabled: this.flow.pending || undefined },
+        on: { click: () => { back(); this.render("back"); } },
+      }),
+      el("button", {
+        className: "btn btn--primary",
+        text: t(loc, nextKey),
+        attrs: { type: "button", disabled: this.flow.pending || undefined },
+        on: { click: next },
+      }),
+    ]));
+  }
+
   private renderNotifNotice(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
     append(
       body,
@@ -1079,13 +1184,9 @@ export class OnboardingView {
       el("div", { className: "panel-spacer" }),
     );
 
-    footer.appendChild(
-      el("button", {
-        className: "btn btn--primary btn--fill",
-        text: t(loc, "ui.onboarding.done"),
-        attrs: { type: "button", disabled: this.flow.pending || undefined },
-        on: { click: () => this.runFlow(this.flow.closeNotice()) },
-      }),
-    );
+    this.renderBreakStepFooter(footer, loc, () => this.flow.backFromNotice(), () => {
+      this.flow.continueFromNotice();
+      this.render();
+    });
   }
 }

@@ -1,5 +1,6 @@
 import { call } from "../shared/api";
 import type {
+  Alert,
   ErrorCode,
   Evaluation,
   FullSettings,
@@ -48,9 +49,10 @@ import {
   toErrorCode,
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
+import { breakKinds } from "../shared/breaks";
 import { renderSegmentSelection } from "./segment-arrival";
 
-type SettingsScreen = "main" | "goal" | "data" | "erase";
+type SettingsScreen = "main" | "goal" | "reminders" | "data" | "erase";
 
 export class SettingsView {
   private readonly container: HTMLElement;
@@ -159,7 +161,7 @@ export class SettingsView {
       this.resetDraftFromSettings();
       if (import.meta.env.DEV || import.meta.env.MODE === "mock") {
         const s = new URLSearchParams(window.location.search).get("screen");
-        if (s === "goal" || s === "data" || s === "erase" || s === "main") {
+        if (s === "reminders" || s === "goal" || s === "data" || s === "erase" || s === "main") {
           this.screen = s;
         }
       }
@@ -394,6 +396,7 @@ export class SettingsView {
 
     if (this.screen === "main") this.renderMain(shell, loc, this.settings);
     else if (this.screen === "goal") this.renderGoal(shell, loc);
+    else if (this.screen === "reminders") this.renderReminders(shell, loc, this.settings);
     else if (this.screen === "data") this.renderData(shell, loc, this.settings);
     else this.renderErase(shell, loc);
 
@@ -414,7 +417,7 @@ export class SettingsView {
       ? this.draftEval?.reason ?? null
       : null;
     if (this.lastScreen && screenChanged) {
-      const depth = { main: 0, goal: 1, data: 1, erase: 2 };
+      const depth = { main: 0, goal: 1, reminders: 1, data: 1, erase: 2 };
       shell.dataset.settingsEnter = depth[this.screen] > depth[this.lastScreen] ? "forward" : "back";
     }
     this.lastScreen = this.screen;
@@ -491,7 +494,25 @@ export class SettingsView {
         ? t(loc, "ui.settings.goalValueMl", { ml: formatNumber(loc, settings.goal.pureMl) })
         : t(loc, "ui.settings.goalValueOff");
 
+    const enabled = (["water", ...breakKinds] as const).filter((kind) =>
+      (kind === "water" ? preferences.waterAlert : preferences.breaks[kind].alert) !== "off");
+    const list = new Intl.ListFormat(loc).format(enabled.map((kind) => t(loc, `ui.breaks.${kind}`).toLocaleLowerCase(loc)));
+    const reminderSummary = enabled.length === 0 ? t(loc, "ui.breaks.allOff")
+      : enabled.length === 1 ? t(loc, "ui.breaks.only", { name: list })
+      : list.charAt(0).toLocaleUpperCase(loc) + list.slice(1);
+
     const rows = el("div", { className: "rows" }, [
+      createActionRow({
+        label: t(loc, "ui.breaks.title"),
+        value: reminderSummary,
+        focusKey: "nav-reminders",
+        onClick: () => {
+          this.screen = "reminders";
+          this.errorCode = null;
+          this.toast = null;
+          this.render();
+        },
+      }),
       el("div", { className: "row" }, [
         el("span", { className: "row__label", text: t(loc, "ui.settings.sound") }),
         createSwitch(
@@ -688,6 +709,123 @@ export class SettingsView {
     ]);
 
     shell.append(body, footer);
+  }
+
+  private renderReminders(shell: HTMLElement, loc: Locale, settings: FullSettings): void {
+    const { preferences, notifications } = settings;
+    const breakNotify = breakKinds.some((kind) => preferences.breaks[kind].alert === "notify");
+    const notify = breakNotify || preferences.waterAlert === "notify";
+    const unavailable = notifications === "denied" || notifications === "unsupported";
+
+    const rows = el("div", { className: "rows reminder-rows" });
+    for (const kind of ["water", ...breakKinds] as const) {
+      const setting = kind === "water" ? null : preferences.breaks[kind];
+      const alert = setting?.alert ?? preferences.waterAlert;
+      const name = t(loc, `ui.breaks.${kind}`);
+      const label = name.charAt(0).toLocaleUpperCase(loc) + name.slice(1);
+      const focusKey = `reminders-${kind}`;
+      const segmented = createSegmented({
+        ariaLabel: label,
+        focusKey,
+        selected: alert,
+        items: (["off", "quiet", "notify"] as const).map((value) => ({
+          value,
+          label: t(loc, `ui.breaks.${value}`),
+        })),
+        onSelect: (next: Alert) => {
+          if (next === alert) return;
+          const updated = kind === "water"
+            ? { ...preferences, waterAlert: next }
+            : { ...preferences, breaks: { ...preferences.breaks, [kind]: { ...preferences.breaks[kind], alert: next } } };
+          this.savePrefs(updated, `${focusKey}-${next}`);
+        },
+      });
+      if (this.pending) {
+        for (const button of segmented.querySelectorAll("button")) button.setAttribute("aria-disabled", "true");
+      }
+      rows.append(el("div", { className: "row row--segmented reminder-goal" }, [
+        el("span", { className: "row__label", text: label }),
+        segmented,
+      ]));
+
+      if (kind === "water" || !setting || setting.alert === "off") continue;
+      const interval = createSelectRow({
+        id: `reminder-interval-${kind}`,
+        label: t(loc, "ui.breaks.interval"),
+        options: [20, 30, 45, 60, 90, 120].map((min) => ({
+          value: String(min),
+          label: t(loc, "ui.breaks.minutes", { min }),
+        })),
+        selected: String(setting.everyMin),
+        onChange: (value) => this.savePrefs({
+          ...preferences,
+          breaks: { ...preferences.breaks, [kind]: { ...setting, everyMin: Number(value) } },
+        }),
+      });
+      const select = interval.querySelector("select")!;
+      select.setAttribute("aria-label", t(loc, "ui.breaks.intervalLabel", { name: label }));
+      interval.append(el("button", {
+        className: "btn btn--link reminder-try",
+        text: t(loc, "ui.breaks.try"),
+        attrs: {
+          type: "button",
+          "data-focus-key": `try-${kind}`,
+          "aria-label": t(loc, "ui.breaks.tryLabel", { name: label }),
+          disabled: this.pending || undefined,
+        },
+        on: { click: () => {
+          this.toast = null;
+          this.runTask(async () => {
+            const notice = await call("test_break", { kind });
+            if (!this.isAlive()) return;
+            if (notice.status !== "accepted") throw "internal";
+            this.toast = t(loc, "ui.settings.testSent");
+            announce(this.toast);
+          }, { lock: true });
+        } },
+      }));
+      rows.append(interval);
+    }
+
+    rows.append(el("div", { className: "row" }, [
+      el("span", { className: "row__label", text: t(loc, "ui.breaks.sound") }),
+      createSwitch(
+        preferences.breakSound,
+        t(loc, "ui.breaks.sound"),
+        (next) => this.savePrefs({ ...preferences, breakSound: next }),
+        "reminders-sound",
+        this.pending || !breakNotify,
+      ),
+    ]));
+
+    shell.append(
+      el("div", { className: "panel-body reminder-body" }, [
+        this.errorBanner.el,
+        el("h1", { className: "panel-title", text: t(loc, "ui.breaks.title") }),
+        el("p", { className: "note", text: t(loc, "ui.breaks.quietNote") }),
+        unavailable && notify ? el("div", { className: "callout" }, [
+          el("p", { className: "callout__text", text: t(loc, "ui.breaks.permission") }),
+        ]) : false,
+        rows,
+        this.toast ? el("p", { className: "status-toast", text: this.toast }) : false,
+        el("p", { className: "note", text: t(loc, "ui.breaks.rules") }),
+        el("p", { className: "note", text: t(loc, "ui.breaks.comfort") }),
+      ]),
+      el("div", { className: "panel-footer" }, [
+        el("button", {
+          className: "btn btn--secondary btn--fill",
+          text: t(loc, "ui.onboarding.back"),
+          attrs: { type: "button", disabled: this.pending || undefined },
+          on: { click: () => {
+            this.screen = "main";
+            this.errorCode = null;
+            this.toast = null;
+            this.render();
+            this.container.querySelector<HTMLButtonElement>('[data-focus-key="nav-reminders"]')?.focus();
+          } },
+        }),
+      ]),
+    );
   }
 
   private formatDrinksSummary(loc: Locale): string {

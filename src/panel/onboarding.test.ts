@@ -1,5 +1,6 @@
+import { preferences as defaultPreferences } from "../shared/fixtures";
 import { describe, expect, it, vi } from "vitest";
-import type { Evaluation, GoalInput, Profile, Snapshot } from "../shared/contract";
+import type { Evaluation, GoalInput, Preferences, Profile, Snapshot } from "../shared/contract";
 import { OnboardingFlow } from "./onboarding";
 
 function makeSnap(): Snapshot {
@@ -32,10 +33,11 @@ function makeDeps(evalResult: Evaluation) {
   const requestNotifications = vi.fn(async () => "granted");
   const closeWindow = vi.fn(async () => null);
   const evaluateProfile = vi.fn(async () => evalResult);
-  const savePreferences = vi.fn(async () => makeSnap());
+  const savePreferences = vi.fn(async (_preferences: Preferences) => makeSnap());
   return {
     deps: { evaluateProfile, savePreferences, saveProfile, requestNotifications, closeWindow },
     saveProfile,
+    savePreferences,
     requestNotifications,
     closeWindow,
     evaluateProfile,
@@ -71,6 +73,8 @@ describe("OnboardingFlow", () => {
     expect(h.flow.profile.screening).toBe("yes");
 
     await h.flow.finishPassive();
+    expect(h.flow.step).toBe("breaks");
+    await h.flow.finishBreaks();
     expect(h.saveProfile).toHaveBeenCalledTimes(1);
     const [savedProfile, savedGoal] = h.saveProfile.mock.calls[0]!;
     expect(savedProfile.screening).toBe("yes");
@@ -94,6 +98,38 @@ describe("OnboardingFlow", () => {
     await h.flow.proceedFromProfile();
     expect(h.flow.step).toBe("passive");
     expect(h.evaluateProfile).not.toHaveBeenCalled();
+    await h.flow.finishPassive();
+    expect(h.flow.step).toBe("breaks");
+    expect(h.requestNotifications).not.toHaveBeenCalled();
+    h.flow.breakChoices.move = true;
+    await h.flow.finishBreaks();
+    expect(h.requestNotifications).toHaveBeenCalledOnce();
+    expect(h.savePreferences.mock.calls[0]?.[0].breaks.move.alert).toBe("notify");
+  });
+
+  it.each(["granted", "denied"] as const)("saves selected breaks with permission %s", async (permission) => {
+    const h = makeHarness(outsideEval);
+    h.requestNotifications.mockResolvedValue(permission);
+    h.flow.step = "manual";
+    await h.flow.finishManual(1800);
+    if (permission === "denied") {
+      expect(h.flow.step).toBe("notifNotice");
+      h.flow.continueFromNotice();
+    }
+    expect(h.flow.breakChoices).toEqual({ eyes: false, posture: false, move: false });
+    h.flow.breakChoices.eyes = true;
+    h.flow.backFromBreaks();
+    expect(h.flow.step).toBe(permission === "denied" ? "notifNotice" : "manual");
+    if (permission === "denied") h.flow.continueFromNotice();
+    else await h.flow.finishManual(1800);
+    await h.flow.finishBreaks();
+    expect(h.savePreferences).toHaveBeenCalledWith({
+      ...defaultPreferences,
+      breaks: {
+        ...defaultPreferences.breaks,
+        eyes: { ...defaultPreferences.breaks.eyes, alert: permission === "granted" ? "notify" : "quiet" },
+      },
+    });
   });
 
   it("maps strong heat or exercise Yes to hot/high and manual goal", async () => {
@@ -108,6 +144,8 @@ describe("OnboardingFlow", () => {
     expect(h.flow.step).toBe("manual");
 
     await h.flow.finishManual(1800);
+    expect(h.flow.step).toBe("breaks");
+    await h.flow.finishBreaks();
     expect(h.saveProfile).toHaveBeenCalledWith(h.flow.profile, { method: "manual", pureMl: 1800 });
     expect(h.requestNotifications).toHaveBeenCalledTimes(1);
     expect(h.closeWindow).toHaveBeenCalledTimes(1);
@@ -125,6 +163,8 @@ describe("OnboardingFlow", () => {
     expect(h.flow.step).toBe("estimate");
 
     await h.flow.finishCalculated();
+    expect(h.flow.step).toBe("breaks");
+    await h.flow.finishBreaks();
     expect(h.saveProfile).toHaveBeenCalledWith(h.flow.profile, {
       method: "efsa2010-v1",
       foodMl: 500,
