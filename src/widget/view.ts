@@ -45,6 +45,8 @@ export class WidgetView {
   private readonly progressEl: HTMLDivElement;
   private readonly drawerEl: HTMLDivElement;
   private readonly controller: WidgetController;
+  private readonly announcedBreakIds = new Set<string>();
+  private eyesTimer: { id: string; deadline: number; interval: ReturnType<typeof setInterval> } | null = null;
   private lastAnnouncedKey = "";
   private customAmountDraft = "300";
   private customValidationError: string | null = null;
@@ -105,6 +107,7 @@ export class WidgetView {
   }
 
   renderLoading(): void {
+    this.stopEyesTimer();
     cancelAnimationFrame(this.countFrame);
     this.splash?.remove();
     this.lastSnapshot = null;
@@ -121,6 +124,7 @@ export class WidgetView {
   }
 
   renderStartupError(locale: Locale, code: ErrorCode, onRetry: () => void): void {
+    this.stopEyesTimer();
     document.documentElement.lang = locale;
     cancelAnimationFrame(this.countFrame);
     this.splash?.remove();
@@ -218,6 +222,13 @@ export class WidgetView {
 
     const actionErrorText =
       !ui.failedEntry && ui.errorCode ? errorText(locale, ui.errorCode) : null;
+    const openBreak = !ui.failedEntry && !actionErrorText && !ui.justLogged && !snapshot.openNoticeId
+      ? snapshot.openBreak
+      : null;
+    if (this.eyesTimer && this.eyesTimer.id !== snapshot.openBreak?.id) this.stopEyesTimer();
+    const match = openBreak?.messageId.match(/^break\.(eyes|posture|move|moveEyes)\.[^.]+\.(\d+)$/);
+    const breakKind = match?.[1] ?? openBreak?.kind;
+    const breakArrival = !!openBreak && !this.announcedBreakIds.has(openBreak.id);
 
     // Top-right status badge.
     let statusNode: HTMLElement | null = null;
@@ -259,6 +270,9 @@ export class WidgetView {
         "widget-status",
         t(locale, "ui.widget.asleepAria", { time: timeStr }),
       );
+    } else if (!openBreak && snapshot.waterDueNow) {
+      const label = t(locale, "ui.widget.waterDue");
+      statusNode = this.buildStatus("clock", label, `widget-status${scrimClass}`, label);
     } else if (mode === "active" && nextMs !== null) {
       const timeStr = formatTime(locale, nextMs);
       const isIgnored = ignored > 0;
@@ -290,6 +304,9 @@ export class WidgetView {
       messageText = t(locale, "ui.widget.loggedMl", {
         ml: formatNumber(locale, ui.justLogged.ml),
       });
+    } else if (breakKind) {
+      const variant = Number(match?.[2] ?? 1) % 2 ? 1 : 2;
+      messageText = msg(locale, `breakWidget.${breakKind}.${variant}`);
     } else if (hold === "paused") {
       messageText =
         paused && paused.untilMs !== null
@@ -319,6 +336,11 @@ export class WidgetView {
     } else if (ui.statusNotice === "resumed") {
       this.announceOnce(`resumed:${nextMs ?? 0}`, t(locale, "ui.widget.resumedStatus"));
       ui.statusNotice = null;
+    }
+
+    if (breakArrival) {
+      this.announcedBreakIds.add(openBreak.id);
+      announce(messageText);
     }
 
     // Action buttons.
@@ -362,6 +384,40 @@ export class WidgetView {
           on: { click: () => void this.controller.undo() },
         }),
       );
+    } else if (openBreak) {
+      actions.push(moreBtn);
+      if (openBreak.canSnooze) {
+        actions.push(el("button", {
+          className: "btn-circle",
+          attrs: {
+            type: "button",
+            "data-focus-key": "break-snooze",
+            "aria-label": t(locale, "ui.breaks.snoozeAria", { min: snapshot.snoozeMin }),
+            "aria-disabled": ui.pending ? "true" : undefined,
+          },
+          on: { click: () => {
+            if (this.lastSnapshot?.openBreak?.id !== openBreak.id) return;
+            this.stopEyesTimer();
+            void this.controller.answerBreak(openBreak.id, "snoozed");
+          } },
+        }, [createIcon("snooze", 18, 2)]));
+      }
+      actions.push(el("button", {
+        className: "btn btn--primary",
+        text: t(locale, "ui.breaks.done"),
+        attrs: {
+          type: "button",
+          "data-focus-key": "primary-action",
+          "data-eyes-id": breakKind === "eyes" ? openBreak.id : undefined,
+          "aria-label": breakKind === "eyes" ? t(locale, "ui.breaks.startTimer") : undefined,
+          "aria-disabled": ui.pending ? "true" : undefined,
+        },
+        on: { click: (event) => {
+          if (event.detail > 1) return;
+          if (breakKind === "eyes") this.pressEyesButton(openBreak.id);
+          else void this.controller.answerBreak(openBreak.id, "done");
+        } },
+      }));
     } else if (hold === "paused") {
       actions.push(
         moreBtn,
@@ -469,7 +525,18 @@ export class WidgetView {
       else top.append(statusNode);
     }
     this.contentEl.querySelector(".widget-sub")!.textContent = subText;
-    const message = this.contentEl.querySelector<HTMLElement>(".widget-msg")!;
+    let bottom = this.contentEl.querySelector<HTMLElement>(".widget-bottom")!;
+    if (breakArrival) {
+      const arriving = el("div", {
+        className: "widget-bottom",
+        attrs: { "data-break-arrival": "" },
+      }, [...bottom.children]);
+      bottom.replaceWith(arriving);
+      bottom = arriving;
+    } else if (!openBreak) {
+      bottom.removeAttribute("data-break-arrival");
+    }
+    const message = bottom.querySelector<HTMLElement>(".widget-msg")!;
     if (message.textContent !== messageText || logged) {
       const line = el("p", {
         className: logged ? "widget-msg widget-msg--logged" : "widget-msg",
@@ -482,7 +549,8 @@ export class WidgetView {
     } else {
       message.removeAttribute("role");
     }
-    this.contentEl.querySelector(".widget-actions")!.replaceChildren(...actions);
+    bottom.querySelector(".widget-actions")!.replaceChildren(...actions);
+    this.updateEyesButton();
 
     if (waterChanged) {
       this.waterMotion?.cancel();
@@ -586,7 +654,7 @@ export class WidgetView {
     clear(this.drawerEl);
     if (ui.drawer === "menu") {
       this.lastCustomKey = "";
-      this.renderMenuDrawer(snapshot);
+      this.renderMenuDrawer(snapshot, !!openBreak);
       if (drawerChanged && (prevDrawer === "custom" || prevDrawer === "pause")) {
         const triggerKey = prevDrawer === "custom" ? "open-custom" : "open-pause";
         const trigger = this.drawerEl.querySelector<HTMLElement>(`[data-focus-key="${triggerKey}"]`);
@@ -617,6 +685,52 @@ export class WidgetView {
     }
   }
 
+  private stopEyesTimer(): void {
+    if (!this.eyesTimer) return;
+    clearInterval(this.eyesTimer.interval);
+    this.eyesTimer = null;
+  }
+
+  private pressEyesButton(id: string): void {
+    if (this.lastSnapshot?.openBreak?.id !== id || this.controller.ui.pending) return;
+    if (this.eyesTimer?.id === id) {
+      this.finishEyesTimer(id);
+      return;
+    }
+    this.eyesTimer = {
+      id,
+      deadline: Date.now() + 20_000,
+      interval: setInterval(() => {
+        if (this.eyesTimer && Date.now() >= this.eyesTimer.deadline && !this.controller.ui.pending) {
+          this.finishEyesTimer(id);
+        } else {
+          this.updateEyesButton();
+        }
+      }, 100),
+    };
+    announce(t(this.lastSnapshot.locale, "ui.breaks.timerStarted"));
+    this.updateEyesButton();
+  }
+
+  private finishEyesTimer(id: string): void {
+    this.stopEyesTimer();
+    if (this.lastSnapshot?.openBreak?.id !== id) return;
+    announce(t(this.lastSnapshot.locale, "ui.breaks.timerEnded"));
+    void this.controller.answerBreak(id, "done");
+  }
+
+  private updateEyesButton(): void {
+    const button = this.contentEl.querySelector<HTMLButtonElement>("[data-eyes-id]");
+    if (!button || !this.lastSnapshot) return;
+    const running = this.eyesTimer?.id === button.dataset.eyesId ? this.eyesTimer : null;
+    const remaining = running ? Math.max(0, running.deadline - Date.now()) : 20_000;
+    const seconds = `${Math.ceil(remaining / 1000)} s`;
+    if (button.textContent !== seconds) button.textContent = seconds;
+    button.setAttribute("aria-label", t(this.lastSnapshot.locale, running ? "ui.breaks.done" : "ui.breaks.startTimer"));
+    button.style.setProperty("--eyes-progress", `${100 - remaining / 200}%`);
+    button.toggleAttribute("data-counting", !!running);
+  }
+
   private buildStatus(icon: IconName, text: string, className: string, ariaLabel: string): HTMLElement {
     return el(
       "span",
@@ -635,10 +749,11 @@ export class WidgetView {
     announce(text);
   }
 
-  private renderMenuDrawer(snapshot: Snapshot): void {
+  private renderMenuDrawer(snapshot: Snapshot, showQuick: boolean): void {
     const { locale, quickMl, snoozeMin, mode, hold } = snapshot;
     const { ui } = this.controller;
     const presets = secondaryVolumes(quickMl);
+    if (showQuick) presets.unshift(quickMl);
     const canPauseOrSnooze = mode === "active";
 
     const volGrid = el("div", { className: "volume-grid" });

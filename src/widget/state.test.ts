@@ -45,6 +45,7 @@ function makeHarness(overrides: Partial<{
   const controller = new WidgetController(store, {
     addEntry,
     deleteEntry,
+    answerBreak: vi.fn(),
     snooze: async () => makeSnap(1000),
     pause: async () => makeSnap(1000),
     openPanel: async () => null,

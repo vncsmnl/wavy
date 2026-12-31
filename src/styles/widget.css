@@ -465,3 +465,25 @@
     animation: none;
   }
 }
+
+.widget-bottom[data-break-arrival] {
+  animation: widget-message-in var(--dur-move) var(--ease-out);
+}
+
+.widget-actions [data-eyes-id] {
+  min-width: 4rem;
+}
+
+.widget-bottom .widget-actions .btn[data-counting] {
+  background-image: linear-gradient(to right, #0002 var(--eyes-progress), transparent var(--eyes-progress));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .widget-bottom[data-break-arrival] {
+    animation: none;
+  }
+
+  .widget-bottom .widget-actions .btn[data-counting] {
+    background-image: none;
+  }
+}

@@ -64,6 +64,7 @@ it("starts dragging only on single left presses on non-interactive parts of the 
   const controller = new WidgetController(new SnapshotStore(), {
     addEntry: vi.fn(),
     deleteEntry: vi.fn(),
+    answerBreak: vi.fn(),
     snooze: vi.fn(),
     pause: vi.fn(),
     openPanel: vi.fn(),
@@ -105,6 +106,7 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     const controller = new WidgetController(store, {
       addEntry: async () => makeSnapshot(),
       deleteEntry: async () => makeSnapshot(),
+      answerBreak: vi.fn(),
       snooze: async () => makeSnapshot(),
       pause: async () => makeSnapshot(),
       openPanel: async () => null,
@@ -154,6 +156,7 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
       deleteEntry: async () => {
         throw "storage";
       },
+      answerBreak: vi.fn(),
       snooze: async () => {
         throw "storage";
       },
@@ -258,6 +261,7 @@ describe("Keyboard accessibility — widget", () => {
     const controller = new WidgetController(store, {
       addEntry,
       deleteEntry: async () => makeSnapshot(),
+      answerBreak: vi.fn(),
       snooze: async () => makeSnapshot(),
       pause: async () => makeSnapshot(),
       openPanel: async () => null,
@@ -297,6 +301,7 @@ it("animates only same-day water growth and preserves the pop on an identical sn
   const controller = new WidgetController(new SnapshotStore(), {
     addEntry: vi.fn(),
     deleteEntry: vi.fn(),
+    answerBreak: vi.fn(),
     snooze: vi.fn(),
     pause: vi.fn(),
     openPanel: vi.fn(),
@@ -351,6 +356,7 @@ it("keeps the approved resting levels from empty to full", () => {
   const controller = new WidgetController(new SnapshotStore(), {
     addEntry: vi.fn(),
     deleteEntry: vi.fn(),
+    answerBreak: vi.fn(),
     snooze: vi.fn(),
     pause: vi.fn(),
     openPanel: vi.fn(),
@@ -378,6 +384,7 @@ it("only celebrates a new goal status and animates drawer navigation in either d
   const controller = new WidgetController(new SnapshotStore(), {
     addEntry: vi.fn(),
     deleteEntry: vi.fn(),
+    answerBreak: vi.fn(),
     snooze: vi.fn(),
     pause: vi.fn(),
     openPanel: vi.fn(),
@@ -435,7 +442,7 @@ it.each([true, false])("keeps counting through log renders (event first: %s)", (
   });
   const app = document.getElementById("app")!;
   const controller = new WidgetController(new SnapshotStore(), {
-    addEntry: vi.fn(), deleteEntry: vi.fn(), snooze: vi.fn(), pause: vi.fn(),
+    addEntry: vi.fn(), deleteEntry: vi.fn(), answerBreak: vi.fn(), snooze: vi.fn(), pause: vi.fn(),
     openPanel: vi.fn(), closeWindow: vi.fn(), startDragging: vi.fn(),
   });
   const view = new WidgetView(app, controller);

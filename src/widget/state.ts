@@ -1,4 +1,5 @@
 import type {
+  BreakResponse,
   ErrorCode,
   Kind,
   NewEntry,
@@ -14,6 +15,7 @@ export type DrawerMode = "closed" | "menu" | "custom" | "pause";
 export interface WidgetDeps {
   addEntry: (entry: NewEntry) => Promise<Snapshot>;
   deleteEntry: (id: string) => Promise<Snapshot>;
+  answerBreak: (id: string, response: BreakResponse) => Promise<Snapshot>;
   snooze: (noticeId: string | null) => Promise<Snapshot>;
   pause: (duration: PauseFor) => Promise<Snapshot>;
   openPanel: (panel: Panel) => Promise<null>;
@@ -197,6 +199,26 @@ export class WidgetController {
     } catch (err) {
       this.recordError(toErrorCode(err));
       return false;
+    } finally {
+      this.inFlight = false;
+      this.ui.pending = false;
+      this.emit();
+    }
+  }
+
+  async answerBreak(id: string, response: BreakResponse): Promise<void> {
+    const current = this.store.snapshot?.openBreak;
+    if (this.inFlight || current?.id !== id || (response === "snoozed" && !current.canSnooze)) return;
+    this.inFlight = true;
+    this.ui.pending = true;
+    this.emit();
+    const startGen = this.store.generation;
+    try {
+      const snap = await this.deps.answerBreak(id, response);
+      this.store.applyMutationResult(snap, startGen);
+      this.ui.errorCode = null;
+    } catch (err) {
+      if (this.store.snapshot?.openBreak?.id === id) this.recordError(toErrorCode(err));
     } finally {
       this.inFlight = false;
       this.ui.pending = false;
