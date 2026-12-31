@@ -1,5 +1,6 @@
 //! Time since the last keyboard or mouse input.
 
+#[cfg(any(not(target_os = "linux"), test))]
 use std::time::Duration;
 
 /// Returns the system input idle time, or `None` when it is unavailable.
