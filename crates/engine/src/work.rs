@@ -406,7 +406,7 @@ impl<'a> Work<'a> {
             return Ok(None);
         }
         // Before holding: a point that fails a gate now must not come back when the gate opens.
-        let Some((goal_id, goal_ml)) = self.reminder_goal()? else {
+        let Some((goal_id, _)) = self.reminder_goal()? else {
             self.plan()?;
             return Ok(None);
         };
@@ -432,15 +432,22 @@ impl<'a> Work<'a> {
             self.breaks.water_wait = Some(WaterWait::InputUntil(end));
             return Ok(None);
         }
-        let near = waiting
-            && schedule::next_point(&self.now, &preferences, goal_ml, None).is_some_and(|next| {
-                next.as_millisecond() - self.now_ms < schedule::COOLDOWN_MIN * MINUTE_MS
-            });
-        let reminder = if near {
-            None
-        } else {
-            self.reserve_due(due, goal_id)?
-        };
+        if waiting {
+            // Drop it only for the reminder that would really come next: a grid point can be near
+            // and still be skipped.
+            let kind = self.schedule.due_kind;
+            self.plan()?;
+            if self
+                .schedule
+                .due_ms
+                .is_some_and(|next| next - self.now_ms < schedule::COOLDOWN_MIN * MINUTE_MS)
+            {
+                return Ok(None);
+            }
+            self.schedule.due_ms = Some(due);
+            self.schedule.due_kind = kind;
+        }
+        let reminder = self.reserve_due(due, goal_id)?;
         self.plan()?;
         Ok(reminder)
     }

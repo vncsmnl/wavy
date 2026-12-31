@@ -50,7 +50,7 @@ Sleeping until the due time would be wrong: `Instant` stops during suspend on Li
 
 **Waiting for input.** When the system reports at least three minutes without input, Wavy holds one due water notification until the first tick back. While typing, it waits for five seconds without input or five minutes from the due time, whichever comes first. A return from away and a requested snooze both skip this typing delay. The usual 30 s loop checks for input. With no idle reading, neither delay applies. Quiet water hints keep their schedule.
 
-The wait lives in memory. While Wavy waits for typing to stop, the widget and the menu show the latest time the reminder can arrive, and Snooze works. While the person is away, they show no next time. A point that fails a gate is dropped, not held. Wavy checks the gates again before sending, and skips the held point if the next regular point is less than ten minutes away. Sleep, a new day or replanning clears the wait.
+The wait lives in memory. While Wavy waits for typing to stop, the widget and the menu show the latest time the reminder can arrive, and Snooze works. While the person is away, they show no next time. A point that fails a gate is dropped, not held. Wavy checks the gates again before sending, and skips the held point if the next regular reminder it would really send is less than ten minutes away. Sleep, a new day or replanning clears the wait.
 
 **Reserve before showing.** A unique `slot` row is committed first. A crash between commit and display loses one reminder and never duplicates one. On start, a leftover `reserved` row becomes `unknown` and is not resent.
 

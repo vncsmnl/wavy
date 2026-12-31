@@ -902,3 +902,27 @@ fn an_expired_away_notice_stays_on_screen_and_can_still_log() {
     assert_eq!(rig.engine.add_quick(Some((&id, 250))).unwrap().pure_ml, 250);
     assert_eq!(rig.notices()[0].response, Some(NoticeResponse::Cancelled));
 }
+
+#[test]
+fn a_held_snooze_is_not_dropped_for_a_point_that_will_be_skipped() {
+    let rig = Rig::ready("2026-12-30 07:59");
+    *lock(&rig.idle) = Some(Duration::from_secs(180));
+    rig.run_until("2026-12-30 09:45");
+    *lock(&rig.idle) = Some(Duration::from_secs(10));
+    rig.engine.tick().unwrap();
+    assert_eq!(rig.notifier.count(), 1);
+    // The late one skips 10:00.
+    assert_eq!(rig.next(), Some(ms("2026-12-30 12:00")));
+
+    rig.jump("2026-12-30 09:46");
+    rig.engine.snooze(None).unwrap();
+    *lock(&rig.idle) = Some(Duration::from_secs(180));
+    rig.run_until("2026-12-30 09:56");
+    assert_eq!(rig.notifier.count(), 1);
+
+    *lock(&rig.idle) = Some(Duration::from_secs(10));
+    rig.run_until("2026-12-30 09:57");
+    assert_eq!(rig.notifier.count(), 2);
+    assert_eq!(rig.notices()[0].kind, wavy_core::NoticeKind::Snooze);
+    assert_eq!(rig.next(), Some(ms("2026-12-30 12:00")));
+}
