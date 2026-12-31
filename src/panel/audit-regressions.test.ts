@@ -473,7 +473,7 @@ describe("Audit regressions — panel (Findings 1-7, 9)", () => {
     expect(!!app.querySelector('[role="tablist"]')).toBe(averageMl !== null);
     if (averageMl === null) {
       [...app.querySelectorAll("button")].find((b) => b.textContent === "Choose a day")!.click();
-      expect(app.querySelector('[role="tablist"]')).not.toBeNull();
+      expect(document.activeElement).toBe(app.querySelector('[aria-selected="true"]'));
       expect(app.querySelector('[data-focus-key="week-2026-12-29"]')).not.toBeNull();
     }
   });

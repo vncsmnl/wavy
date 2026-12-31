@@ -354,6 +354,8 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     const { store, push } = makeStore(makeSnapshot({ locale, onboarded: true }));
     await store.start();
     await new SettingsView(app, store).mount();
+    expect(app.querySelector(".settings-updates [role=status]")).toBeNull();
+    expect(app.textContent?.split(settings.version)).toHaveLength(2);
     clickButton(app, check);
     push(makeSnapshot({ locale, onboarded: true, availableUpdate: "0.5.1" }));
     await flush();
@@ -371,9 +373,121 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     const { store } = makeStore(makeSnapshot({ onboarded: true }));
     await store.start();
     await new SettingsView(app, store).mount();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="check-now"]')!.focus();
     clickButton(app, "Check now");
+    expect(document.activeElement?.getAttribute("aria-disabled")).toBe("true");
     await flush();
+    expect(document.activeElement?.getAttribute("data-focus-key")).toBe("check-now");
     expect(app.textContent).toContain(offline ? "Could not check" : "Up to date");
+  });
+
+  it("queues switches, selects and nested reminder edits behind a save", async () => {
+    const settings = makeSettings();
+    settings.preferences.breaks.eyes.alert = "quiet";
+    const checkUpdates = !settings.preferences.checkUpdates;
+    const gate = deferred<void>();
+    mockCall.mockImplementation(async (name, args) => {
+      if (name === "get_settings") return settings;
+      if (name === "save_preferences") {
+        await gate.promise;
+        settings.preferences = args.preferences;
+      }
+      return makeSnapshot();
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    const click = (key: string) => app.querySelector<HTMLButtonElement>(`[data-focus-key="${key}"]`)!.click();
+    const choose = (id: string, value: string) => {
+      const select = app.querySelector<HTMLSelectElement>("#" + id)!;
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    };
+    click("settings-sound");
+    click("settings-updates");
+    choose("set-snooze", "20");
+    click("nav-reminders");
+    click("reminders-eyes-notify");
+    choose("reminder-interval-eyes", "45");
+    click("reminders-move-quiet");
+    gate.resolve();
+    await flush();
+    expect(settings.preferences).toMatchObject({
+      sound: false, checkUpdates, snoozeMin: 20,
+      breaks: { eyes: { alert: "notify", everyMin: 45 }, move: { alert: "quiet" } },
+    });
+  });
+
+  it("keeps partial sleep typing while wake saves", async () => {
+    mockCall.mockImplementation(async (name) => name === "get_settings" ? makeSettings() : makeSnapshot());
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="set-wake-toggle"]')!.click();
+    const wake = app.querySelector<HTMLInputElement>("#set-wake")!;
+    wake.value = "08:00";
+    wake.dispatchEvent(new Event("change"));
+    const sleep = app.querySelector<HTMLInputElement>("#set-sleep")!;
+    sleep.focus();
+    sleep.value = "22";
+    sleep.dispatchEvent(new Event("input"));
+    await flush();
+    expect((document.activeElement as HTMLInputElement).value).toBe("22");
+  });
+
+  it("refreshes both hour ranges after restore", async () => {
+    const settings = makeSettings();
+    mockCall.mockImplementation(async (name) => {
+      if (name === "get_settings") return settings;
+      if (name === "preview_import") return { token: "test", schemaVersion: 4, entries: 2 };
+      if (name === "apply_import") settings.preferences = {
+        ...settings.preferences, wakeMin: 480, sleepMin: 1320,
+        weekend: { mode: "own", wakeMin: 600, sleepMin: 1380 },
+      };
+      return makeSnapshot();
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    clickButton(app, "Your data");
+    clickButton(app, "Restore from JSON");
+    await flush();
+    clickButton(app, "Replace data");
+    await flush();
+    app.querySelector<HTMLButtonElement>(".back-btn")!.click();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="set-wake-toggle"]')!.click();
+    expect([...app.querySelectorAll<HTMLInputElement>(".row-expand .time-input")].map(i => i.value))
+      .toEqual(["08:00", "22:00", "10:00", "23:00"]);
+  });
+
+  it("keeps Until open after a preset finishes and saves custom glass on Enter", async () => {
+    mockCall.mockImplementation(async (name) => name === "get_settings" ? makeSettings() : makeSnapshot());
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    const select = app.querySelector<HTMLSelectElement>("#set-pause")!;
+    expect(select.options[select.options.length - 1]!.value).toBe("until");
+    for (const value of ["30m", "until"]) {
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    }
+    await flush();
+    expect(app.querySelector<HTMLInputElement>("#pause-time")!.form!.hidden).toBe(false);
+    const quick = app.querySelector<HTMLSelectElement>("#set-quick")!;
+    quick.value = "custom";
+    quick.dispatchEvent(new Event("change"));
+    const input = app.querySelector<HTMLInputElement>("#quick-ml")!;
+    input.value = "330";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flush();
+    expect(mockCall).toHaveBeenCalledWith("save_preferences", {
+      preferences: expect.objectContaining({ quickMl: 330 }),
+    });
   });
 
   it("offers a short pause and submits a local deadline only on confirmation", async () => {
@@ -953,11 +1067,11 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
       { value: "current", label: "Until 15:30" },
       { value: "off", label: "Off" },
       { value: "30m", label: "30 minutes" },
-      { value: "until", label: "Until…" },
       { value: "1h", label: "1 hour" },
       { value: "2h", label: "2 hours" },
       { value: "tomorrow", label: "Until tomorrow" },
       { value: "forever", label: "Until I resume" },
+      { value: "until", label: "Until…" },
     ]);
 
     // Selecting the running pause entry itself is a no-op.
@@ -980,7 +1094,7 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     await flush();
     expect(mockCall).toHaveBeenCalledWith("pause", { duration: "forever" });
     expect(select().value).toBe("forever");
-    expect(options().map((o) => o.value)).toEqual(["off", "30m", "until", "1h", "2h", "tomorrow", "forever"]);
+    expect(options().map((o) => o.value)).toEqual(["off", "30m", "1h", "2h", "tomorrow", "forever", "until"]);
 
     // Switching to off keeps all choices with "off" selected.
     select().value = "off";
@@ -988,6 +1102,6 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     await flush();
     expect(mockCall).toHaveBeenCalledWith("pause", { duration: "off" });
     expect(select().value).toBe("off");
-    expect(options().map((o) => o.value)).toEqual(["off", "30m", "until", "1h", "2h", "tomorrow", "forever"]);
+    expect(options().map((o) => o.value)).toEqual(["off", "30m", "1h", "2h", "tomorrow", "forever", "until"]);
   });
 });

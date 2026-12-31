@@ -58,6 +58,8 @@ import type { SnapshotStore } from "../shared/store";
 import { breakKinds } from "../shared/breaks";
 import { renderSegmentSelection } from "./segment-arrival";
 
+type PrefChange = Partial<Preferences> | ((prefs: Preferences) => Partial<Preferences>);
+
 type SettingsScreen = "main" | "goal" | "reminders" | "data" | "erase";
 
 export class SettingsView {
@@ -100,7 +102,7 @@ export class SettingsView {
   private pending = false;
   private pauseDraft: string | null = null;
   private glassDraft: string | null = null;
-  private queuedPrefs: Partial<Preferences> | null = null;
+  private queuedPrefs: PrefChange[] = [];
   private disposed = false;
 
   constructor(container: HTMLElement, store: SnapshotStore) {
@@ -165,10 +167,8 @@ export class SettingsView {
       .finally(() => {
         if (opts.lock) this.pending = false;
         if (!this.isAlive()) return;
-        if (opts.lock && this.queuedPrefs) {
-          const change = this.queuedPrefs;
-          this.queuedPrefs = null;
-          this.changePrefs(change);
+        if (opts.lock && this.queuedPrefs.length) {
+          this.flushPrefs();
           return;
         }
         if (opts.segmentArrival) {
@@ -263,17 +263,19 @@ export class SettingsView {
     return p.screening === "yes" || p.screening === "unsure" || (p.age !== null && p.age < 18);
   }
 
-  private changePrefs(change: Partial<Preferences>): void {
-    if (!this.settings) return;
-    if (this.pending) {
-      this.queuedPrefs = { ...this.queuedPrefs, ...change };
-      return;
-    }
-    this.savePrefs({ ...this.settings.preferences, ...change });
+  private changePrefs(change: PrefChange, segmentArrival?: string): void {
+    this.queuedPrefs.push(change);
+    if (!this.pending) this.flushPrefs(segmentArrival);
   }
 
-  private savePrefs(next: Preferences, segmentArrival?: string): void {
+  private flushPrefs(segmentArrival?: string): void {
     if (!this.settings) return;
+    // Apply nested edits in order against the latest saved values.
+    let next = this.settings.preferences;
+    for (const change of this.queuedPrefs) {
+      next = { ...next, ...(typeof change === "function" ? change(next) : change) };
+    }
+    this.queuedPrefs = [];
     this.runTask(
       async () => {
         const startGen = this.store.generation;
@@ -449,7 +451,7 @@ export class SettingsView {
     if (this.screen === "main") this.renderMain(shell, loc, this.settings);
     else if (this.screen === "goal") this.renderGoal(shell, loc);
     else if (this.screen === "reminders") this.renderReminders(shell, loc, this.settings);
-    else if (this.screen === "data") this.renderData(shell, loc, this.settings);
+    else if (this.screen === "data") this.renderData(shell, loc);
     else this.renderErase(shell, loc);
 
     if (this.screen === "main") {
@@ -529,7 +531,7 @@ export class SettingsView {
         const startGen = this.store.generation;
         const nextSnap = await call("pause", { duration });
         if (!this.isAlive()) return;
-        this.pauseDraft = null;
+        if (typeof duration === "object") this.pauseDraft = null;
         this.store.applyMutationResult(nextSnap, startGen);
         this.errorCode = null;
       });
@@ -565,6 +567,9 @@ export class SettingsView {
         }
       },
     });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) input.dispatchEvent(new Event("change"));
+    });
     trackPress(input);
     input.required = true;
     field.hidden = !custom;
@@ -582,11 +587,11 @@ export class SettingsView {
         : []),
       { value: "off", label: t(loc, "ui.settings.pauseOff") },
       { value: "30m", label: t(loc, "ui.settings.pause30m") },
-      { value: "until", label: t(loc, "ui.settings.until") },
       { value: "1h", label: t(loc, "ui.settings.pause1h") },
       { value: "2h", label: t(loc, "ui.settings.pause2h") },
       { value: "tomorrow", label: t(loc, "ui.settings.pauseTomorrow") },
       { value: "forever", label: t(loc, "ui.settings.pauseForever") },
+      { value: "until", label: t(loc, "ui.settings.until") },
     ];
     const currentPause: PauseChoice = timedPause !== null
       ? "current"
@@ -623,9 +628,8 @@ export class SettingsView {
         createSwitch(
           preferences.sound,
           t(loc, "ui.settings.sound"),
-          (next) => this.savePrefs({ ...preferences, sound: next }),
+          () => this.changePrefs((prefs) => ({ sound: !prefs.sound })),
           "settings-sound",
-          this.pending,
         ),
       ]),
       createSelectRow({
@@ -653,7 +657,7 @@ export class SettingsView {
           label: t(loc, "ui.settings.snoozeOption", { min: m }),
         })),
         selected: String(preferences.snoozeMin),
-        onChange: (val) => this.savePrefs({ ...preferences, snoozeMin: Number(val) }),
+        onChange: (val) => this.changePrefs({ snoozeMin: Number(val) }),
       }),
       createSelectRow({
         id: "set-quick",
@@ -719,12 +723,9 @@ export class SettingsView {
           { value: "off", label: t(loc, "ui.settings.weekendOff") },
         ],
         selected: preferences.weekend.mode,
-        onChange: (mode) => {
-          const { wakeMin, sleepMin } = preferences;
-          // Own hours start as the weekday ones, so nothing changes until a time is edited.
-          const weekend: Weekend = mode === "own" ? { mode, wakeMin, sleepMin } : { mode };
-          this.savePrefs({ ...preferences, weekend });
-        },
+        onChange: (mode) => this.changePrefs(({ wakeMin, sleepMin }) => ({
+          weekend: mode === "own" ? { mode, wakeMin, sleepMin } : { mode },
+        })),
       }),
       preferences.weekend.mode === "own"
         ? createTimeRangeFields({
@@ -750,7 +751,7 @@ export class SettingsView {
           { value: "en", label: t(loc, "ui.settings.langEn") },
         ],
         selected: preferences.language,
-        onChange: (language) => this.savePrefs({ ...preferences, language }),
+        onChange: (language) => this.changePrefs({ language }),
       }),
       el("div", { className: "row row--segmented" }, [
         el("span", { className: "row__label", text: t(loc, "ui.settings.appearance") }),
@@ -764,7 +765,7 @@ export class SettingsView {
             { value: "light", label: t(loc, "ui.settings.themeLight") },
             { value: "dark", label: t(loc, "ui.settings.themeDark") },
           ],
-          onSelect: (theme) => this.savePrefs({ ...preferences, theme }, `settings-theme-${theme}`),
+          onSelect: (theme) => this.changePrefs({ theme }, `settings-theme-${theme}`),
         }),
       ]),
       el("div", { className: "row" }, [
@@ -782,37 +783,39 @@ export class SettingsView {
           this.pending,
         ),
       ]),
-      el("div", { className: "row" }, [
-        el("span", { className: "row__label", text: t(loc, "ui.settings.updates") }),
-        createSwitch(preferences.checkUpdates, t(loc, "ui.settings.updates"),
-          (checkUpdates) => this.savePrefs({ ...preferences, checkUpdates }),
-          "settings-updates", this.pending),
+      el("div", { className: "settings-updates" }, [
+        el("div", { className: "row" }, [
+          el("span", { className: "row__label", text: t(loc, "ui.settings.updates") }),
+          createSwitch(preferences.checkUpdates, t(loc, "ui.settings.updates"),
+            () => this.changePrefs((prefs) => ({ checkUpdates: !prefs.checkUpdates })),
+            "settings-updates"),
+        ]),
+        el("p", { className: "note", text: t(loc, "ui.settings.updatesHint") }),
+        el("p", { className: "note", text: t(loc, "ui.settings.aboutVersion", { version: settings.version }) }),
+        createActionRow({
+          label: t(loc, "ui.settings.checkNow"),
+          focusKey: "check-now",
+          chevron: false,
+          onClick: () => this.runTask(async () => {
+            try {
+              this.checkResult = (await call("check_updates")) ? null : "current";
+            } catch {
+              this.checkResult = "failedCheck";
+            }
+          }, { lock: true }),
+        }),
+        this.checkResult && !snap?.availableUpdate
+          ? el("p", { className: "note", attrs: { role: "status" },
+              text: t(loc, "ui.settings." + this.checkResult) })
+          : null,
+        snap?.availableUpdate
+          ? createActionRow({
+              label: t(loc, "ui.settings.available", { version: snap.availableUpdate }),
+              focusKey: "open-update",
+              onClick: () => this.runTask(() => call("open_update")),
+            })
+          : null,
       ]),
-      el("p", { className: "note", text: t(loc, "ui.settings.updatesHint") }),
-      el("p", { className: "note", text: t(loc, "ui.settings.aboutVersion", { version: settings.version }) }),
-      createActionRow({
-        label: t(loc, "ui.settings.checkNow"),
-        focusKey: "check-now",
-        disabled: this.pending,
-        chevron: false,
-        onClick: () => this.runTask(async () => {
-          try {
-            this.checkResult = (await call("check_updates")) ? null : "current";
-          } catch {
-            this.checkResult = "failedCheck";
-          }
-        }, { lock: true }),
-      }),
-      el("p", { className: "note", attrs: { role: "status" },
-        text: this.checkResult
-          ? t(loc, "ui.settings." + this.checkResult) : "" }),
-      snap?.availableUpdate
-        ? createActionRow({
-            label: t(loc, "ui.settings.available", { version: snap.availableUpdate }),
-            focusKey: "open-update",
-            onClick: () => this.runTask(() => call("open_update")),
-          })
-        : null,
       createActionRow({
         label: t(loc, "ui.settings.yourData"),
         focusKey: "nav-data",
@@ -824,6 +827,9 @@ export class SettingsView {
         },
       }),
     ]);
+
+    // A native disabled button loses focus while the check runs.
+    if (this.pending) rows.querySelector('[data-focus-key="check-now"]')?.setAttribute("aria-disabled", "true");
 
     if (!settings.tray) {
       rows.appendChild(
@@ -854,7 +860,7 @@ export class SettingsView {
           { value: "3", label: t(loc, "ui.settings.tone3") },
           { value: "4", label: t(loc, "ui.settings.tone4") },
         ],
-        onSelect: (val) => this.savePrefs({ ...preferences, initialLevel: Number(val) as Level }, `settings-tone-${val}`),
+        onSelect: (val) => this.changePrefs({ initialLevel: Number(val) as Level }, `settings-tone-${val}`),
       }),
       el("div", { className: "gap-8" }),
       el("p", { className: "note", text: t(loc, `ui.settings.tonePreview${preferences.initialLevel}`) }),
@@ -911,16 +917,14 @@ export class SettingsView {
           label: t(loc, `ui.breaks.${value}`),
         })),
         onSelect: (next: Alert) => {
-          if (next === alert) return;
-          const updated = kind === "water"
-            ? { ...preferences, waterAlert: next }
-            : { ...preferences, breaks: { ...preferences.breaks, [kind]: { ...preferences.breaks[kind], alert: next } } };
-          this.savePrefs(updated, `${focusKey}-${next}`);
+          this.changePrefs(
+            ({ breaks }) => kind === "water"
+              ? { waterAlert: next }
+              : { breaks: { ...breaks, [kind]: { ...breaks[kind], alert: next } } },
+            `${focusKey}-${next}`,
+          );
         },
       });
-      if (this.pending) {
-        for (const button of segmented.querySelectorAll("button")) button.setAttribute("aria-disabled", "true");
-      }
       rows.append(el("div", { className: "row row--segmented reminder-goal" }, [
         el("span", { className: "row__label", text: label }),
         segmented,
@@ -935,10 +939,9 @@ export class SettingsView {
           label: t(loc, "ui.breaks.minutes", { min }),
         })),
         selected: String(setting.everyMin),
-        onChange: (value) => this.savePrefs({
-          ...preferences,
-          breaks: { ...preferences.breaks, [kind]: { ...setting, everyMin: Number(value) } },
-        }),
+        onChange: (value) => this.changePrefs(({ breaks }) => ({
+          breaks: { ...breaks, [kind]: { ...breaks[kind], everyMin: Number(value) } },
+        })),
       });
       const select = interval.querySelector("select")!;
       select.setAttribute("aria-label", t(loc, "ui.breaks.intervalLabel", { name: label }));
@@ -970,10 +973,10 @@ export class SettingsView {
       createSwitch(
         preferences.breakSound,
         t(loc, "ui.breaks.sound"),
-        (next) => this.savePrefs({ ...preferences, breakSound: next }),
+        () => this.changePrefs((prefs) => ({ breakSound: !prefs.breakSound })),
         "reminders-sound",
         // The eye countdown ends with a tone in Quiet too.
-        this.pending || !(breakNotify || preferences.breaks.eyes.alert === "quiet"),
+        !(breakNotify || preferences.breaks.eyes.alert === "quiet"),
       ),
     ]));
 
@@ -1435,7 +1438,7 @@ export class SettingsView {
     shell.append(body, footer);
   }
 
-  private renderData(shell: HTMLElement, loc: Locale, settings: FullSettings): void {
+  private renderData(shell: HTMLElement, loc: Locale): void {
     const runExport = (format: "json" | "csv"): void => {
       this.runTask(
         async () => {
@@ -1542,6 +1545,8 @@ export class SettingsView {
                       const updated = await call("get_settings");
                       if (!this.isAlive()) return;
                       this.settings = updated;
+                      this.resetHourDrafts(updated.preferences);
+                      this.glassDraft = null;
                       this.importPreview = null;
                       this.toast = t(loc, "ui.settings.restoreDone");
                       announce(this.toast);
@@ -1564,7 +1569,6 @@ export class SettingsView {
       el("p", { className: "note", text: t(loc, "ui.settings.webviewNote") }),
       el("div", { className: "panel-spacer" }),
       el("div", { className: "about-block" }, [
-        el("p", { className: "note", text: t(loc, "ui.settings.aboutVersion", { version: settings.version }) }),
         el("p", { className: "note", text: t(loc, "ui.settings.aboutHealth") }),
       ]),
     ]);
