@@ -14,10 +14,14 @@ const SAMPLES: usize = 4;
 /// Pixels per unit of the logo drawing.
 const SCALE: f32 = 0.1475;
 
-/// The logo gradient: this blue at both sides, the lighter one in the middle.
-const WATER: [u8; 3] = [0x14, 0xa4, 0xf2];
-const WATER_LIGHT: [u8; 3] = [0x4a, 0xce, 0xfd];
+/// The logo gradient: the first blue at both sides, the lighter one in the middle.
+const BODY: [[u8; 3]; 2] = [[0x14, 0xa4, 0xf2], [0x4a, 0xce, 0xfd]];
+/// The water that rises inside the body.
+const WATER: [[u8; 3]; 2] = [[0x00, 0x5f, 0xdc], [0x0a, 0x82, 0xfc]];
+/// The body without water, where the system shows only opacity.
 const EMPTY_ALPHA: u32 = 140;
+/// macOS recolors tray icons, so there the water has to differ in opacity.
+const OPACITY_ONLY: bool = cfg!(target_os = "macos");
 const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +58,10 @@ impl Icon {
     }
 
     pub fn frame(self, index: usize) -> Image<'static> {
+        self.draw(index, OPACITY_ONLY)
+    }
+
+    fn draw(self, index: usize, opacity_only: bool) -> Image<'static> {
         let level = match self {
             Self::Water(level) | Self::Due(level) => level.min(LEVELS),
             Self::Paused => 0,
@@ -61,31 +69,45 @@ impl Icon {
         let phase = (index % FRAMES) as f32 / FRAMES as f32;
         let wave_alpha: [u32; SIZE * SAMPLES] = std::array::from_fn(|column| {
             let x = sample_position(column);
-            (227.0 + 28.0 * light(x, phase)).round() as u32
+            if opacity_only {
+                (227.0 + 28.0 * light(x, phase)).round() as u32
+            } else {
+                255
+            }
         });
+        let empty_alpha = if opacity_only { EMPTY_ALPHA } else { 255 };
         let mut rgba = Vec::with_capacity(SIZE * SIZE * 4);
         for (i, pixel) in MASK.iter().enumerate() {
             let (rgb, opacity) = match self {
                 Self::Paused => (PAUSED, u32::from(pixel.pause) * 255),
                 Self::Water(_) | Self::Due(_) => {
-                    let start = i % SIZE * SAMPLES;
-                    let wave = pixel.water[0]
-                        .iter()
-                        .zip(&pixel.water[level as usize])
-                        .zip(&wave_alpha[start..start + SAMPLES])
-                        .map(|((&body, &filled), &alpha)| {
-                            let filled = if level == 0 { 0 } else { filled };
-                            u32::from(body - filled) * EMPTY_ALPHA + u32::from(filled) * alpha
-                        })
-                        .sum::<u32>();
+                    let column = i % SIZE;
+                    let body = pixel.water[0];
+                    let water = if level == 0 {
+                        [0; SAMPLES]
+                    } else {
+                        pixel.water[level as usize]
+                    };
                     let dot = if matches!(self, Self::Due(_)) {
-                        u32::from(pixel.dot) * 255
+                        u32::from(pixel.dot)
                     } else {
                         0
                     };
-                    // The light travels through the water. The dot keeps still.
-                    let phase = if dot > 0 { 0.0 } else { phase };
-                    (water_color(i % SIZE, phase), wave + dot)
+                    let opacity = (0..SAMPLES)
+                        .map(|i| {
+                            let (body, water) = (u32::from(body[i]), u32::from(water[i]));
+                            (body - water) * empty_alpha + water * wave_alpha[column * SAMPLES + i]
+                        })
+                        .sum::<u32>()
+                        + dot * 255;
+                    let total = |samples: [u8; SAMPLES]| samples.into_iter().sum::<u8>();
+                    let share =
+                        f32::from(total(water)) / (f32::from(total(body)) + dot as f32).max(1.0);
+                    let x = column as f32 + 0.5;
+                    // The light travels through the water. The body and the dot keep still.
+                    let body = mix(BODY[0], BODY[1], light(x, 0.0));
+                    let water = mix(WATER[0], WATER[1], light(x, phase));
+                    (mix(body, water, share), opacity)
                 }
             };
             let alpha = (opacity / (SAMPLES * SAMPLES) as u32) as u8;
@@ -179,11 +201,10 @@ fn light(x: f32, phase: f32) -> f32 {
     0.5 - 0.5 * (std::f32::consts::TAU * (x / SIZE as f32 - phase)).cos()
 }
 
-fn water_color(column: usize, phase: f32) -> [u8; 3] {
-    let light = light(column as f32 + 0.5, phase);
+fn mix(from: [u8; 3], to: [u8; 3], share: f32) -> [u8; 3] {
     std::array::from_fn(|i| {
-        let (side, middle) = (f32::from(WATER[i]), f32::from(WATER_LIGHT[i]));
-        (side + (middle - side) * light).round() as u8
+        let (from, to) = (f32::from(from[i]), f32::from(to[i]));
+        (from + (to - from) * share).round() as u8
     })
 }
 
@@ -254,7 +275,7 @@ mod tests {
             .map(Icon::Water)
             .chain([Icon::Paused])
             .map(|icon| {
-                icon.image()
+                icon.draw(0, true)
                     .rgba()
                     .iter()
                     .skip(3)
@@ -278,11 +299,27 @@ mod tests {
                 assert_eq!(&image.rgba()[at..at + 4], &[0; 4]);
             }
         }
-        let empty = Icon::Water(0).image();
-        let full = Icon::Water(LEVELS).image();
+        let empty = Icon::Water(0).draw(0, true);
+        let full = Icon::Water(LEVELS).draw(0, true);
         let center = (18 * SIZE + 16) * 4 + 3;
         assert_eq!(empty.rgba()[center], EMPTY_ALPHA as u8);
         assert!(full.rgba()[center] >= 200);
+    }
+
+    #[test]
+    fn in_color_the_body_is_solid_and_the_water_rises_inside_it() {
+        let at = (18 * SIZE + 16) * 4;
+        let pixel = |level| Icon::Water(level).draw(0, false).rgba()[at..at + 4].to_vec();
+        assert_eq!(pixel(0)[..], [0x4a, 0xce, 0xfd, 255]);
+        assert_eq!(pixel(LEVELS)[..], [0x0a, 0x82, 0xfc, 255]);
+        let images: std::collections::HashSet<Vec<u8>> = (0..=LEVELS)
+            .map(|level| Icon::Water(level).draw(0, false).rgba().to_vec())
+            .collect();
+        assert_eq!(images.len(), LEVELS as usize + 1);
+        let frames: std::collections::HashSet<Vec<u8>> = (0..FRAMES)
+            .map(|i| Icon::Water(1).draw(i, false).rgba().to_vec())
+            .collect();
+        assert_eq!(frames.len(), FRAMES);
     }
 
     #[test]
@@ -297,7 +334,7 @@ mod tests {
         }
         for icon in (1..=LEVELS).flat_map(|level| [Icon::Water(level), Icon::Due(level)]) {
             assert!(icon.is_animated());
-            let frames: Vec<_> = (0..=FRAMES).map(|i| icon.frame(i)).collect();
+            let frames: Vec<_> = (0..=FRAMES).map(|i| icon.draw(i, true)).collect();
             assert_eq!(frames[FRAMES].rgba(), frames[0].rgba());
             for (i, frame) in frames[..FRAMES].iter().enumerate() {
                 assert!(frames[..i].iter().all(|other| other.rgba() != frame.rgba()));
