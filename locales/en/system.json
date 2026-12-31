@@ -31,6 +31,7 @@
   "menu.other": "Other…",
   "menu.snooze": "Snooze {minutes} min",
   "menu.pause": "Pause",
+  "menu.pause.30m": "30 minutes",
   "menu.pause.1h": "1 hour",
   "menu.pause.2h": "2 hours",
   "menu.pause.tomorrow": "Until tomorrow",

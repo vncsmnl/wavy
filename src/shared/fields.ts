@@ -277,6 +277,16 @@ export function createSelectRow<T extends string>(opts: SelectRowOptions<T>): HT
 // Share the press across redraws without retaining a removed field's focus listener.
 let press: AbortController | null = null;
 
+export function trackPress(input: HTMLInputElement): void {
+  input.addEventListener("focus", () => window.addEventListener("pointerdown", startPress, true));
+  input.addEventListener("blur", () => window.removeEventListener("pointerdown", startPress, true));
+}
+
+export function afterPress(commit: () => void): void {
+  if (press) press.signal.addEventListener("abort", () => setTimeout(commit), { once: true });
+  else commit();
+}
+
 function startPress(): void {
   press?.abort();
   press = new AbortController();
@@ -340,9 +350,8 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   input.addEventListener("change", (event) => {
     if (event.isTrusted) event.stopImmediatePropagation();
   });
-  input.addEventListener("focus", () => window.addEventListener("pointerdown", startPress, true));
+  trackPress(input);
   input.addEventListener("blur", () => {
-    window.removeEventListener("pointerdown", startPress, true);
     normalize();
     // Let Tab move focus or the pressed button receive its click before a redraw.
     const value = input.value;

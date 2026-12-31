@@ -313,6 +313,27 @@ fn an_ignored_reminder_stays_on_screen_and_can_still_log() {
 }
 
 #[test]
+fn custom_glass_sets_the_interval_and_the_notification_amount() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    let preferences = Preferences {
+        quick_ml: 330,
+        ..rig.engine.settings().unwrap().preferences
+    };
+    let snap = rig.engine.save_preferences(preferences.clone()).unwrap();
+    assert_eq!(snap.quick_ml, 330);
+    assert_eq!(
+        snap.interval_min,
+        Some(wavy_core::schedule::interval_min(
+            &preferences,
+            snap.goal_ml.unwrap()
+        ))
+    );
+    rig.engine.test_notification().unwrap();
+    assert_eq!(rig.notifier.last().quick_ml, 330);
+    assert_eq!(rig.engine.add_quick(None).unwrap().pure_ml, 330);
+}
+
+#[test]
 fn a_button_logs_the_volume_printed_on_it() {
     let rig = Rig::ready("2026-12-30 07:00");
     rig.run_until("2026-12-30 08:00");
@@ -450,6 +471,28 @@ fn day_change_and_sleep_cancel_an_open_reminder() {
     rig.run_until("2026-12-30 23:06");
     assert_eq!(rig.notices()[0].response, Some(NoticeResponse::Cancelled));
     assert_eq!(rig.snapshot().ignored, ignored);
+}
+
+#[test]
+fn short_and_custom_pauses_expire_and_reject_invalid_deadlines() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    let now = rig.clock.now().timestamp().as_millisecond();
+    let short = rig.engine.pause(PauseFor::HalfHour).unwrap();
+    assert_eq!(short.paused.unwrap().until_ms, Some(now + 1_800_000));
+    let pause = |until_ms| {
+        rig.engine
+            .set_pause(wavy_core::PauseRequest::Until { until_ms })
+    };
+    for ms in [now - 1, now, now + 86_400_001, i64::MAX] {
+        assert_eq!(pause(ms).unwrap_err(), wavy_core::ErrorCode::InvalidInput);
+    }
+    assert_eq!(
+        pause(now + 86_400_000).unwrap().paused.unwrap().until_ms,
+        Some(now + 86_400_000)
+    );
+    pause(now + 120_000).unwrap();
+    rig.run_until("2026-12-30 07:02");
+    assert_eq!(rig.snapshot().paused, None);
 }
 
 #[test]

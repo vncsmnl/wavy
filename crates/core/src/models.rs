@@ -51,8 +51,15 @@ text_enum!(
     }
 );
 text_enum!(PauseFor {
-    OneHour = "1h", TwoHours = "2h", Tomorrow = "tomorrow", Forever = "forever", Off = "off",
+    HalfHour = "30m", OneHour = "1h", TwoHours = "2h", Tomorrow = "tomorrow", Forever = "forever", Off = "off",
 });
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum PauseRequest {
+    Preset(PauseFor),
+    Until { until_ms: Ms },
+}
+
 text_enum!(EvaluationStatus {
     Complete = "complete", Partial = "partial", Insufficient = "insufficient", Blocked = "blocked",
 });
@@ -92,6 +99,7 @@ pub struct Snapshot {
     pub water_due_now: bool,
     pub next_break: Option<NextBreak>,
     pub open_break: Option<OpenBreak>,
+    pub interval_min: Option<u32>,
     pub quick_ml: u32,
     pub snooze_min: u32,
     pub break_sound: bool,

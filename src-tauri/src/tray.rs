@@ -21,7 +21,8 @@ use crate::windows::{self, Panel};
 use crate::{Shell, act, lock, quit};
 
 const AMOUNTS: [u32; 6] = [150, 250, 350, 500, 750, 1000];
-const DURATIONS: [PauseFor; 4] = [
+const DURATIONS: [PauseFor; 5] = [
+    PauseFor::HalfHour,
     PauseFor::OneHour,
     PauseFor::TwoHours,
     PauseFor::Tomorrow,

@@ -26,6 +26,7 @@ async function mount(overrides: Partial<Snapshot> = {}) {
     paused: null,
     mode: "passive",
     goalMl: null,
+    intervalMin: 120,
     quickMl: 400,
     openBreak: eyes,
     ...overrides,

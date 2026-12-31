@@ -77,7 +77,7 @@ reserved ─┬─ accepted ─┬─ logged      live entry within 10 min
 "Ignored" means **no entry was recorded**. It never means the person did not drink, and the interface says "no entry". Closing the notification is not used, because systems report it unreliably. Failed, unknown, missed and test reminders never count as ignored. If the computer suspends while a reminder is open, it is cancelled. Wavy also cancels an unanswered notification if the idle reading at expiry shows no input since it was sent. Partial inactivity or an unknown reading still counts as ignored. In both cases the notification stays on screen and a late press can still log water.
 
 - **Snooze** replaces the open reminder with one return. It is dropped if it would fall in sleep time. It cannot chain: the returned reminder has no snooze button. A snooze from the widget with no open reminder delays the next point by the same time.
-- **Pause** lasts 1 h, 2 h, until the next wake time, or until resumed. It survives restarts.
+- **Pause** lasts 30 min, 1 h, 2 h, until a chosen local time, until the next wake time, or until resumed. A chosen time must be in the future and at most 24 h away. A time already past means tomorrow. It survives restarts.
 - **Test** ignores tone changes and history counts, and has its own 3 s limit. It is allowed at any hour because the user asked for it. Nothing else skips the gates.
 
 ## Breaks

@@ -43,6 +43,7 @@ fn friday_night_ends_on_saturday_and_the_weekend_is_silent() {
                 .unwrap(),
         );
         let silent = rig.snapshot();
+        assert_eq!(silent.interval_min, None);
         assert_eq!((silent.hold, silent.next_ms), (Some(Hold::DayOff), monday));
     }
     assert_eq!(rig.notifier.count(), 1);
@@ -74,6 +75,7 @@ fn sunday_night_ends_on_monday() {
 fn a_short_weekend_has_its_own_interval() {
     let rig = Rig::ready("2027-01-02 10:00");
     save(&rig, Preferences::default(), own(10 * 60, 14 * 60)).unwrap();
+    assert_eq!(rig.snapshot().interval_min, Some(30));
     rig.run_until("2027-01-02 11:46");
     // 10:15, 10:45, 11:15 and 11:45. The weekday interval is two hours.
     assert_eq!(rig.notifier.count(), 4);

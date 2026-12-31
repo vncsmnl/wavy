@@ -31,6 +31,7 @@ const snapshot: Snapshot = {
   waterDueNow: false,
   nextBreak: null,
   openBreak: null,
+  intervalMin: 120,
   quickMl: 250,
   snoozeMin: 10,
   breakSound: false,

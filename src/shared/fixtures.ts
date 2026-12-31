@@ -7,6 +7,7 @@ export const snapshot = {
   "goalMl": 1300,
   "hold": "paused",
   "ignored": 1,
+  "intervalMin": 160,
   "level": 3,
   "locale": "en",
   "messageId": "widget.paused.1",
@@ -349,6 +350,7 @@ export const locales = [
 ] satisfies Locale[];
 
 export const pauseOptions = [
+  "30m",
   "1h",
   "2h",
   "tomorrow",

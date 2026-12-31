@@ -1,3 +1,4 @@
+import { pauseEditor } from "../shared/pause";
 import { call } from "../shared/api";
 import type {
   Alert,
@@ -9,6 +10,7 @@ import type {
   Level,
   Locale,
   PauseFor,
+  PausePreset,
   Preferences,
   Profile,
   Weekend,
@@ -23,6 +25,8 @@ import {
   el,
 } from "../shared/dom";
 import {
+  afterPress,
+  trackPress,
   createActionRow,
   createDeductionDraft,
   createDeductionRows,
@@ -93,6 +97,8 @@ export class SettingsView {
   private shownImportPreview: ImportPreview | null = null;
   private shownEvalReason: Evaluation["reason"] | null = null;
   private pending = false;
+  private pauseDraft: string | null = null;
+  private glassDraft: string | null = null;
   private queuedPrefs: Partial<Preferences> | null = null;
   private disposed = false;
 
@@ -278,6 +284,10 @@ export class SettingsView {
         this.store.applyMutationResult(snap, startGen);
         const updated = await call("get_settings");
         if (!this.isAlive()) return;
+        if (this.glassDraft === String(updated.preferences.quickMl) &&
+            this.settings?.preferences.quickMl !== updated.preferences.quickMl) {
+          this.glassDraft = null;
+        }
         this.settings = updated;
         this.resetHourDrafts(updated.preferences);
         this.toast = t(this.locale, "ui.settings.saved");
@@ -513,20 +523,72 @@ export class SettingsView {
       );
     }
 
-    type PauseChoice = PauseFor | "until";
+    const pause = (duration: PauseFor) =>
+      this.runTask(async () => {
+        const startGen = this.store.generation;
+        const nextSnap = await call("pause", { duration });
+        if (!this.isAlive()) return;
+        this.pauseDraft = null;
+        this.store.applyMutationResult(nextSnap, startGen);
+        this.errorCode = null;
+      });
+    const editor = pauseEditor(loc, pause, this.pauseDraft ?? "");
+    editor.form.hidden = this.pauseDraft === null;
+    editor.input.addEventListener("input", () => {
+      if (!editor.form.hidden) this.pauseDraft = editor.input.value;
+    });
+    shell.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || this.pauseDraft === null) return;
+      event.preventDefault();
+      editor.form.hidden = true;
+      this.pauseDraft = null;
+      this.render();
+      this.container.querySelector<HTMLSelectElement>("#set-pause")?.focus();
+    });
+    const glasses = [150, 250, 350, 500, 750, 1000];
+    const custom = this.glassDraft !== null || !glasses.includes(preferences.quickMl);
+    const { field, input } = createUnitField({
+      id: "quick-ml",
+      ariaLabel: t(loc, "ui.widget.amountLabel"),
+      unit: t(loc, "ui.settings.ml"),
+      value: this.glassDraft ?? String(preferences.quickMl),
+      min: "1", max: "5000", step: "1",
+      onInput: (value) => { this.glassDraft = value; },
+      onChange: (value, control) => {
+        this.glassDraft = value;
+        if (control.reportValidity() && control.valueAsNumber !== preferences.quickMl) {
+          const quickMl = control.valueAsNumber;
+          afterPress(() => {
+            if (this.isAlive() && this.glassDraft === value) this.changePrefs({ quickMl });
+          });
+        }
+      },
+    });
+    trackPress(input);
+    input.required = true;
+    field.hidden = !custom;
+    const interval = snap?.intervalMin;
+    const duration = interval ? [
+      interval >= 60 ? t(loc, "ui.settings.hours", { hours: Math.floor(interval / 60) }) : "",
+      interval % 60 ? t(loc, "ui.settings.minutes", { minutes: interval % 60 }) : "",
+    ].filter(Boolean).join(" ") : "";
+
+    type PauseChoice = PausePreset | "current" | "until";
     const timedPause = snap?.paused && snap.paused.untilMs !== null ? snap.paused.untilMs : null;
     const pauseOptions: { value: PauseChoice; label: string }[] = [
       ...(timedPause !== null
-        ? [{ value: "until" as const, label: tWhen(loc, "ui.settings.pauseUntil", timedPause, snap!) }]
+        ? [{ value: "current" as const, label: tWhen(loc, "ui.settings.pauseUntil", timedPause, snap!) }]
         : []),
       { value: "off", label: t(loc, "ui.settings.pauseOff") },
+      { value: "30m", label: t(loc, "ui.settings.pause30m") },
+      { value: "until", label: t(loc, "ui.settings.until") },
       { value: "1h", label: t(loc, "ui.settings.pause1h") },
       { value: "2h", label: t(loc, "ui.settings.pause2h") },
       { value: "tomorrow", label: t(loc, "ui.settings.pauseTomorrow") },
       { value: "forever", label: t(loc, "ui.settings.pauseForever") },
     ];
     const currentPause: PauseChoice = timedPause !== null
-      ? "until"
+      ? "current"
       : snap?.paused
         ? "forever"
         : "off";
@@ -569,18 +631,19 @@ export class SettingsView {
         id: "set-pause",
         label: t(loc, "ui.settings.pause"),
         options: pauseOptions,
-        selected: currentPause,
+        selected: this.pauseDraft !== null ? "until" : currentPause,
         onChange: (duration) => {
-          if (duration === "until") return;
-          this.runTask(async () => {
-            const startGen = this.store.generation;
-            const nextSnap = await call("pause", { duration });
-            if (!this.isAlive()) return;
-            this.store.applyMutationResult(nextSnap, startGen);
-            this.errorCode = null;
-          });
+          if (duration === "until") {
+            this.pauseDraft = editor.input.value;
+            editor.show();
+            return;
+          }
+          this.pauseDraft = null;
+          editor.form.hidden = true;
+          if (duration !== "current") pause(duration);
         },
       }),
+      editor.form,
       createSelectRow({
         id: "set-snooze",
         label: t(loc, "ui.settings.snoozeFor"),
@@ -594,13 +657,22 @@ export class SettingsView {
       createSelectRow({
         id: "set-quick",
         label: t(loc, "ui.settings.quickGlass"),
-        options: [150, 250, 350, 500, 750, 1000].map((ml) => ({
+        options: [...glasses.map((ml) => ({
           value: String(ml),
           label: t(loc, "ui.settings.quickOption", { ml: formatNumber(loc, ml) }),
-        })),
-        selected: String(preferences.quickMl),
-        onChange: (val) => this.savePrefs({ ...preferences, quickMl: Number(val) }),
+        })), { value: "custom", label: t(loc, "ui.settings.customGlass") }],
+        selected: custom ? "custom" : String(preferences.quickMl),
+        onChange: (val) => {
+          field.hidden = val !== "custom";
+          this.glassDraft = field.hidden ? null : input.value;
+          if (field.hidden) this.changePrefs({ quickMl: Number(val) });
+          else { input.focus(); input.select(); }
+        },
       }),
+      field,
+      duration && preferences.waterAlert !== "off"
+        ? el("p", { className: "row", text: t(loc, "ui.settings.frequency", { duration }) })
+        : false,
       createActionRow({
         label: t(loc, "ui.settings.goalAndProfile"),
         value: goalSummary,

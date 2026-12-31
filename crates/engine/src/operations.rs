@@ -13,7 +13,7 @@ use wavy_core::tone::Tone;
 use wavy_core::{
     BreakKind, BreakResponse, Entry, EntryEdit, ErrorCode, Evaluation, Goal, GoalInput, History,
     ImportPreview, Kind, Method, Mode, Ms, NewEntry, Notice, NoticeKind, NoticeResponse,
-    NoticeStatus, PauseFor, Preferences, Profile, Settings, Snapshot, statistics,
+    NoticeStatus, PauseFor, PauseRequest, Preferences, Profile, Settings, Snapshot, statistics,
 };
 
 use crate::storage::{self, EntryRow, Flags};
@@ -290,24 +290,37 @@ impl Engine {
     }
 
     pub fn pause(&self, duration: PauseFor) -> Result<Snapshot> {
+        self.set_pause(PauseRequest::Preset(duration))
+    }
+
+    pub fn set_pause(&self, request: PauseRequest) -> Result<Snapshot> {
         let pause = |work: &mut Work| {
-            let until = match duration {
-                PauseFor::OneHour => Some(work.now_ms + 60 * MINUTE_MS),
-                PauseFor::TwoHours => Some(work.now_ms + 120 * MINUTE_MS),
-                PauseFor::Tomorrow => {
-                    Some(next_wake(&work.now, &work.preferences()?).as_millisecond())
+            let until = match request {
+                PauseRequest::Until { until_ms } => {
+                    if until_ms <= work.now_ms || until_ms > work.now_ms + 1440 * MINUTE_MS {
+                        return Err(ErrorCode::InvalidInput);
+                    }
+                    Some(until_ms)
                 }
-                PauseFor::Forever | PauseFor::Off => None,
+                PauseRequest::Preset(duration) => match duration {
+                    PauseFor::HalfHour => Some(work.now_ms + 30 * MINUTE_MS),
+                    PauseFor::OneHour => Some(work.now_ms + 60 * MINUTE_MS),
+                    PauseFor::TwoHours => Some(work.now_ms + 120 * MINUTE_MS),
+                    PauseFor::Tomorrow => {
+                        Some(next_wake(&work.now, &work.preferences()?).as_millisecond())
+                    }
+                    PauseFor::Forever | PauseFor::Off => None,
+                },
             };
             storage::save_flags(
                 work.conn,
                 Flags {
                     paused_until_ms: until,
-                    paused_forever: duration == PauseFor::Forever,
+                    paused_forever: matches!(request, PauseRequest::Preset(PauseFor::Forever)),
                     ..work.flags()?
                 },
             )?;
-            if duration != PauseFor::Off {
+            if !matches!(request, PauseRequest::Preset(PauseFor::Off)) {
                 work.cancel_open()?;
             }
             work.plan()

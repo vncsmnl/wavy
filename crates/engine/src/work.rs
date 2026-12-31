@@ -579,6 +579,10 @@ impl<'a> Work<'a> {
             day: today.day,
             pure_ml: today.pure_ml,
             other_ml: today.other_ml,
+            interval_min: today
+                .goal_ml
+                .filter(|_| mode == Mode::Active && !schedule::is_day_off(&self.now, &preferences))
+                .map(|goal| schedule::interval_at(&self.now, &preferences, goal)),
             goal_ml: today.goal_ml.filter(|_| mode != Mode::Passive),
             mode,
             hold: if mode == Mode::Active {

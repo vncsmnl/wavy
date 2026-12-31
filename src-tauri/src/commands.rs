@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use wavy_core::{
     BreakKind, BreakResponse, EntryEdit, ErrorCode, Evaluation, GoalInput, History, ImportPreview,
-    NewEntry, Notice, PauseFor, Preferences, Profile, Settings, Snapshot,
+    NewEntry, Notice, PauseRequest, Preferences, Profile, Settings, Snapshot,
 };
 use wavy_engine::{Engine, ExportFormat, Result};
 
@@ -128,8 +128,8 @@ pub async fn snooze(app: AppHandle, notice_id: Option<String>) -> Result<Snapsho
 }
 
 #[tauri::command]
-pub async fn pause(app: AppHandle, duration: PauseFor) -> Result<Snapshot> {
-    engine(app, move |engine| engine.pause(duration)).await
+pub async fn pause(app: AppHandle, duration: PauseRequest) -> Result<Snapshot> {
+    engine(app, move |engine| engine.set_pause(duration)).await
 }
 
 #[tauri::command]

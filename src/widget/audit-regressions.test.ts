@@ -31,6 +31,7 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     waterDueNow: false,
     nextBreak: null,
     openBreak: null,
+    intervalMin: 120,
     quickMl: 250,
     snoozeMin: 10,
     breakSound: false,
@@ -217,6 +218,9 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     await store.start();
 
     controller.setDrawer("pause");
+    expect(app.querySelector('[data-focus-key="pause-30m"]')?.textContent).toBe("30 minutes");
+    app.querySelector<HTMLButtonElement>('[data-focus-key="pause-until"]')!.click();
+    expect(document.activeElement).toBe(app.querySelector("#pause-time"));
     const pause = () => app.querySelector<HTMLButtonElement>('[data-focus-key="pause-1h"]')!;
     pause().focus();
     pause().click();
