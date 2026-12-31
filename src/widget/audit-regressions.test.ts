@@ -225,6 +225,35 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     );
   });
 
+  it("scrolls only when the content is taller than the tallest widget", async () => {
+    mockCall.mockImplementation(async (name: keyof Commands) =>
+      name === "get_snapshot" ? makeSnapshot() : null,
+    );
+    let height = 600;
+    const rect = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(() => ({ height }) as DOMRect);
+    let resized = (): void => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resized = callback; }
+      observe(): void {}
+    });
+
+    await import("./main");
+    await flush();
+    resized();
+    expect(document.body.classList.contains("is-taller")).toBe(false);
+    height = 601;
+    resized();
+    expect(document.body.classList.contains("is-taller")).toBe(true);
+    height = 150;
+    resized();
+    expect(document.body.classList.contains("is-taller")).toBe(false);
+
+    rect.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it("Finding 11: shows localized startup error and Retry on initial get_snapshot failure", async () => {
     let failFirst = true;
     mockCall.mockImplementation(async (name: keyof Commands) => {

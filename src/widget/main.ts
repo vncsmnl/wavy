@@ -6,8 +6,10 @@ import { createStartup, SnapshotStore } from "../shared/store";
 import { WidgetController } from "./state";
 import { WidgetView } from "./view";
 
+const MAX_HEIGHT = 600;
+
 function clampHeight(height: number): number {
-  return Math.max(150, Math.min(600, Math.ceil(height)));
+  return Math.max(150, Math.min(MAX_HEIGHT, Math.ceil(height)));
 }
 
 async function boot(): Promise<void> {
@@ -31,6 +33,7 @@ async function boot(): Promise<void> {
   const syncHeight = (): void => {
     const rect = view.root.getBoundingClientRect();
     if (rect.height <= 0) return;
+    document.body.classList.toggle("is-taller", rect.height > MAX_HEIGHT);
     const next = clampHeight(rect.height);
     if (next === lastHeight) return;
     lastHeight = next;

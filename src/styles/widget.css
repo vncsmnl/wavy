@@ -3,6 +3,11 @@
   overflow: hidden;
 }
 
+/* Large text can need more than the tallest widget. */
+.page-widget.is-taller {
+  overflow-y: auto;
+}
+
 .page-widget #app {
   width: 100%;
   display: flex;
