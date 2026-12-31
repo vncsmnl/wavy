@@ -26,6 +26,7 @@ first point = wake + floor(I / 2), then every I, strictly before sleep
 
 - **After a live entry**, the next reminder is the first grid point at least `I / 2` from now. Logged at 14:03 → 16:00. Logged at 17:10 → 20:00.
 - Consecutive normal reminders are at least `I` apart. After a goal or schedule change, compare against the previous reminder and the new `I`.
+- The exception is a reminder shown more than 60 s late, because Wavy held it. The next normal point is then at least `I / 2` after the moment it was shown. With `I` = 120, one planned for 08:00 and shown at 09:49 skips 10:00, and the next is 12:00. A held snooze follows the same rule.
 - The interval never shrinks because the user is behind.
 - A sleep window crossing midnight is supported. Goals and totals still use the local calendar day.
 - Saturday and Sunday use the weekday hours, hours of their own, or no reminders. A window belongs to the day it starts on: Friday's still runs after midnight on a silent Saturday, and Sunday's own hours may end on Monday. `W`, `I` and the points come from that window's hours. If two windows overlap, the one that started last gives `I`.
@@ -49,7 +50,7 @@ Sleeping until the due time would be wrong: `Instant` stops during suspend on Li
 
 **Waiting for input.** When the system reports at least three minutes without input, Wavy holds one due water notification until the first tick back. While typing, it waits for five seconds without input or five minutes from the due time, whichever comes first. A return from away and a requested snooze both skip this typing delay. The usual 30 s loop checks for input. With no idle reading, neither delay applies. Quiet water hints keep their schedule.
 
-The wait lives in memory. The widget shows no next time while waiting. Wavy checks the gates again before sending, and skips the held point if the next regular point is less than ten minutes away. Sleep, a new day or replanning clears the wait.
+The wait lives in memory. While Wavy waits for typing to stop, the widget and the menu show the latest time the reminder can arrive, and Snooze works. While the person is away, they show no next time. A point that fails a gate is dropped, not held. Wavy checks the gates again before sending, and skips the held point if the next regular point is less than ten minutes away. Sleep, a new day or replanning clears the wait.
 
 **Reserve before showing.** A unique `slot` row is committed first. A crash between commit and display loses one reminder and never duplicates one. On start, a leftover `reserved` row becomes `unknown` and is not resent.
 
