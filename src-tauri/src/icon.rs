@@ -1,16 +1,18 @@
-//! Draws the tray icon: a rounded tile holding water, or two bars while paused.
+//! Draws the tray wave, reminder dot, and pause bars.
+
+use std::sync::LazyLock;
 
 use tauri::image::Image;
 use wavy_core::{Mode, Snapshot};
 
 pub const LEVELS: u32 = 5;
 pub const FRAMES: usize = 16;
-const SIZE: u32 = 32;
+const SIZE: usize = 32;
 /// Each pixel averages this many samples per side, which smooths the edges.
-const SAMPLES: u32 = 4;
+const SAMPLES: usize = 4;
 
-const CREST: [u8; 3] = [0x78, 0xc8, 0xf4];
-const WATER: [u8; 3] = [0x3d, 0xa5, 0xe0];
+const WATER: [u8; 3] = [0x28, 0x8b, 0xd5];
+const EMPTY_ALPHA: u32 = 115;
 const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,79 +49,103 @@ impl Icon {
     }
 
     pub fn frame(self, index: usize) -> Image<'static> {
+        let level = match self {
+            Self::Water(level) | Self::Due(level) => level.min(LEVELS),
+            Self::Paused => 0,
+        };
         let phase = (index % FRAMES) as f32 / FRAMES as f32;
-        let offset = |step: u32| (step as f32 + 0.5) / SAMPLES as f32;
-        let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                // Accumulate premultiplied samples, then return straight RGBA.
-                let mut rgb = [0u32; 3];
-                let mut covered = 0u32;
-                for sample in 0..SAMPLES * SAMPLES {
-                    let sx = x as f32 + offset(sample % SAMPLES);
-                    let sy = y as f32 + offset(sample / SAMPLES);
-                    if let Some(color) = self.color(sx, sy, phase) {
-                        for (total, channel) in rgb.iter_mut().zip(color) {
-                            *total += u32::from(channel);
-                        }
-                        covered += 1;
-                    }
-                }
-                rgba.extend(rgb.map(|sum| (sum / covered.max(1)) as u8));
-                rgba.push((covered * 255 / (SAMPLES * SAMPLES)) as u8);
+        let fill_edge = 1.0 + 30.0 * level as f32 / LEVELS as f32;
+        let wave_alpha: [u32; SIZE * SAMPLES] = std::array::from_fn(|column| {
+            let x = sample_position(column);
+            if x >= fill_edge || level == 0 {
+                return EMPTY_ALPHA;
             }
-        }
-        Image::new_owned(rgba, SIZE, SIZE)
-    }
-
-    fn color(self, x: f32, y: f32, phase: f32) -> Option<[u8; 3]> {
-        if let Self::Due(level) = self {
-            let distance = (x - 25.0).hypot(y - 7.0);
-            return if distance < 6.0 {
-                (distance < 3.5).then_some(WATER)
-            } else {
-                Self::Water(level).color(x, y, phase)
-            };
-        }
-        if in_tile(x, y, 1.0) && !in_tile(x, y, 3.5) {
-            // Both colours show on light and dark bars. White vanishes on a light one.
-            return Some(match self {
-                Self::Water(_) | Self::Due(_) => WATER,
-                Self::Paused => PAUSED,
-            });
-        }
-        match self {
-            Self::Paused => ((10.0..22.0).contains(&y)
-                && ((10.5..14.0).contains(&x) || (18.0..21.5).contains(&x)))
-            .then_some(PAUSED),
-            Self::Water(0) | Self::Due(0) => None,
-            Self::Water(level) | Self::Due(level) => {
-                if !in_tile(x, y, 5.5) {
-                    return None;
-                }
-                let wave = (std::f32::consts::TAU * (x / 21.0 + phase)).sin();
-                // At the goal only the colour moves, preserving the full macOS template.
-                if level == LEVELS {
-                    return Some(if (y - 8.0 - wave).abs() < 0.75 {
-                        CREST
+            let ripple = (std::f32::consts::TAU * (x / 30.0 - phase)).cos();
+            (232.0 + 23.0 * ripple).round() as u32
+        });
+        let mut rgba = Vec::with_capacity(SIZE * SIZE * 4);
+        for (i, pixel) in MASK.iter().enumerate() {
+            let (rgb, opacity) = match self {
+                Self::Paused => (PAUSED, u32::from(pixel.pause) * 255),
+                Self::Water(_) | Self::Due(_) => {
+                    let start = i % SIZE * SAMPLES;
+                    let wave = pixel
+                        .wave
+                        .iter()
+                        .zip(&wave_alpha[start..start + SAMPLES])
+                        .map(|(&coverage, &alpha)| u32::from(coverage) * alpha)
+                        .sum::<u32>();
+                    let dot = if matches!(self, Self::Due(_)) {
+                        u32::from(pixel.dot) * 255
                     } else {
-                        WATER
-                    });
+                        0
+                    };
+                    (WATER, wave + dot)
                 }
-                let base_y = 26.5 - 21.0 * level as f32 / LEVELS as f32;
-                let depth = y - (base_y + 1.6 * wave);
-                (depth >= 0.0).then_some(if depth < 1.5 { CREST } else { WATER })
-            }
+            };
+            let alpha = (opacity / (SAMPLES * SAMPLES) as u32) as u8;
+            rgba.extend(if alpha == 0 { [0; 3] } else { rgb });
+            rgba.push(alpha);
         }
+        Image::new_owned(rgba, SIZE as u32, SIZE as u32)
     }
 }
 
-/// Whether a point is inside the rounded square that starts `inset` pixels from the edge.
-fn in_tile(x: f32, y: f32, inset: f32) -> bool {
-    let half = SIZE as f32 / 2.0 - inset;
-    let radius = (8.0 - inset).max(1.0);
-    let beyond = |at: f32| ((at - SIZE as f32 / 2.0).abs() - (half - radius)).max(0.0);
-    beyond(x).hypot(beyond(y)) <= radius
+#[derive(Default)]
+struct Coverage {
+    wave: [u8; SAMPLES],
+    dot: u8,
+    pause: u8,
+}
+
+/// The silhouette is shared by all frames. Only each column's opacity changes.
+static MASK: LazyLock<[Coverage; SIZE * SIZE]> = LazyLock::new(|| {
+    // Two cubics from the approved nudge shape, widened for small tray sizes.
+    let curves = [
+        [(4.5, 22.5), (7.5, 10.0), (12.5, 10.0), (16.0, 18.5)],
+        [(16.0, 18.5), (20.0, 28.5), (23.5, 29.0), (27.5, 16.5)],
+    ];
+    let centers: Vec<_> = curves
+        .into_iter()
+        .flat_map(|[a, b, c, d]| {
+            (0..=48).map(move |step| {
+                let t = step as f32 / 48.0;
+                let u = 1.0 - t;
+                let axis = |a, b, c, d| {
+                    u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+                };
+                (axis(a.0, b.0, c.0, d.0), axis(a.1, b.1, c.1, d.1))
+            })
+        })
+        .collect();
+    std::array::from_fn(|i| {
+        let mut pixel = Coverage::default();
+        for (column, coverage) in pixel.wave.iter_mut().enumerate() {
+            let x = sample_position(i % SIZE * SAMPLES + column);
+            for row in 0..SAMPLES {
+                let y = sample_position(i / SIZE * SAMPLES + row);
+                *coverage += u8::from(
+                    centers
+                        .iter()
+                        .any(|&(cx, cy)| distance_squared(x - cx, y - cy) <= 3.4 * 3.4),
+                );
+                pixel.dot += u8::from(distance_squared(x - 26.5, y - 5.25) <= 3.85 * 3.85);
+                pixel.pause += u8::from(
+                    (7.0..25.0).contains(&y)
+                        && ((8.0..14.0).contains(&x) || (18.0..24.0).contains(&x)),
+                );
+            }
+        }
+        pixel
+    })
+});
+
+fn sample_position(index: usize) -> f32 {
+    (index as f32 + 0.5) / SAMPLES as f32
+}
+
+fn distance_squared(dx: f32, dy: f32) -> f32 {
+    dx * dx + dy * dy
 }
 
 #[cfg(test)]
@@ -153,7 +179,14 @@ mod tests {
         };
         let due = Icon::of(&snapshot);
         assert_eq!(due, Icon::Due(0));
-        assert_ne!(due.image().rgba(), Icon::Water(0).image().rgba());
+        for level in 0..=LEVELS {
+            let due = Icon::Due(level).image();
+            let wave = Icon::Water(level).image();
+            let at = (5 * SIZE + 26) * 4 + 3;
+            assert_eq!(due.rgba()[at], 255);
+            assert_eq!(wave.rgba()[at], 0);
+            assert_eq!(&due.rgba()[10 * SIZE * 4..], &wave.rgba()[10 * SIZE * 4..]);
+        }
     }
 
     #[test]
@@ -187,50 +220,64 @@ mod tests {
     }
 
     #[test]
-    fn border_and_fill_colors() {
-        for icon in (0..=LEVELS).map(Icon::Water).chain([Icon::Paused]) {
+    fn corners_are_transparent_and_empty_wave_is_weaker() {
+        for icon in (0..=LEVELS)
+            .flat_map(|level| [Icon::Water(level), Icon::Due(level)])
+            .chain([Icon::Paused])
+        {
             let image = icon.image();
-            let pixel = |x: usize, y: usize| {
-                let at = (y * SIZE as usize + x) * 4;
-                &image.rgba()[at..at + 4]
-            };
-            let border = match icon {
-                Icon::Water(_) | Icon::Due(_) => [0x3d, 0xa5, 0xe0, 255],
-                Icon::Paused => [0x8e, 0x8e, 0x93, 255],
-            };
-            assert_eq!(pixel(16, 2), border);
-            match icon {
-                Icon::Water(0) | Icon::Due(0) => assert_eq!(pixel(16, 25), [0; 4]),
-                Icon::Water(_) | Icon::Due(_) => assert_eq!(pixel(16, 25), [0x3d, 0xa5, 0xe0, 255]),
-                Icon::Paused => assert_eq!(pixel(12, 16), [0x8e, 0x8e, 0x93, 255]),
+            for (x, y) in [(0, 0), (SIZE - 1, 0), (0, SIZE - 1), (SIZE - 1, SIZE - 1)] {
+                let at = (y * SIZE + x) * 4;
+                assert_eq!(&image.rgba()[at..at + 4], &[0; 4]);
             }
         }
+        let empty = Icon::Water(0).image();
+        let full = Icon::Water(LEVELS).image();
+        let center = (18 * SIZE + 16) * 4 + 3;
+        assert_eq!(empty.rgba()[center], EMPTY_ALPHA as u8);
+        assert!(full.rgba()[center] >= 200);
     }
 
     #[test]
-    fn only_nonempty_water_animates() {
-        assert!(!Icon::Paused.is_animated());
-        assert!(!Icon::Water(0).is_animated());
-        assert!(!Icon::Water(LEVELS + 1).is_animated());
-        for level in 1..=LEVELS {
-            let icon = Icon::Water(level);
+    fn only_nonempty_water_animates_and_the_loop_takes_even_steps() {
+        for icon in [
+            Icon::Paused,
+            Icon::Water(0),
+            Icon::Due(0),
+            Icon::Water(LEVELS + 1),
+        ] {
+            assert!(!icon.is_animated());
+        }
+        for icon in (1..=LEVELS).flat_map(|level| [Icon::Water(level), Icon::Due(level)]) {
             assert!(icon.is_animated());
-            let frames: std::collections::HashSet<_> =
-                (0..FRAMES).map(|i| icon.frame(i).rgba().to_vec()).collect();
-            assert_eq!(frames.len(), FRAMES);
-            assert_eq!(icon.frame(FRAMES).rgba(), icon.image().rgba());
-            if level == LEVELS {
-                let first = icon.image();
-                for frame in frames {
-                    assert!(
-                        frame
-                            .iter()
-                            .skip(3)
-                            .step_by(4)
-                            .eq(first.rgba().iter().skip(3).step_by(4))
-                    );
-                }
+            let frames: Vec<_> = (0..=FRAMES).map(|i| icon.frame(i)).collect();
+            assert_eq!(frames[FRAMES].rgba(), frames[0].rgba());
+            for (i, frame) in frames[..FRAMES].iter().enumerate() {
+                assert!(frames[..i].iter().all(|other| other.rgba() != frame.rgba()));
             }
+            let change = |pair: &[Image<'_>]| {
+                pair[0]
+                    .rgba()
+                    .iter()
+                    .zip(pair[1].rgba())
+                    .skip(3)
+                    .step_by(4)
+                    .map(|(&a, &b)| a.abs_diff(b))
+                    .max()
+                    .unwrap()
+            };
+            // A wrap is one phase step, with no jump in the dot or wave silhouette.
+            assert!(
+                frames
+                    .windows(2)
+                    .all(|pair| (1..=10).contains(&change(pair)))
+            );
+            let dot = (5 * SIZE + 26) * 4 + 3;
+            assert!(
+                frames
+                    .iter()
+                    .all(|frame| frame.rgba()[dot] == frames[0].rgba()[dot])
+            );
         }
     }
 }
