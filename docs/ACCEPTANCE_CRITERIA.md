@@ -61,4 +61,20 @@ Version 0.1.0, 2026-12-30. **Auto**: automated tests with a fake clock and a fak
 
 Version 0.2.0, 2026-12-30: the automated checks passed again on the same systems. On Windows 11, the released x64 installer installed, opened in the light appearance of the system, updated a new 0.1.0 install with an automatic backup, and uninstalled. The rest of the table was not repeated.
 
+### Windows, 2026-12-31
+
+Builds after 0.3.0, on Windows 11 Pro 26200 and in Windows Sandbox (Windows 11 Enterprise 26100). The published 0.3.0 was used where noted.
+
+| # | Checked | Still open |
+|---|---|---|
+| 2, 4 | Restart with the widget open: Windows did not wait. After signing in, Wavy started in the tray with no window, the right level and the entry made just before the restart. With autostart off it did not start. Autostart off and Erase all both removed the Run value | A power cut |
+| 2 | Explorer stopped, Wavy started, Explorer started: 0.3.0 kept an empty icon, the new build showed the right level | |
+| 7 | With notifications turned off, the widget opened in their place and did not take the focus | |
+| 11 | The process frozen across a due reminder: nothing was shown or recorded afterwards, and the next one was in the future. Frozen with a reminder open: it became Cancelled, and Snooze on its old notification planned nothing | Real sleep and hibernate |
+| 14 | The published x86 installer on x64 Windows: install, **Log 250 ml** once, Snooze, uninstall with the data kept | 32-bit Windows 10, Windows on ARM |
+| 17 | A kernel network trace over 4 minutes of use: no event from `wavy.exe`. WebView2 contacted only Microsoft: `config.edge.skype.com` and `ecs.nel.measure.office.net` in its own log | The 24 h capture |
+| 18 | The four contrast themes, applied with the windows open. Widget at 100%, 130% and 200% text size | Speech of NVDA and Narrator |
+| Breaks | Done and Snooze on the notification, the return after a snooze with no second Snooze, removal after 2 minutes, a notice left by an earlier run, and Quiet with no notification | |
+| Appearance | A change of the system theme with the widget and Settings open, a choice against the system, a restart, and no flash of the other colours | |
+
 The remaining checks are in [MANUAL_TESTS.md](MANUAL_TESTS.md) and in the [issues labelled testing](https://github.com/vncsmnl/wavy/issues?q=label%3Atesting).

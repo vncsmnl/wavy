@@ -6,8 +6,11 @@ import { createStartup, SnapshotStore } from "../shared/store";
 import { WidgetController } from "./state";
 import { WidgetView } from "./view";
 
+const WINDOW_WIDTH = 330;
+const MAX_HEIGHT = 600;
+
 function clampHeight(height: number): number {
-  return Math.max(150, Math.min(600, Math.ceil(height)));
+  return Math.max(150, Math.min(MAX_HEIGHT, Math.ceil(height)));
 }
 
 async function boot(): Promise<void> {
@@ -28,13 +31,21 @@ async function boot(): Promise<void> {
 
   const view = new WidgetView(app, controller);
   let lastHeight = 0;
+  let lastForm = false;
   const syncHeight = (): void => {
     const rect = view.root.getBoundingClientRect();
     if (rect.height <= 0) return;
-    const next = clampHeight(rect.height);
-    if (next === lastHeight) return;
+    // Windows applies its text size by zooming the page, which leaves fewer CSS pixels in the same
+    // window.
+    const zoom = Math.max(1, WINDOW_WIDTH / (window.innerWidth || WINDOW_WIDTH));
+    const height = rect.height * zoom;
+    document.body.classList.toggle("is-taller", height > MAX_HEIGHT);
+    const next = clampHeight(height);
+    const form = controller.ui.drawer !== "closed";
+    if (next === lastHeight && form === lastForm) return;
     lastHeight = next;
-    void call("resize_widget", { height: next });
+    lastForm = form;
+    void call("resize_widget", { height: next, form });
   };
 
   const renderNow = (): void => {

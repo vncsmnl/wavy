@@ -3,6 +3,11 @@
   overflow: hidden;
 }
 
+/* Large text can need more than the tallest widget. */
+.page-widget.is-taller {
+  overflow-y: auto;
+}
+
 .page-widget #app {
   width: 100%;
   display: flex;
@@ -372,6 +377,7 @@
 
 .widget-amount[data-digits]::before {
   content: attr(data-digits);
+  content: attr(data-digits) / "";
   position: absolute;
   inset: 0;
   color: var(--txt);
@@ -450,7 +456,10 @@
 @media (forced-colors: active) {
   .pour { color: Highlight; }
   .widget-amount[data-digits] { forced-color-adjust: none; }
-  .widget-amount[data-digits]::before { color: CanvasText; }
+  .widget-amount[data-digits]::before {
+    color: CanvasText;
+    background: Canvas;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

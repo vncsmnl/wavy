@@ -901,6 +901,14 @@
     border-color: CanvasText;
   }
 
+  .cal-day.is-today:not(.is-selected) {
+    border: 2px dashed CanvasText;
+  }
+
+  .cal-day.is-today.is-met:not(.is-selected) {
+    border-color: HighlightText;
+  }
+
   .week-day.is-selected .week-day__glass,
   .cal-day.is-selected,
   .cal-day.is-today.is-selected {

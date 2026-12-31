@@ -55,6 +55,7 @@ Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or mor
 
 - Two monitors with different scales, with the taskbar on each: step 3.
 - Log off with Wavy open: Windows does not wait for it.
+- Set **Settings → Accessibility → Text size** to 200% and open Wavy again: every button of the widget can be reached.
 - Step 15 changes **Settings → Personalisation → Colours → Choose your default app mode**.
 
 ## Results

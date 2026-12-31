@@ -235,8 +235,8 @@ pub async fn open_panel(app: AppHandle, panel: Panel) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn resize_widget(window: WebviewWindow, height: f64) -> Result<()> {
-    windows::resize_widget(&window, height).map_err(|_| ErrorCode::Internal)
+pub async fn resize_widget(window: WebviewWindow, height: f64, form: bool) -> Result<()> {
+    windows::resize_widget(&window, height, form).map_err(|_| ErrorCode::Internal)
 }
 
 #[tauri::command]

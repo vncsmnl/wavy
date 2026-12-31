@@ -248,8 +248,6 @@ mod toast {
             self.permission()
         }
 
-        /// Only an installed app has a Start menu shortcut with Wavy's id, and Windows silently
-        /// drops toasts from unknown ones. Development builds borrow the id of PowerShell.
         /// Buttons of a break left by an earlier run would answer nothing.
         pub fn clear_breaks(&self) {
             let app_id = HSTRING::from(self.toast_id());
@@ -258,6 +256,8 @@ mod toast {
             }
         }
 
+        /// Only an installed app has a Start menu shortcut with Wavy's id, and Windows silently
+        /// drops toasts from unknown ones. Development builds borrow the id of PowerShell.
         fn toast_id(&self) -> &str {
             if cfg!(debug_assertions) {
                 Toast::POWERSHELL_APP_ID

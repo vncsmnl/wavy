@@ -452,10 +452,10 @@ pub fn start_dragging(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 /// Fits the widget to its content.
-pub fn resize_widget(window: &WebviewWindow, height: f64) -> tauri::Result<()> {
+pub fn resize_widget(window: &WebviewWindow, height: f64, form: bool) -> tauri::Result<()> {
     let windows = window.state::<Windows>();
     let height = height.clamp(WIDGET_HEIGHT, WIDGET_MAX_HEIGHT);
-    let loss = windows.widget(|widget| widget.set_form(window.label(), height > WIDGET_HEIGHT));
+    let loss = windows.widget(|widget| widget.set_form(window.label(), form));
     settle(window.app_handle(), loss);
     let icon = *lock(&windows.icon);
     fit_widget(window, icon, height)

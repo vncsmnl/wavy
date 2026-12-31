@@ -12,6 +12,13 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 - The reminder to change position is now a reminder to stretch. Your choice and interval stay as they were.
 
+### Fixed
+
+- On Windows, the tray icon no longer stays empty after signing in when Wavy starts before the taskbar is ready.
+- With a larger **Text size** in Windows, the widget grows with the text and scrolls when it runs out of room. Before, its buttons were cut off.
+- In Windows contrast themes, today stands out from the other days in the month, and the water line no longer crosses the amount while it changes.
+- Screen readers no longer find an outdated amount while the number is changing.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
