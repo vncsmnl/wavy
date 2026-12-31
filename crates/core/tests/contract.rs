@@ -47,6 +47,7 @@ fn typescript_fixtures_match() {
         water_due_now: false,
         next_break: None,
         open_break: None,
+        interval_min: evaluation.interval_min,
         quick_ml: 250,
         snooze_min: 10,
         onboarded: true,

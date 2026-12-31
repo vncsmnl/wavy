@@ -31,6 +31,7 @@ Before you start, set **Wake and sleep** so that now is inside the window. Remin
 | 20 | Leave the keyboard and mouse alone for more than 3 minutes just before a break, then come back | No break is waiting. The interval starts again |
 | 21 | Leave a break notification unanswered | It is gone from the screen and the notification centre after 2 minutes |
 | 22 | Set all four goals to **Off** | No reminder of any kind. Logging still works |
+| 23 | Set Quick glass to Custom, enter 330 ml and check the interval | The widget, tray and next water notification show and log 330 ml |
 
 Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or more. The shortest interval is 30 minutes and the first reminder comes half an interval after waking.
 

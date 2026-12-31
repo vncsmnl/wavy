@@ -89,6 +89,7 @@ pub struct Snapshot {
     pub water_due_now: bool,
     pub next_break: Option<NextBreak>,
     pub open_break: Option<OpenBreak>,
+    pub interval_min: Option<u32>,
     pub quick_ml: u32,
     pub snooze_min: u32,
     pub onboarded: bool,

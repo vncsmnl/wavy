@@ -322,6 +322,7 @@ fn widget_lines_follow_state_and_rotate_on_regular_logs() {
         water_due_now: false,
         next_break: None,
         open_break: None,
+        interval_min: None,
         quick_ml: 250,
         snooze_min: 10,
         onboarded: true,

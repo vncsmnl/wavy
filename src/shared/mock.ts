@@ -477,6 +477,7 @@ function buildSnapshot(): Snapshot {
     nextBreak: state.onboarded && !state.paused && state.scene !== "asleep" ? (state.snoozedBreak ?? nextBreak) : null,
     openBreak: state.openBreak,
     waterDueNow: false,
+    intervalMin: goalMl ? computeInterval(goalMl, state.preferences) : null,
     quickMl: state.preferences.quickMl,
     snoozeMin: state.preferences.snoozeMin,
     onboarded: state.onboarded,

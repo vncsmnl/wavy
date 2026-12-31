@@ -55,6 +55,7 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     waterDueNow: false,
     nextBreak: null,
     openBreak: null,
+    intervalMin: 120,
     quickMl: 250,
     snoozeMin: 10,
     onboarded: false,
@@ -336,6 +337,33 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     expect(notifCalls.length).toBe(tc.expectNotifCall ? 1 : 0);
 
     expect(mockCall.mock.calls.filter((c) => c[0] === "close_window")).toHaveLength(1);
+  });
+
+  it("shows the engine interval and saves only valid custom glasses", async () => {
+    const settings = makeSettings();
+    mockCall.mockImplementation(async (name: keyof Commands) =>
+      name === "get_settings" ? settings : makeSnapshot());
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ mode: "active", goalMl: 2200, intervalMin: 125 }));
+    await store.start();
+    await new SettingsView(app, store).mount();
+    expect(app.textContent).toContain("About every 2 h 5 min");
+    const select = app.querySelector<HTMLSelectElement>("#set-quick")!;
+    select.value = "custom";
+    select.dispatchEvent(new Event("change"));
+    const input = app.querySelector<HTMLInputElement>("#quick-ml")!;
+    expect(document.activeElement).toBe(input);
+    for (const value of ["", "0", "1.5", "5001"]) {
+      input.value = value;
+      input.dispatchEvent(new Event("change"));
+    }
+    expect(mockCall.mock.calls.some(([name]) => name === "save_preferences")).toBe(false);
+    input.value = "330";
+    input.dispatchEvent(new Event("change"));
+    await flush();
+    expect(mockCall).toHaveBeenCalledWith("save_preferences", {
+      preferences: { ...settings.preferences, quickMl: 330 },
+    });
   });
 
   it("keeps every preference field and the stored interval when enabling a break", async () => {

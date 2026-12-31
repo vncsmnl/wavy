@@ -52,6 +52,7 @@ export interface Snapshot {
   waterDueNow: boolean;
   nextBreak: NextBreak | null;
   openBreak: OpenBreak | null;
+  intervalMin: number | null;
   quickMl: number;
   snoozeMin: number;
   onboarded: boolean;

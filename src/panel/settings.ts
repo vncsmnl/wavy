@@ -494,6 +494,28 @@ export class SettingsView {
       );
     }
 
+    const glasses = [150, 250, 350, 500, 750, 1000];
+    const custom = !glasses.includes(preferences.quickMl);
+    const { field, input } = createUnitField({
+      id: "quick-ml",
+      ariaLabel: t(loc, "ui.widget.amountLabel"),
+      unit: t(loc, "ui.settings.ml"),
+      value: String(preferences.quickMl),
+      min: "1", max: "5000", step: "1",
+      onChange: (_, control) => {
+        if (control.reportValidity() && control.valueAsNumber !== preferences.quickMl) {
+          this.savePrefs({ ...preferences, quickMl: control.valueAsNumber });
+        }
+      },
+    });
+    input.required = true;
+    field.hidden = !custom;
+    const interval = snap?.intervalMin;
+    const duration = interval ? [
+      interval >= 60 ? t(loc, "ui.settings.hours", { hours: Math.floor(interval / 60) }) : "",
+      interval % 60 ? t(loc, "ui.settings.minutes", { minutes: interval % 60 }) : "",
+    ].filter(Boolean).join(" ") : "";
+
     const pausedLabel =
       snap?.paused && snap.paused.untilMs !== null
         ? t(loc, "ui.settings.pauseUntil", { time: formatTime(loc, snap.paused.untilMs) })
@@ -572,13 +594,21 @@ export class SettingsView {
       createSelectRow({
         id: "set-quick",
         label: t(loc, "ui.settings.quickGlass"),
-        options: [150, 250, 350, 500, 750, 1000].map((ml) => ({
+        options: [...glasses.map((ml) => ({
           value: String(ml),
           label: t(loc, "ui.settings.quickOption", { ml: formatNumber(loc, ml) }),
-        })),
-        selected: String(preferences.quickMl),
-        onChange: (val) => this.savePrefs({ ...preferences, quickMl: Number(val) }),
+        })), { value: "custom", label: t(loc, "ui.settings.customGlass") }],
+        selected: custom ? "custom" : String(preferences.quickMl),
+        onChange: (val) => {
+          field.hidden = val !== "custom";
+          if (field.hidden) this.savePrefs({ ...preferences, quickMl: Number(val) });
+          else { input.focus(); input.select(); }
+        },
       }),
+      field,
+      duration && preferences.waterAlert !== "off"
+        ? el("p", { className: "row", text: t(loc, "ui.settings.frequency", { duration }) })
+        : false,
       createActionRow({
         label: t(loc, "ui.settings.goalAndProfile"),
         value: goalSummary,

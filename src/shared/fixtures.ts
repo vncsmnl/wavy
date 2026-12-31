@@ -6,6 +6,7 @@ export const snapshot = {
   "goalMl": 1300,
   "hold": "paused",
   "ignored": 1,
+  "intervalMin": 160,
   "level": 3,
   "locale": "en",
   "messageId": "widget.paused.1",

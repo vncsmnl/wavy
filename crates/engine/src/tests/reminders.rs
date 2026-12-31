@@ -313,6 +313,27 @@ fn an_ignored_reminder_stays_on_screen_and_can_still_log() {
 }
 
 #[test]
+fn custom_glass_sets_the_interval_and_the_notification_amount() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    let preferences = Preferences {
+        quick_ml: 330,
+        ..rig.engine.settings().unwrap().preferences
+    };
+    let snap = rig.engine.save_preferences(preferences.clone()).unwrap();
+    assert_eq!(snap.quick_ml, 330);
+    assert_eq!(
+        snap.interval_min,
+        Some(wavy_core::schedule::interval_min(
+            &preferences,
+            snap.goal_ml.unwrap()
+        ))
+    );
+    rig.engine.test_notification().unwrap();
+    assert_eq!(rig.notifier.last().quick_ml, 330);
+    assert_eq!(rig.engine.add_quick(None).unwrap().pure_ml, 330);
+}
+
+#[test]
 fn a_button_logs_the_volume_printed_on_it() {
     let rig = Rig::ready("2026-12-30 07:00");
     rig.run_until("2026-12-30 08:00");
