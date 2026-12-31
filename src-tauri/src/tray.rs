@@ -15,6 +15,7 @@ use wavy_core::i18n::{number, text};
 use wavy_core::{Hold, Kind, Locale, Mode, Ms, NewEntry, PauseFor, Snapshot};
 
 use crate::icon::{FRAMES, Icon};
+use crate::platform::motion;
 use crate::windows::{self, Panel};
 use crate::{act, lock, quit};
 
@@ -270,7 +271,7 @@ impl Animation {
     }
 
     fn change(&self, tray: &TrayIcon, icon: Icon) -> tauri::Result<()> {
-        let frames: Vec<_> = if icon.is_animated() {
+        let frames: Vec<_> = if icon.is_animated() && !motion::is_reduced() {
             (0..FRAMES).map(|i| icon.frame(i)).collect()
         } else {
             Vec::new()
@@ -349,6 +350,11 @@ fn animate(shared: Shared, icon: Weak<TrayIcon>) {
                 state.index = (state.index + 1) % FRAMES;
                 let frame = state.frames[state.index].clone();
                 let _ = tray.set_icon_templated(Some(frame));
+                // Checked once per cycle. Without frames the thread sleeps on the first image
+                // until the icon changes.
+                if state.index == 0 && motion::is_reduced() {
+                    state.frames.clear();
+                }
             }
             state.pending = false;
             drop(state);

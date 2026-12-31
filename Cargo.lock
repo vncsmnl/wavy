@@ -4158,9 +4158,11 @@ name = "wavy"
 version = "0.2.0"
 dependencies = [
  "auto-launch",
+ "gtk",
  "jiff",
  "mac-usernotifications",
  "notify-rust",
+ "objc2-app-kit",
  "serde",
  "serde_json",
  "smappservice-rs",
