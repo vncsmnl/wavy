@@ -10,7 +10,10 @@ mod updates;
 mod windows;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool,
+    Ordering::{AcqRel, Acquire, Relaxed},
+};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::async_runtime::spawn_blocking;
@@ -207,20 +210,34 @@ fn started_by_system() -> bool {
         || (cfg!(target_os = "macos") && autostart::is_enabled())
 }
 
-/// Runs after every commit, on the thread that made it.
+/// Returns whether onboarding was just completed.
+fn finish_onboarding(done: &AtomicBool, windows: &Windows, onboarded: bool) -> bool {
+    // First, so whoever finds `done` set also finds the widget ready to open.
+    if onboarded && !done.load(Acquire) {
+        windows.onboarded();
+    }
+    !done.swap(onboarded, AcqRel) && onboarded
+}
+
+fn note_onboarded(app: &AppHandle, shell: &Shell, snapshot: &Snapshot) {
+    // Only here, never at start: repeating it would undo a choice made in the system's settings.
+    // A development build must not register itself.
+    if finish_onboarding(
+        &shell.onboarded,
+        &app.state::<Windows>(),
+        snapshot.onboarded,
+    ) && !cfg!(debug_assertions)
+    {
+        autostart::set(true);
+    }
+}
+
+/// Runs after every commit. While one snapshot is being delivered, its thread delivers the next too.
 fn publish(app: &AppHandle, snapshot: &Snapshot) {
     let Some(shell) = app.try_state::<Shell>() else {
         return;
     };
-    let was_onboarded = shell.onboarded.swap(snapshot.onboarded, Relaxed);
-    if snapshot.onboarded && !was_onboarded {
-        app.state::<Windows>().onboarded();
-        // Only here, never at start: repeating it would undo a choice made in the system's
-        // settings. A development build must not register itself.
-        if !cfg!(debug_assertions) {
-            autostart::set(true);
-        }
-    }
+    note_onboarded(app, &shell, snapshot);
     let old_locale = std::mem::replace(&mut *lock(&shell.locale), snapshot.locale);
     if old_locale != snapshot.locale {
         windows::retitle_panel(app, snapshot.locale);

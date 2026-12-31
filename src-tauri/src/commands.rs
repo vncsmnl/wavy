@@ -134,7 +134,13 @@ pub async fn evaluate_profile(
 
 #[tauri::command]
 pub async fn save_profile(app: AppHandle, profile: Profile, goal: GoalInput) -> Result<Snapshot> {
-    engine(app, |engine| engine.save_profile(profile, goal)).await
+    blocking(app, |app, shell| {
+        let snapshot = shell.engine.save_profile(profile, goal)?;
+        // Another thread may still be delivering it, and onboarding closes its window next.
+        crate::note_onboarded(app, shell, &snapshot);
+        Ok(snapshot)
+    })
+    .await
 }
 
 #[tauri::command]

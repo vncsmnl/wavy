@@ -83,7 +83,13 @@ impl Windows {
 
     /// Whether the panel that closed leaves a new user with nothing on screen.
     fn panel_closed(&self) -> bool {
-        self.first_look.swap(false, Relaxed) && *lock(&self.panel) == Some(Panel::Onboarding)
+        let mut panel = lock(&self.panel);
+        let first = self.first_look.swap(false, Relaxed) && *panel == Some(Panel::Onboarding);
+        if first {
+            // The news that onboarding is done may arrive once more, and must find it closed.
+            *panel = None;
+        }
+        first
     }
 }
 
@@ -922,6 +928,20 @@ mod tests {
 
         windows.onboarded();
         assert!(windows.panel_closed());
+        assert!(!windows.panel_closed());
+    }
+
+    #[test]
+    fn the_widget_opens_when_a_tick_delays_the_news_of_onboarding() {
+        let windows = Windows::default();
+        *lock(&windows.panel) = Some(Panel::Onboarding);
+        let done = AtomicBool::new(false);
+        // The command marks it before it answers, so the panel cannot close first.
+        assert!(crate::finish_onboarding(&done, &windows, true));
+        assert!(windows.panel_closed());
+        // The delayed snapshots arrive with the panel gone: an older one, then the newest.
+        assert!(!crate::finish_onboarding(&done, &windows, false));
+        crate::finish_onboarding(&done, &windows, true);
         assert!(!windows.panel_closed());
     }
 
