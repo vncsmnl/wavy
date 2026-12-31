@@ -79,6 +79,8 @@
   "widget.paused.2": "Silence, as agreed.",
   "widget.asleep.1": "See you tomorrow.",
   "widget.asleep.2": "Even I sleep.",
+  "widget.dayOff.1": "I don't work weekends.",
+  "widget.dayOff.2": "Weekends are yours.",
   "widget.zero.1": "Starting from zero.",
   "widget.zero.2": "Zero. A classic.",
   "widget.noGoal.1": "No goal yet.",

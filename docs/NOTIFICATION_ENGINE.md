@@ -24,6 +24,9 @@ first point = wake + floor(I / 2), then every I, strictly before sleep
 - Consecutive normal reminders are at least `I` apart. After a goal or schedule change, compare against the previous reminder and the new `I`.
 - The interval never shrinks because the user is behind.
 - A sleep window crossing midnight is supported. Goals and totals still use the local calendar day.
+- Saturday and Sunday use the weekday hours, hours of their own, or no reminders. A window belongs to the day it starts on: Friday's still runs after midnight on a silent Saturday, and Sunday's own hours may end on Monday. `W`, `I` and the points come from that window's hours. If two windows overlap, the one that started last gives `I`.
+- A goal must be safe in the shorter of the two windows. A weekend with no reminders does not count.
+- On a day with reminders off, water and breaks are silent and the diary still works. The hold is `dayOff`, from the last bedtime before it until midnight at its end. The widget and the menu name the weekday of the next reminder when it is later than tomorrow, and always on a day off.
 - Grid points in a clock-change gap are skipped. Wake and sleep times in a gap move to the first existing minute. If the entire waking window falls in the gap, there is no wake time for that window. A repeated local time uses its first occurrence for wake, sleep and grid points.
 
 ## The loop
@@ -33,12 +36,16 @@ One `std::thread` owns the schedule. It waits on a channel for at most 30 s and 
 ```text
 now = UTC wall clock; reset the jiff time zone cache
 if the clock jumped, the zone changed or the day changed → recompute
-if due and late by more than 60 s → drop it as missed, plan the next future point
+if newly due and late by more than 60 s → drop it as missed, plan the next future point
 if due and every gate passes → reserve row, commit, show, store result
 wait min(time to next event, 30 s) or until a command wakes it
 ```
 
 Sleeping until the due time would be wrong: `Instant` stops during suspend on Linux and macOS but not on Windows. Only one next reminder is ever stored, so nothing can pile up.
+
+**Waiting for input.** When the system reports at least three minutes without input, Wavy holds one due water notification until the first tick back. While typing, it waits for five seconds without input or five minutes from the due time, whichever comes first. A return from away and a requested snooze both skip this typing delay. The usual 30 s loop checks for input. With no idle reading, neither delay applies. Quiet water hints keep their schedule.
+
+The wait lives in memory. The widget shows no next time while waiting. Wavy checks the gates again before sending, and skips the held point if the next regular point is less than ten minutes away. Sleep, a new day or replanning clears the wait.
 
 **Reserve before showing.** A unique `slot` row is committed first. A crash between commit and display loses one reminder and never duplicates one. On start, a leftover `reserved` row becomes `unknown` and is not resent.
 
@@ -67,7 +74,7 @@ reserved ─┬─ accepted ─┬─ logged      live entry within 10 min
           └─ unknown   crash or restart in between
 ```
 
-"Ignored" means **no entry was recorded**. It never means the person did not drink, and the interface says "no entry". Closing the notification is not used, because systems report it unreliably. Failed, unknown, missed and test reminders never count as ignored. If the computer suspends while a reminder is open, it is cancelled.
+"Ignored" means **no entry was recorded**. It never means the person did not drink, and the interface says "no entry". Closing the notification is not used, because systems report it unreliably. Failed, unknown, missed and test reminders never count as ignored. If the computer suspends while a reminder is open, it is cancelled. Wavy also cancels an unanswered notification if the idle reading at expiry shows no input since it was sent. Partial inactivity or an unknown reading still counts as ignored. In both cases the notification stays on screen and a late press can still log water.
 
 - **Snooze** replaces the open reminder with one return. It is dropped if it would fall in sleep time. It cannot chain: the returned reminder has no snooze button. A snooze from the widget with no open reminder delays the next point by the same time.
 - **Pause** lasts 30 min, 1 h, 2 h, until a chosen local time, until the next wake time, or until resumed. A chosen time must be in the future and at most 24 h away. A time already past means tomorrow. It survives restarts.
@@ -77,7 +84,7 @@ reserved ─┬─ accepted ─┬─ logged      live entry within 10 min
 
 Eye, stretching and movement reminders are optional and default to off, including after an update. Their default intervals are 30, 45 and 60 minutes. Each accepts 20, 30, 45, 60, 90 or 120 minutes. Breaks start after onboarding and use the same waking hours and pause as water. Any water goal, screening answer or age is compatible with breaks.
 
-- **Off** suppresses alerts. **Quiet** shows the due state in the snapshot without sound, a system notification or an automatically opened widget. Quiet water exposes `waterDueNow`, preserves the planned grid and does not raise tone. Quiet break notices stay open until the next break, an answer, or a condition that stops them from applying. **Notify** uses the native notification or opens the widget when the system refuses it. Break sound has its own switch and defaults to off.
+- **Off** suppresses alerts. **Quiet** shows the due state in the snapshot without sound, a system notification or an automatically opened widget. Quiet water exposes `waterDueNow`, preserves the planned grid and does not raise tone. Quiet break notices stay open until the next break, an answer, or a condition that stops them from applying. **Notify** uses the native notification or opens the widget when the system refuses it. Break sound has its own switch and defaults to off. It also allows one soft tone at the end of an eye countdown the user started, in Quiet too, because the user is looking away. A countdown that is cut short stays silent.
 - Clocks are in memory. A kind starts a full interval after enabling it, starting Wavy, resuming, waking or returning. Changing one kind leaves the others alone. Being away for at least three minutes suspends the break clocks. A suspend gap clears pending breaks. The first tick with recent input starts full intervals again. When idle time is unavailable, Wavy treats the user as present. Idle ticks with no change publish no snapshot.
 - Notify breaks wait for five seconds without input, or for five minutes after the due time, whichever comes first. The scheduler checks approximately every two seconds while waiting for input. The five-minute limit applies to input only. Spacing, budget and away still apply.
 - Notifications must be at least ten minutes apart. A notify break waits while a water reminder is open and during the ten minutes before a planned water notification. A notify break requires fewer than two notifications in the preceding hour, including water. The engine reserves budget for upcoming water points. If a settings change enables a water notification within ten minutes of a break that already went out, the water notification waits until those ten minutes have elapsed. Quiet alerts and tests use neither spacing nor budget. A water reminder the user snoozed returns on time even if it is the third notification in that hour.

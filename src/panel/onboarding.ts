@@ -83,6 +83,13 @@ export function screeningFromBoxes(checked: readonly boolean[]): "yes" | null {
   return checked.some(Boolean) ? "yes" : null;
 }
 
+/** Locale key of the line that says where Wavy is once this window closes. */
+export function homeKey(tray: boolean, userAgent = navigator.userAgent): string {
+  if (!tray) return "ui.onboarding.home.menu";
+  if (userAgent.includes("Windows")) return "ui.onboarding.home.windows";
+  return userAgent.includes("Macintosh") ? "ui.onboarding.home.mac" : "ui.onboarding.home.tray";
+}
+
 export class OnboardingFlow {
   step: OnboardingStep = "health";
   // Local UI flags only; never persisted or transmitted.
@@ -1156,6 +1163,8 @@ export class OnboardingView {
       el("h1", { className: "panel-title-lg", text: t(loc, "ui.breaks.onboarding") }),
       el("p", { className: "panel-sub", text: t(loc, "ui.breaks.onboardingNote") }),
       rows,
+      el("div", { className: "gap-16" }),
+      el("p", { className: "note", text: t(loc, homeKey(this.flow.tray)) }),
       el("div", { className: "panel-spacer" }),
     );
     this.renderBreakStepFooter(footer, loc, () => this.flow.backFromBreaks(),

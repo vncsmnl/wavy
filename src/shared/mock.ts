@@ -366,6 +366,12 @@ function buildInitialState(): MockState {
       state.messageId = "widget.asleep.1";
       state.openNoticeId = null;
       break;
+    case "dayoff":
+      // 2026-12-30 is a Wednesday; the scene only needs a next reminder some days away.
+      state.preferences.weekend = { mode: "off" };
+      state.nextMs = localMs(addDays(day, 5), 8, 0);
+      state.openNoticeId = null;
+      break;
     case "zero":
       state.entries = [];
       state.notices = [];
@@ -450,11 +456,13 @@ function buildSnapshot(): Snapshot {
   if (state.paused) hold = "paused";
   else if (mode === "active" && goalMl !== null && pureMl >= goalMl) hold = "goalMet";
   else if (state.scene === "asleep") hold = "asleep";
+  else if (state.scene === "dayoff") hold = "dayOff";
 
   let messageId = state.messageId;
   if (hold === "paused") messageId = "widget.paused.1";
   else if (hold === "goalMet") messageId = "widget.goalMet.1";
   else if (hold === "asleep") messageId = "widget.asleep.1";
+  else if (hold === "dayOff") messageId = "widget.dayOff.1";
   else if (mode === "passive") messageId = "widget.passive.1";
   else if (mode === "noGoal") messageId = "widget.noGoal.1";
   else if (pureMl === 0) messageId = "widget.zero.1";
@@ -477,9 +485,10 @@ function buildSnapshot(): Snapshot {
     nextBreak: state.onboarded && !state.paused && state.scene !== "asleep" ? (state.snoozedBreak ?? nextBreak) : null,
     openBreak: state.openBreak,
     waterDueNow: false,
-    intervalMin: goalMl ? computeInterval(goalMl, state.preferences) : null,
+    intervalMin: goalMl && state.scene !== "dayoff" ? computeInterval(goalMl, state.preferences) : null,
     quickMl: state.preferences.quickMl,
     snoozeMin: state.preferences.snoozeMin,
+    breakSound: state.preferences.breakSound,
     onboarded: state.onboarded,
     locale: state.locale,
     theme: state.preferences.theme,
@@ -792,7 +801,7 @@ export async function mockCall<K extends keyof Commands>(
       state.importToken = "mock-token";
       return {
         token: state.importToken,
-        schemaVersion: 3,
+        schemaVersion: 4,
         entries: state.entries.length,
       } as CommandResult<K>;
     }

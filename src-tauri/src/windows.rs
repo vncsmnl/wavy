@@ -4,6 +4,7 @@
 //! Windows, because creation waits for the event loop that is running the handler.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,8 @@ pub struct Windows {
     icon: Mutex<Option<Area>>,
     widget: Mutex<Widget>,
     panel: Mutex<Option<Panel>>,
+    /// Onboarding just finished, so the widget opens when its panel is gone.
+    first_look: AtomicBool,
 }
 
 impl Windows {
@@ -69,6 +72,18 @@ impl Windows {
     /// wait for the main thread, whose event handlers take this lock.
     fn widget<T>(&self, change: impl FnOnce(&mut Widget) -> T) -> T {
         change(&mut lock(&self.widget))
+    }
+
+    /// Onboarding is done for the first time. A backup restored in Settings gets here too, and its
+    /// owner knows where Wavy lives.
+    pub fn onboarded(&self) {
+        let here = *lock(&self.panel) == Some(Panel::Onboarding);
+        self.first_look.store(here, Relaxed);
+    }
+
+    /// Whether the panel that closed leaves a new user with nothing on screen.
+    fn panel_closed(&self) -> bool {
+        self.first_look.swap(false, Relaxed) && *lock(&self.panel) == Some(Panel::Onboarding)
     }
 }
 
@@ -725,6 +740,11 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             let loss = windows.widget(|widget| widget.focus(window.label(), *focused));
             settle(window.app_handle(), loss);
         }
+        WindowEvent::Destroyed if window.label() == PANEL => {
+            if windows.panel_closed() {
+                show_widget(window.app_handle());
+            }
+        }
         WindowEvent::Destroyed => windows.widget(|widget| widget.close(window.label())),
         WindowEvent::ThemeChanged(theme) if window.label() == PANEL => {
             if let Some(panel) = window.app_handle().get_webview_window(PANEL) {
@@ -889,6 +909,30 @@ mod tests {
         };
         let placed = place(area(700.0, 368.0, 24.0, 24.0), &short, 600.0);
         assert_eq!((placed.x, placed.y), (470.0, 0.0));
+    }
+
+    #[test]
+    fn the_widget_opens_once_when_onboarding_closes() {
+        let windows = Windows::default();
+        *lock(&windows.panel) = Some(Panel::Onboarding);
+        assert!(!windows.panel_closed(), "closed before the end");
+
+        windows.onboarded();
+        assert!(windows.panel_closed());
+        assert!(!windows.panel_closed());
+    }
+
+    #[test]
+    fn the_widget_stays_closed_after_a_restore_or_another_panel() {
+        let windows = Windows::default();
+        *lock(&windows.panel) = Some(Panel::Settings);
+        windows.onboarded();
+        assert!(!windows.panel_closed(), "restored in Settings");
+
+        *lock(&windows.panel) = Some(Panel::Onboarding);
+        windows.onboarded();
+        *lock(&windows.panel) = Some(Panel::History);
+        assert!(!windows.panel_closed(), "the user went on to another panel");
     }
 
     fn on_screen(reminder: Option<&str>) -> (Widget, String) {

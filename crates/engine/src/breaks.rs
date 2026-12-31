@@ -14,7 +14,7 @@ const SPACING: Ms = 10 * MINUTE_MS;
 const COMBINE: Ms = 5 * MINUTE_MS;
 const HOUR: Ms = 60 * MINUTE_MS;
 const BACKOFF: Ms = 2 * HOUR;
-const INPUT_GAP: Duration = Duration::from_secs(5);
+pub(crate) const INPUT_GAP: Duration = Duration::from_secs(5);
 const EXPIRE: Ms = 2 * MINUTE_MS;
 
 #[derive(Clone, Copy)]
@@ -43,10 +43,11 @@ pub(crate) struct Breaks {
     last_message: [Option<String>; 3],
     active: Option<Open>,
     test: Option<Open>,
-    away: bool,
+    pub(crate) away: bool,
+    pub(crate) water_wait: Option<crate::work::WaterWait>,
     sent: [Option<Sent>; 2],
     unanswered: u8,
-    idle: Option<Duration>,
+    pub(crate) idle: Option<Duration>,
     pub(crate) input_wait: bool,
     pub(crate) water_due: bool,
     pub(crate) last_test: Option<Ms>,
@@ -165,12 +166,14 @@ fn close(open: &mut Option<Open>, dismissed: &mut Vec<String>) {
 }
 
 impl Work<'_> {
-    pub(crate) fn refresh_breaks(&mut self, sampled: Option<Option<Duration>>) -> Result<()> {
+    pub(crate) fn sample_presence(&mut self, sampled: Option<Option<Duration>>) {
         if let Some(idle) = sampled {
             self.breaks.away = idle.is_some_and(|idle| idle >= AWAY);
             self.breaks.idle = idle;
         }
+    }
 
+    pub(crate) fn refresh_breaks(&mut self) -> Result<()> {
         let (preferences, flags) = storage::preferences(self.conn)?;
         let enabled = flags.onboarded
             && !flags.paused_forever
@@ -342,7 +345,12 @@ impl Work<'_> {
             }
             if next < now + HOUR
                 && let Some((_, goal_ml)) = self.reminder_goal()?
-                && next + i64::from(schedule::interval_min(preferences, goal_ml)) * MINUTE_MS
+                && next
+                    + i64::from(schedule::interval_at(
+                        &self.zoned(next)?,
+                        preferences,
+                        goal_ml,
+                    )) * MINUTE_MS
                     < now + HOUR
             {
                 return Ok(false);

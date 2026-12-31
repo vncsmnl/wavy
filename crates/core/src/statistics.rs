@@ -1,5 +1,5 @@
 //! Streaks and averages over finished days.
-use crate::DayStats;
+use crate::{DayStats, Preferences, schedule};
 use jiff::civil::Date;
 
 pub fn day_stats(day: Date, pure_ml: u32, other_ml: u32, goal_ml: Option<u32>) -> DayStats {
@@ -12,12 +12,14 @@ pub fn day_stats(day: Date, pure_ml: u32, other_ml: u32, goal_ml: Option<u32>) -
     }
 }
 
-/// An unfinished today never breaks the streak. Days without a goal are skipped.
-pub fn streak(days: &[DayStats]) -> u32 {
+/// An unfinished today never breaks the streak. Days without a goal are skipped, and so are unmet
+/// days with reminders off.
+pub fn streak(days: &[DayStats], preferences: &Preferences) -> u32 {
+    let rested = |day: &DayStats| !day.met && !schedule::has_reminders(day.day, preferences);
     days.iter()
         .rev()
         .skip(usize::from(days.last().is_some_and(|today| !today.met)))
-        .filter(|day| day.goal_ml.is_some())
+        .filter(|day| day.goal_ml.is_some() && !rested(day))
         .take_while(|day| day.met)
         .count() as u32
 }

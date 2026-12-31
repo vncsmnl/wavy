@@ -531,7 +531,7 @@ fn status_line(snapshot: &Snapshot, zone: &TimeZone) -> String {
         .filter(|_| snapshot.mode == Mode::Active || snapshot.hold == Some(Hold::Paused));
     match (snapshot.mode, paused, snapshot.hold) {
         (_, Some(paused), _) => timed(
-            locale,
+            snapshot,
             zone,
             paused.until_ms,
             "menu.pausedUntil",
@@ -539,20 +539,44 @@ fn status_line(snapshot: &Snapshot, zone: &TimeZone) -> String {
         ),
         (Mode::Passive, ..) => text(locale, "menu.passive", &[]),
         (Mode::NoGoal, ..) => text(locale, "menu.noGoal", &[]),
-        (_, _, Some(Hold::GoalMet)) => text(locale, "menu.goalMet", &[]),
-        (_, _, Some(Hold::Asleep)) => timed(locale, zone, next, "menu.asleepNext", "menu.asleep"),
-        _ => timed(locale, zone, next, "menu.next", "menu.noNext"),
+        (_, _, Some(Hold::GoalMet)) => timed(snapshot, zone, next, "menu.goalMet", "menu.goalMet"),
+        (_, _, Some(Hold::Asleep)) => timed(snapshot, zone, next, "menu.asleepNext", "menu.asleep"),
+        (_, _, Some(Hold::DayOff)) => timed(snapshot, zone, next, "menu.dayOffNext", "menu.dayOff"),
+        _ => timed(snapshot, zone, next, "menu.next", "menu.noNext"),
     }
 }
 
-/// The text with a 24-hour time, or the plain one when there is no time to show.
-fn timed(locale: Locale, zone: &TimeZone, at: Option<Ms>, with: &str, without: &str) -> String {
-    match at.and_then(|ms| Timestamp::from_millisecond(ms).ok()) {
-        Some(at) => {
-            let time = at.to_zoned_datetime(zone.clone()).strftime("%H:%M");
-            text(locale, with, &[("time", &time.to_string())])
-        }
-        None => text(locale, without, &[]),
+/// The text with a 24-hour time, or the plain one when there is no time to show. The key ending in
+/// `.day` adds the weekday when the time could be taken for an earlier one: past tomorrow, or on a
+/// day off, when even tomorrow may be more than 24 hours away.
+fn timed(
+    snapshot: &Snapshot,
+    zone: &TimeZone,
+    at: Option<Ms>,
+    with: &str,
+    without: &str,
+) -> String {
+    let locale = snapshot.locale;
+    let Some(at) = at.and_then(|ms| Timestamp::from_millisecond(ms).ok()) else {
+        return text(locale, without, &[]);
+    };
+    let at = at.to_zoned_datetime(zone.clone());
+    let time = at.strftime("%H:%M").to_string();
+    let near = if snapshot.hold == Some(Hold::DayOff) {
+        Ok(snapshot.day)
+    } else {
+        snapshot.day.tomorrow()
+    };
+    if near.is_ok_and(|near| at.date() > near) {
+        let weekday = at.weekday().to_monday_one_offset();
+        let day = text(locale, &format!("menu.weekday.{weekday}"), &[]);
+        text(
+            locale,
+            &format!("{with}.day"),
+            &[("day", &day), ("time", &time)],
+        )
+    } else {
+        text(locale, with, &[("time", &time)])
     }
 }
 
@@ -626,6 +650,63 @@ mod tests {
     }
 
     #[test]
+    fn a_time_past_tomorrow_names_its_day() {
+        // Friday evening, and Monday 2027-01-04 at 08:00 in Sao Paulo.
+        let monday = 1_799_060_400_000;
+        let line = |hold, locale, day: i8, next| {
+            let snapshot = Snapshot {
+                day: jiff::civil::date(2027, 1, day),
+                next_ms: Some(next),
+                hold,
+                locale,
+                ..test_snapshot()
+            };
+            status_line(&snapshot, &sao_paulo())
+        };
+        for (hold, en, pt) in [
+            (
+                None,
+                "Next reminder on Monday at 08:00",
+                "Próximo lembrete: segunda-feira às 08:00",
+            ),
+            (
+                Some(Hold::GoalMet),
+                "Goal met. Back on Monday at 08:00",
+                "Meta batida. Volto segunda-feira às 08:00",
+            ),
+            (
+                Some(Hold::DayOff),
+                "Weekend off. Next reminder on Monday at 08:00",
+                "Folga de fim de semana. Próximo lembrete: segunda-feira às 08:00",
+            ),
+        ] {
+            assert_eq!(line(hold, Locale::En, 1, monday), en);
+            assert_eq!(line(hold, Locale::PtBr, 1, monday), pt);
+        }
+        // On Sunday, 08:00 alone could be taken for the same morning.
+        let sunday = line(Some(Hold::DayOff), Locale::En, 3, monday);
+        assert_eq!(sunday, "Weekend off. Next reminder on Monday at 08:00");
+        // An ordinary night and a met goal read as before.
+        let asleep = line(Some(Hold::Asleep), Locale::En, 3, monday);
+        assert_eq!(asleep, "Asleep. Next reminder at 08:00");
+        let met = line(Some(Hold::GoalMet), Locale::En, 3, monday);
+        assert_eq!(met, "Goal met. Back tomorrow");
+        let snapshot = Snapshot {
+            day: jiff::civil::date(2027, 1, 1),
+            paused: Some(Paused {
+                until_ms: Some(monday - 3_600_000),
+            }),
+            hold: Some(Hold::Paused),
+            locale: Locale::En,
+            ..test_snapshot()
+        };
+        assert_eq!(
+            status_line(&snapshot, &sao_paulo()),
+            "Paused until Monday at 07:00"
+        );
+    }
+
+    #[test]
     fn breaks_alone_can_be_paused() {
         let mut snapshot = Snapshot {
             mode: Mode::NoGoal,
@@ -661,6 +742,9 @@ mod tests {
         for (key, text) in &en {
             assert!(!text.is_empty() && !pt[key].is_empty(), "{key}");
             assert_eq!(parameters(text), parameters(&pt[key]), "{key}");
+        }
+        for weekday in 1..=7 {
+            assert!(en.contains_key(&format!("menu.weekday.{weekday}")));
         }
         for duration in DURATIONS {
             assert!(en.contains_key(&format!("menu.pause.{}", duration.as_str())));

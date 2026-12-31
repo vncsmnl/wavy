@@ -15,8 +15,8 @@ export function pauseDeadline(value: string, now = new Date()) {
   return { untilMs: target.getTime(), tomorrow };
 }
 
-export function pauseEditor(locale: Locale, pause: (value: { untilMs: number }) => void) {
-  const input = createTimeInput("pause-time", "");
+export function pauseEditor(locale: Locale, pause: (value: { untilMs: number }) => void, value = "") {
+  const input = createTimeInput("pause-time", value);
   input.setAttribute("aria-label", t(locale, "ui.settings.untilLabel"));
   input.dataset.focusKey = "pause-time";
   const button = el("button", { className: "btn btn--primary", attrs: { type: "submit" } });
@@ -40,5 +40,5 @@ export function pauseEditor(locale: Locale, pause: (value: { untilMs: number }) 
     const deadline = update();
     if (deadline && label === button.textContent) pause({ untilMs: deadline.untilMs });
   });
-  return { form, show() { form.hidden = false; input.focus(); } };
+  return { form, input, show() { form.hidden = false; input.focus(); } };
 }

@@ -13,6 +13,7 @@ import type {
   PausePreset,
   Preferences,
   Profile,
+  Weekend,
 } from "../shared/contract";
 import {
   announce,
@@ -24,10 +25,13 @@ import {
   el,
 } from "../shared/dom";
 import {
+  afterPress,
+  trackPress,
   createActionRow,
   createDeductionDraft,
   createDeductionRows,
   createSelectRow,
+  createTimeRangeFields,
   createTimeRangeRows,
   createUnitField,
   parseDeduction,
@@ -44,11 +48,11 @@ import {
   errorText,
   formatMinutes,
   formatNumber,
-  formatTime,
   msg,
   plural,
   t,
   toErrorCode,
+  tWhen,
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
 import { breakKinds } from "../shared/breaks";
@@ -76,6 +80,7 @@ export class SettingsView {
   private draftHeightText = "";
   private wakeDraft = "07:00";
   private sleepDraft = "23:00";
+  private weekendDraft = { wake: "", sleep: "" };
   private draftEval: Evaluation | null = null;
   private evalSeq = 0;
   private evalPending = false;
@@ -91,7 +96,9 @@ export class SettingsView {
   private shownImportPreview: ImportPreview | null = null;
   private shownEvalReason: Evaluation["reason"] | null = null;
   private pending = false;
-  private queuedHours: Pick<Preferences, "wakeMin" | "sleepMin"> | null = null;
+  private pauseDraft: string | null = null;
+  private glassDraft: string | null = null;
+  private queuedPrefs: Partial<Preferences> | null = null;
   private disposed = false;
 
   constructor(container: HTMLElement, store: SnapshotStore) {
@@ -147,10 +154,10 @@ export class SettingsView {
       .finally(() => {
         if (opts.lock) this.pending = false;
         if (!this.isAlive()) return;
-        if (opts.lock && this.queuedHours) {
-          const hours = this.queuedHours;
-          this.queuedHours = null;
-          this.saveHours(hours);
+        if (opts.lock && this.queuedPrefs) {
+          const change = this.queuedPrefs;
+          this.queuedPrefs = null;
+          this.changePrefs(change);
           return;
         }
         if (opts.segmentArrival) {
@@ -165,8 +172,7 @@ export class SettingsView {
       const settings = await call("get_settings");
       if (!this.isAlive()) return;
       this.settings = settings;
-      this.wakeDraft = formatMinutes(settings.preferences.wakeMin);
-      this.sleepDraft = formatMinutes(settings.preferences.sleepMin);
+      this.resetHourDrafts(settings.preferences);
       this.resetDraftFromSettings();
       if (import.meta.env.DEV || import.meta.env.MODE === "mock") {
         const s = new URLSearchParams(window.location.search).get("screen");
@@ -179,6 +185,17 @@ export class SettingsView {
       this.errorCode = toErrorCode(err);
     }
     this.render();
+  }
+
+  private resetHourDrafts({ wakeMin, sleepMin, weekend }: Preferences): void {
+    this.wakeDraft = formatMinutes(wakeMin);
+    this.sleepDraft = formatMinutes(sleepMin);
+    if (weekend.mode === "own") {
+      this.weekendDraft = {
+        wake: formatMinutes(weekend.wakeMin),
+        sleep: formatMinutes(weekend.sleepMin),
+      };
+    }
   }
 
   private makeEvalKey(profile: Profile, foodMl: number | null, drinksMl: number): string {
@@ -235,13 +252,13 @@ export class SettingsView {
     return p.screening === "yes" || p.screening === "unsure" || (p.age !== null && p.age < 18);
   }
 
-  private saveHours(hours: Pick<Preferences, "wakeMin" | "sleepMin">): void {
+  private changePrefs(change: Partial<Preferences>): void {
     if (!this.settings) return;
     if (this.pending) {
-      this.queuedHours = hours;
+      this.queuedPrefs = { ...this.queuedPrefs, ...change };
       return;
     }
-    this.savePrefs({ ...this.settings.preferences, ...hours });
+    this.savePrefs({ ...this.settings.preferences, ...change });
   }
 
   private savePrefs(next: Preferences, segmentArrival?: string): void {
@@ -250,19 +267,19 @@ export class SettingsView {
       async () => {
         const startGen = this.store.generation;
         const snap = await call("save_preferences", { preferences: next }).catch((err) => {
-          if (this.settings) {
-            this.wakeDraft = formatMinutes(this.settings.preferences.wakeMin);
-            this.sleepDraft = formatMinutes(this.settings.preferences.sleepMin);
-          }
+          if (this.settings) this.resetHourDrafts(this.settings.preferences);
           throw err;
         });
         if (!this.isAlive()) return;
         this.store.applyMutationResult(snap, startGen);
         const updated = await call("get_settings");
         if (!this.isAlive()) return;
+        if (this.glassDraft === String(updated.preferences.quickMl) &&
+            this.settings?.preferences.quickMl !== updated.preferences.quickMl) {
+          this.glassDraft = null;
+        }
         this.settings = updated;
-        this.wakeDraft = formatMinutes(updated.preferences.wakeMin);
-        this.sleepDraft = formatMinutes(updated.preferences.sleepMin);
+        this.resetHourDrafts(updated.preferences);
         this.toast = t(this.locale, "ui.settings.saved");
         announce(this.toast);
       },
@@ -501,24 +518,43 @@ export class SettingsView {
         const startGen = this.store.generation;
         const nextSnap = await call("pause", { duration });
         if (!this.isAlive()) return;
+        this.pauseDraft = null;
         this.store.applyMutationResult(nextSnap, startGen);
         this.errorCode = null;
       });
-    const editor = pauseEditor(loc, pause);
+    const editor = pauseEditor(loc, pause, this.pauseDraft ?? "");
+    editor.form.hidden = this.pauseDraft === null;
+    editor.input.addEventListener("input", () => {
+      if (!editor.form.hidden) this.pauseDraft = editor.input.value;
+    });
+    shell.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || this.pauseDraft === null) return;
+      event.preventDefault();
+      editor.form.hidden = true;
+      this.pauseDraft = null;
+      this.render();
+      this.container.querySelector<HTMLSelectElement>("#set-pause")?.focus();
+    });
     const glasses = [150, 250, 350, 500, 750, 1000];
-    const custom = !glasses.includes(preferences.quickMl);
+    const custom = this.glassDraft !== null || !glasses.includes(preferences.quickMl);
     const { field, input } = createUnitField({
       id: "quick-ml",
       ariaLabel: t(loc, "ui.widget.amountLabel"),
       unit: t(loc, "ui.settings.ml"),
-      value: String(preferences.quickMl),
+      value: this.glassDraft ?? String(preferences.quickMl),
       min: "1", max: "5000", step: "1",
-      onChange: (_, control) => {
+      onInput: (value) => { this.glassDraft = value; },
+      onChange: (value, control) => {
+        this.glassDraft = value;
         if (control.reportValidity() && control.valueAsNumber !== preferences.quickMl) {
-          this.savePrefs({ ...preferences, quickMl: control.valueAsNumber });
+          const quickMl = control.valueAsNumber;
+          afterPress(() => {
+            if (this.isAlive() && this.glassDraft === value) this.changePrefs({ quickMl });
+          });
         }
       },
     });
+    trackPress(input);
     input.required = true;
     field.hidden = !custom;
     const interval = snap?.intervalMin;
@@ -527,24 +563,25 @@ export class SettingsView {
       interval % 60 ? t(loc, "ui.settings.minutes", { minutes: interval % 60 }) : "",
     ].filter(Boolean).join(" ") : "";
 
-    const pausedLabel =
-      snap?.paused && snap.paused.untilMs !== null
-        ? t(loc, "ui.settings.pauseUntil", { time: formatTime(loc, snap.paused.untilMs) })
-        : t(loc, "ui.settings.pauseTomorrow");
-    const pauseOptions: { value: PausePreset | "until"; label: string }[] = [
+    type PauseChoice = PausePreset | "current" | "until";
+    const timedPause = snap?.paused && snap.paused.untilMs !== null ? snap.paused.untilMs : null;
+    const pauseOptions: { value: PauseChoice; label: string }[] = [
+      ...(timedPause !== null
+        ? [{ value: "current" as const, label: tWhen(loc, "ui.settings.pauseUntil", timedPause, snap!) }]
+        : []),
       { value: "off", label: t(loc, "ui.settings.pauseOff") },
       { value: "30m", label: t(loc, "ui.settings.pause30m") },
       { value: "until", label: t(loc, "ui.settings.until") },
       { value: "1h", label: t(loc, "ui.settings.pause1h") },
       { value: "2h", label: t(loc, "ui.settings.pause2h") },
-      { value: "tomorrow", label: pausedLabel },
+      { value: "tomorrow", label: t(loc, "ui.settings.pauseTomorrow") },
       { value: "forever", label: t(loc, "ui.settings.pauseForever") },
     ];
-    const currentPause: PauseFor = snap?.paused
-      ? snap.paused.untilMs === null
+    const currentPause: PauseChoice = timedPause !== null
+      ? "current"
+      : snap?.paused
         ? "forever"
-        : "tomorrow"
-      : "off";
+        : "off";
 
     const goalSummary =
       settings.goal?.pureMl !== null && settings.goal?.pureMl !== undefined
@@ -584,8 +621,17 @@ export class SettingsView {
         id: "set-pause",
         label: t(loc, "ui.settings.pause"),
         options: pauseOptions,
-        selected: currentPause,
-        onChange: (duration) => duration === "until" ? editor.show() : pause(duration),
+        selected: this.pauseDraft !== null ? "until" : currentPause,
+        onChange: (duration) => {
+          if (duration === "until") {
+            this.pauseDraft = editor.input.value;
+            editor.show();
+            return;
+          }
+          this.pauseDraft = null;
+          editor.form.hidden = true;
+          if (duration !== "current") pause(duration);
+        },
       }),
       editor.form,
       createSelectRow({
@@ -608,7 +654,8 @@ export class SettingsView {
         selected: custom ? "custom" : String(preferences.quickMl),
         onChange: (val) => {
           field.hidden = val !== "custom";
-          if (field.hidden) this.savePrefs({ ...preferences, quickMl: Number(val) });
+          this.glassDraft = field.hidden ? null : input.value;
+          if (field.hidden) this.changePrefs({ quickMl: Number(val) });
           else { input.focus(); input.select(); }
         },
       }),
@@ -650,8 +697,39 @@ export class SettingsView {
           this.wakeDraft = wake;
           this.sleepDraft = sleep;
         },
-        onCommit: (w, s) => this.saveHours({ wakeMin: w, sleepMin: s }),
+        onCommit: (w, s) => this.changePrefs({ wakeMin: w, sleepMin: s }),
       }),
+      createSelectRow<Weekend["mode"]>({
+        id: "set-weekend",
+        label: t(loc, "ui.settings.weekend"),
+        options: [
+          { value: "same", label: t(loc, "ui.settings.weekendSame") },
+          { value: "own", label: t(loc, "ui.settings.weekendOwn") },
+          { value: "off", label: t(loc, "ui.settings.weekendOff") },
+        ],
+        selected: preferences.weekend.mode,
+        onChange: (mode) => {
+          const { wakeMin, sleepMin } = preferences;
+          // Own hours start as the weekday ones, so nothing changes until a time is edited.
+          const weekend: Weekend = mode === "own" ? { mode, wakeMin, sleepMin } : { mode };
+          this.savePrefs({ ...preferences, weekend });
+        },
+      }),
+      preferences.weekend.mode === "own"
+        ? createTimeRangeFields({
+            wakeId: "set-weekend-wake",
+            sleepId: "set-weekend-sleep",
+            wakeLabel: t(loc, "ui.settings.weekendWakeTime"),
+            sleepLabel: t(loc, "ui.settings.weekendSleepTime"),
+            wakeValue: this.weekendDraft.wake,
+            sleepValue: this.weekendDraft.sleep,
+            onDraftChange: (wake, sleep) => {
+              this.weekendDraft = { wake, sleep };
+            },
+            onCommit: (wakeMin, sleepMin) =>
+              this.changePrefs({ weekend: { mode: "own", wakeMin, sleepMin } }),
+          })
+        : false,
       createSelectRow({
         id: "set-lang",
         label: t(loc, "ui.settings.language"),
@@ -853,7 +931,8 @@ export class SettingsView {
         t(loc, "ui.breaks.sound"),
         (next) => this.savePrefs({ ...preferences, breakSound: next }),
         "reminders-sound",
-        this.pending || !breakNotify,
+        // The eye countdown ends with a tone in Quiet too.
+        this.pending || !(breakNotify || preferences.breaks.eyes.alert === "quiet"),
       ),
     ]));
 

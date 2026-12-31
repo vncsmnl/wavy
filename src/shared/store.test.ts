@@ -22,6 +22,7 @@ function makeSnap(pureMl: number): Snapshot {
     intervalMin: 120,
     quickMl: 250,
     snoozeMin: 10,
+    breakSound: false,
     onboarded: true,
     locale: "en",
     theme: "system",

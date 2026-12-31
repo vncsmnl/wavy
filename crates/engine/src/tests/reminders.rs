@@ -663,7 +663,137 @@ fn a_snooze_returns_on_time_even_as_the_third_in_an_hour() {
     assert_eq!(rig.notifier.count(), 2);
     let promised = rig.engine.snooze(None).unwrap().next_ms;
     assert_eq!(promised, Some(ms("2026-12-30 07:55")));
+    *lock(&rig.idle) = Some(Duration::ZERO);
     rig.run_until("2026-12-30 07:55");
     assert_eq!(rig.notifier.count(), 3);
     assert!(!rig.notifier.last().can_snooze);
+}
+
+#[test]
+fn away_holds_one_water_point_without_waking_or_publishing_repeatedly() {
+    let rig = Rig::ready("2026-12-30 07:59");
+    *lock(&rig.idle) = Some(Duration::from_secs(180));
+    rig.run_until("2026-12-30 08:00");
+    assert_eq!(rig.next(), None);
+    let changes = lock(&rig.changes).len();
+    assert_eq!(rig.engine.tick().unwrap(), Duration::from_secs(30));
+    rig.run_until("2026-12-30 10:15");
+    assert_eq!(lock(&rig.changes).len(), changes);
+    assert!(rig.notices().is_empty());
+    *lock(&rig.idle) = Some(Duration::ZERO);
+    rig.engine.tick().unwrap();
+    rig.engine.tick().unwrap();
+    assert_eq!(rig.notifier.count(), 1);
+    assert_eq!(rig.next(), Some(ms("2026-12-30 12:00")));
+    assert_eq!(rig.snapshot().ignored, 0);
+}
+
+#[test]
+fn return_protects_the_next_regular_point() {
+    for (time, count) in [("09:50", 1), ("09:50:01", 0)] {
+        let rig = Rig::ready("2026-12-30 07:59");
+        *lock(&rig.idle) = Some(Duration::from_secs(180));
+        rig.run_until(&format!("2026-12-30 {time}"));
+        *lock(&rig.idle) = Some(Duration::ZERO);
+        rig.engine.tick().unwrap();
+        assert_eq!(rig.notifier.count(), count);
+        assert_eq!(rig.next(), Some(ms("2026-12-30 10:00")));
+    }
+}
+
+#[test]
+fn pause_drops_a_held_point() {
+    let rig = Rig::ready("2026-12-30 07:59");
+    *lock(&rig.idle) = Some(Duration::from_secs(180));
+    rig.run_until("2026-12-30 08:00");
+    rig.engine.pause(PauseFor::Forever).unwrap();
+    *lock(&rig.idle) = Some(Duration::ZERO);
+    rig.engine.tick().unwrap();
+    assert_eq!(rig.notifier.count(), 0);
+}
+
+#[test]
+fn only_idle_covering_the_entire_answer_window_prevents_escalation() {
+    for (seconds, ignored) in [(601, 0), (480, 1), (1, 1)] {
+        let rig = Rig::ready("2026-12-30 07:59");
+        rig.run_until("2026-12-30 08:10");
+        *lock(&rig.idle) = Some(Duration::from_secs(seconds));
+        rig.jump("2026-12-30 08:10:01");
+        let snapshot = rig.snapshot();
+        assert_eq!(snapshot.ignored, ignored);
+        assert_eq!(snapshot.level, 3 + ignored);
+        let expected = if ignored == 0 {
+            NoticeResponse::Cancelled
+        } else {
+            NoticeResponse::Ignored
+        };
+        assert_eq!(rig.notices()[0].response, Some(expected));
+    }
+}
+
+#[test]
+fn typing_waits_for_a_gap_or_five_minutes() {
+    for (seconds, time) in [(5, "08:01"), (0, "08:05")] {
+        let rig = Rig::ready("2026-12-30 07:59");
+        *lock(&rig.idle) = Some(Duration::ZERO);
+        rig.run_until("2026-12-30 08:00:30");
+        assert_eq!(rig.next(), None);
+        assert_eq!(rig.notifier.count(), 0);
+        *lock(&rig.idle) = Some(Duration::from_secs(seconds));
+        rig.run_until(&format!("2026-12-30 {time}"));
+        assert_eq!(rig.notifier.count(), 1);
+    }
+}
+
+#[test]
+fn sleep_drops_a_held_point() {
+    let rig = Rig::ready("2026-12-30 21:59");
+    *lock(&rig.idle) = Some(Duration::from_secs(180));
+    rig.run_until("2026-12-30 22:00");
+    assert_eq!(rig.next(), None);
+    rig.run_until("2026-12-30 23:00");
+    assert_eq!(rig.next(), Some(ms("2026-12-31 08:00")));
+    assert_eq!(rig.notifier.count(), 0);
+}
+
+#[test]
+fn only_ticks_and_expired_water_notices_sample_presence() {
+    let mut rig = Rig::ready("2026-12-30 07:59:30");
+    let calls = Arc::new(Mutex::new(0));
+    let counter = calls.clone();
+    Arc::get_mut(&mut rig.engine).unwrap().presence = Arc::new(move || {
+        *lock(&counter) += 1;
+        None
+    });
+    rig.snapshot();
+    let preferences = rig.engine.settings().unwrap().preferences;
+    rig.engine.save_preferences(preferences).unwrap();
+    assert_eq!(*lock(&calls), 0);
+
+    rig.jump("2026-12-30 08:00");
+    rig.engine.tick().unwrap();
+    assert!(rig.snapshot().open_notice_id.is_some());
+    assert_eq!(*lock(&calls), 1);
+    rig.run_until("2026-12-30 08:10");
+    let before = *lock(&calls);
+    rig.snapshot();
+    assert_eq!(*lock(&calls), before);
+    rig.jump("2026-12-30 08:10:01");
+    assert_eq!(rig.snapshot().ignored, 1);
+    rig.snapshot();
+    assert_eq!(*lock(&calls), before + 1);
+}
+
+#[test]
+fn an_expired_away_notice_stays_on_screen_and_can_still_log() {
+    let rig = Rig::ready("2026-12-30 07:59");
+    rig.run_until("2026-12-30 08:00");
+    let id = rig.notifier.last().notice_id;
+    *lock(&rig.idle) = Some(Duration::from_secs(630));
+    rig.run_until("2026-12-30 08:10:30");
+    assert_eq!(rig.notices()[0].response, Some(NoticeResponse::Cancelled));
+    assert!(!dismissed(&rig, &id));
+    *lock(&rig.idle) = Some(Duration::ZERO);
+    assert_eq!(rig.engine.add_quick(Some((&id, 250))).unwrap().pure_ml, 250);
+    assert_eq!(rig.notices()[0].response, Some(NoticeResponse::Cancelled));
 }

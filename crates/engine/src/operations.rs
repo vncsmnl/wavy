@@ -72,7 +72,9 @@ impl Engine {
             left_open.push(id);
         }
         let mut state = State::new(conn);
-        state.run(&*clock, &config.system_languages, None, |_| Ok(()))?;
+        state.run(&*clock, &config.system_languages, &*presence, None, |_| {
+            Ok(())
+        })?;
         for id in left_open {
             notifier.dismiss(&id);
         }
@@ -248,7 +250,10 @@ impl Engine {
                     ignored: work.schedule.ignored,
                 });
             }
-            let grid = |value: &Preferences| (value.wake_min, value.sleep_min, value.quick_ml);
+            let grid = |value: &Preferences| {
+                let hours = (value.wake_min, value.sleep_min, value.weekend);
+                (hours, value.quick_ml)
+            };
             if grid(&preferences) != grid(&old) {
                 work.cancel_open()?;
                 work.plan()?;
@@ -276,7 +281,7 @@ impl Engine {
                 streak: if passive {
                     0
                 } else {
-                    statistics::streak(&tracked)
+                    statistics::streak(&tracked, &work.preferences()?)
                 },
                 average_ml: statistics::average_ml(&tracked),
             })
@@ -448,7 +453,13 @@ impl Engine {
             // One lock for both, so the backup holds exactly what is replaced.
             let mut state = self.state()?;
             storage::backup(state.conn()?, &self.config.backups())?;
-            state.run(&*self.clock, &self.config.system_languages, None, replace)?
+            state.run(
+                &*self.clock,
+                &self.config.system_languages,
+                &*self.presence,
+                None,
+                replace,
+            )?
         };
         // Kept until here, so a failed import can be tried again.
         *pending = None;
@@ -475,13 +486,13 @@ impl Engine {
             if removed.is_ok() {
                 state.breaks.reset(&mut breaks);
             }
-            let mut done =
-                state.run(
-                    &*self.clock,
-                    &self.config.system_languages,
-                    None,
-                    |_| Ok(()),
-                )?;
+            let mut done = state.run(
+                &*self.clock,
+                &self.config.system_languages,
+                &*self.presence,
+                None,
+                |_| Ok(()),
+            )?;
             // Still there when the database could not be removed.
             if storage::open_notice(state.conn()?)?.is_none() {
                 done.dismissed.extend(open.map(|open| open.notice.id));

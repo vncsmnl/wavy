@@ -277,6 +277,16 @@ export function createSelectRow<T extends string>(opts: SelectRowOptions<T>): HT
 // Share the press across redraws without retaining a removed field's focus listener.
 let press: AbortController | null = null;
 
+export function trackPress(input: HTMLInputElement): void {
+  input.addEventListener("focus", () => window.addEventListener("pointerdown", startPress, true));
+  input.addEventListener("blur", () => window.removeEventListener("pointerdown", startPress, true));
+}
+
+export function afterPress(commit: () => void): void {
+  if (press) press.signal.addEventListener("abort", () => setTimeout(commit), { once: true });
+  else commit();
+}
+
 function startPress(): void {
   press?.abort();
   press = new AbortController();
@@ -340,9 +350,8 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   input.addEventListener("change", (event) => {
     if (event.isTrusted) event.stopImmediatePropagation();
   });
-  input.addEventListener("focus", () => window.addEventListener("pointerdown", startPress, true));
+  trackPress(input);
   input.addEventListener("blur", () => {
-    window.removeEventListener("pointerdown", startPress, true);
     normalize();
     // Let Tab move focus or the pressed button receive its click before a redraw.
     const value = input.value;
@@ -371,20 +380,23 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   return input;
 }
 
-export interface TimeRangeRowsOptions {
-  toggleKey: string;
-  rowLabel: string;
-  rangeText: string;
+export interface TimeRangeOptions {
   wakeId: string;
   sleepId: string;
   wakeLabel: string;
   sleepLabel: string;
   wakeValue: string;
   sleepValue: string;
-  open: boolean;
-  onToggle: () => void;
   onDraftChange?: (wake: string, sleep: string) => void;
   onCommit: (wakeMin: number, sleepMin: number) => void;
+}
+
+export interface TimeRangeRowsOptions extends TimeRangeOptions {
+  toggleKey: string;
+  rowLabel: string;
+  rangeText: string;
+  open: boolean;
+  onToggle: () => void;
 }
 
 export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
@@ -395,8 +407,10 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
     expanded: opts.open,
     onClick: opts.onToggle,
   });
-  if (!opts.open) return [toggleRow];
+  return opts.open ? [toggleRow, createTimeRangeFields(opts)] : [toggleRow];
+}
 
+export function createTimeRangeFields(opts: TimeRangeOptions): HTMLDivElement {
   const wakeInput = createTimeInput(opts.wakeId, opts.wakeValue);
   const sleepInput = createTimeInput(opts.sleepId, opts.sleepValue);
 
@@ -418,7 +432,7 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
   wakeInput.addEventListener("change", commit);
   sleepInput.addEventListener("change", commit);
 
-  const expand = el("div", { className: "row-expand" }, [
+  return el("div", { className: "row-expand" }, [
     el("div", { className: "row-expand__item" }, [
       el("label", { className: "row-expand__label", text: opts.wakeLabel, attrs: { for: opts.wakeId } }),
       wakeInput,
@@ -428,7 +442,6 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
       sleepInput,
     ]),
   ]);
-  return [toggleRow, expand];
 }
 
 export interface DeductionRowsOptions {

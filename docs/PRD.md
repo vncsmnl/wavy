@@ -23,7 +23,7 @@ The design file is [`design/wavy-nivel.figcraft`](design/wavy-nivel.figcraft). R
 
 | Surface | What it is | Opens from |
 |---|---|---|
-| Widget | 330 × 150 tile that fills with water. Shows amount, goal, next reminder, one short line and one main action | Left click on the tray icon (Windows, macOS); "Open Wavy" in the menu; second launch |
+| Widget | 330 × 150 tile that fills with water. Shows amount, goal, next reminder, one short line and one main action | Left click on the tray icon (Windows, macOS); "Open Wavy" in the menu; second launch; once by itself when onboarding closes |
 | Expanded widget | Same tile plus other volumes, custom volume, other drink, snooze, pause, history, settings | "More" button |
 | Tray menu | Native menu with the same actions in text | Right click; on Linux, the click the desktop provides |
 | Water reminder | Native notification with "Log 250 ml" and "Snooze 10 min" where the system supports buttons | Scheduler, or "Test reminder" |
@@ -40,7 +40,7 @@ Health ─┬─ None of these ─► Profile ─┬─ enough data ─► Estim
         └─ any box, or "Not sure" ─► Diary only (optional professional note)
 ```
 
-The last step asks the system for notification permission (Phase 3) and turns on autostart. The diary-only path skips the permission.
+The last step asks the system for notification permission (Phase 3) and turns on autostart. The diary-only path skips the permission. The last page also says where Wavy lives, and the widget opens once when the panel closes. Restoring a backup or editing the profile later does not open it.
 
 ### Widget states
 
@@ -49,12 +49,13 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | Normal | Next reminder | + quick volume | Water height = pure water ÷ goal |
 | Reminders unanswered | Next reminder, orange | + quick volume | Text also changes; colour is never the only signal |
 | Just logged | Next reminder | Undo, for 10 s | Then returns to normal |
-| Goal met | Check, "Tomorrow" | More | Water stops at 100%. No praise for drinking beyond it |
+| Goal met | Check, "Tomorrow", or the day when it is later | More | Water stops at 100%. No praise for drinking beyond it |
 | Paused | "Paused" | Resume | Water turns gray |
 | Asleep | Wake time | More | Logging still works |
+| Day off | Day and time of the next reminder | + quick volume | Weekend with reminders off |
 | No goal | Empty | Set goal | Amount only, no reminders |
 | Passive (health) | Empty | + quick volume | Amount only: no fill, percent, streak or reminders |
-| Break waiting | Unchanged | Done, or a 20 s countdown for the eyes | Snooze stays beside it. A water notification waiting for an answer comes first |
+| Break waiting | Unchanged | Done, or a 20 s countdown for the eyes, which ends with a soft tone when break sound is on | Snooze stays beside it. A water notification waiting for an answer comes first |
 | Save failed | "Not saved" | Retry | Neutral text. The amount on screen never includes the unsaved entry |
 
 ## Functional requirements
@@ -80,12 +81,13 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | F17 | Break reminders for eyes, stretching and movement. Each is off by default and has its own interval | 6 |
 | F18 | Every goal, water included, can be off, quiet or notify | 6 |
 | F19 | Few interruptions: wait for a pause in typing, count time away as a break, combine breaks, send at most two notifications an hour, and slow down when breaks are ignored | 6 |
+| F20 | Weekends with the same hours as weekdays, their own hours, or no reminders. Set in Settings, not in onboarding | 6 |
 
 A basic "delete everything" ships with Phase 1, because the app stores personal data from its first build.
 
 ## Defaults
 
-Wake 07:00, sleep 23:00, every day. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Break reminders: off, with 30 min for eyes, 45 min for stretching and 60 min for movement once turned on, and no sound. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
+Wake 07:00, sleep 23:00, every day. The weekend can have its own hours or no reminders. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Break reminders: off, with 30 min for eyes, 45 min for stretching and 60 min for movement once turned on, and no sound. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
 
 Snooze choices are 10, 15, 20 and 30 min. The 10-minute floor matches the cooldown.
 

@@ -484,7 +484,7 @@ fn notification_tests_skip_schedule_budget_and_use_break_sound() {
     prefs.break_sound = true;
     prefs.sound = false;
     prefs.initial_level = 2;
-    rig.engine.save_preferences(prefs).unwrap();
+    assert!(rig.engine.save_preferences(prefs).unwrap().break_sound);
     let test = rig.engine.test_break(BreakKind::Move).unwrap();
     assert!(test.message_id.starts_with("break.move.soft."));
     assert!(rig.notifier.last().sound);
