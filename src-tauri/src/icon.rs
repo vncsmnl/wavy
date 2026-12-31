@@ -9,7 +9,6 @@ const SIZE: u32 = 32;
 /// Each pixel averages this many samples per side, which smooths the edges.
 const SAMPLES: u32 = 4;
 
-const BORDER: [u8; 3] = [0xff; 3];
 const CREST: [u8; 3] = [0x78, 0xc8, 0xf4];
 const WATER: [u8; 3] = [0x3d, 0xa5, 0xe0];
 const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
@@ -71,7 +70,11 @@ impl Icon {
 
     fn color(self, x: f32, y: f32, phase: f32) -> Option<[u8; 3]> {
         if in_tile(x, y, 1.0) && !in_tile(x, y, 3.5) {
-            return Some(BORDER);
+            // Both colours show on light and dark bars. White vanishes on a light one.
+            return Some(match self {
+                Self::Water(_) => WATER,
+                Self::Paused => PAUSED,
+            });
         }
         match self {
             Self::Paused => ((10.0..22.0).contains(&y)
@@ -168,7 +171,11 @@ mod tests {
                 let at = (y * SIZE as usize + x) * 4;
                 &image.rgba()[at..at + 4]
             };
-            assert_eq!(pixel(16, 2), [255; 4]);
+            let border = match icon {
+                Icon::Water(_) => [0x3d, 0xa5, 0xe0, 255],
+                Icon::Paused => [0x8e, 0x8e, 0x93, 255],
+            };
+            assert_eq!(pixel(16, 2), border);
             match icon {
                 Icon::Water(0) => assert_eq!(pixel(16, 25), [0; 4]),
                 Icon::Water(_) => assert_eq!(pixel(16, 25), [0x3d, 0xa5, 0xe0, 255]),
