@@ -670,4 +670,68 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
 
     expect(mockCall).toHaveBeenCalledWith("quit");
   });
+
+  it("shows a running timed pause as its own selected option and keeps all five pause choices selectable", async () => {
+    const untilMs = new Date(2026, 11, 30, 15, 30, 0, 0).getTime();
+    const tomorrowMs = new Date(2026, 11, 31, 7, 0, 0, 0).getTime();
+    mockCall.mockImplementation(async (name: keyof Commands, args?: { duration?: string }) => {
+      if (name === "get_settings") return makeSettings();
+      if (name === "pause") {
+        if (args?.duration === "tomorrow") return makeSnapshot({ onboarded: true, hold: "paused", paused: { untilMs: tomorrowMs } });
+        if (args?.duration === "forever") return makeSnapshot({ onboarded: true, hold: "paused", paused: { untilMs: null } });
+        if (args?.duration === "off") return makeSnapshot({ onboarded: true, hold: null, paused: null });
+        return makeSnapshot({ onboarded: true, hold: "paused", paused: { untilMs } });
+      }
+      return null;
+    });
+
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ onboarded: true, hold: "paused", paused: { untilMs } }));
+    await store.start();
+    const view = new SettingsView(app, store);
+    await view.mount();
+
+    const select = () => app.querySelector<HTMLSelectElement>("#set-pause")!;
+    const options = () => [...select().options].map((o) => ({ value: o.value, label: o.textContent }));
+
+    expect(select().value).toBe("until");
+    expect(options()).toEqual([
+      { value: "until", label: "Until 15:30" },
+      { value: "off", label: "Off" },
+      { value: "1h", label: "1 hour" },
+      { value: "2h", label: "2 hours" },
+      { value: "tomorrow", label: "Until tomorrow" },
+      { value: "forever", label: "Until I resume" },
+    ]);
+
+    // Selecting the running pause entry itself is a no-op.
+    select().value = "until";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "pause")).toHaveLength(0);
+
+    // Selecting "Until tomorrow" during a timed pause works and sends duration: "tomorrow".
+    select().value = "tomorrow";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    expect(mockCall).toHaveBeenCalledWith("pause", { duration: "tomorrow" });
+    expect(select().selectedOptions[0]?.textContent).toBe("Until 07:00");
+    expect(options().some((o) => o.value === "tomorrow" && o.label === "Until tomorrow")).toBe(true);
+
+    // Switching to forever drops the timed entry and selects "forever".
+    select().value = "forever";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    expect(mockCall).toHaveBeenCalledWith("pause", { duration: "forever" });
+    expect(select().value).toBe("forever");
+    expect(options().map((o) => o.value)).toEqual(["off", "1h", "2h", "tomorrow", "forever"]);
+
+    // Switching to off keeps the five choices with "off" selected.
+    select().value = "off";
+    select().dispatchEvent(new Event("change"));
+    await flush();
+    expect(mockCall).toHaveBeenCalledWith("pause", { duration: "off" });
+    expect(select().value).toBe("off");
+    expect(options().map((o) => o.value)).toEqual(["off", "1h", "2h", "tomorrow", "forever"]);
+  });
 });
