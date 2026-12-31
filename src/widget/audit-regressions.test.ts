@@ -48,8 +48,9 @@ beforeEach(() => {
   mockOn.mockReset();
   mockOn.mockImplementation(async () => () => {});
   document.body.innerHTML = `<div id="app"></div><div id="live"></div>`;
+  let frameTime = 0;
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-    cb(0);
+    cb(frameTime += 16);
     return 0;
   });
 });
@@ -420,4 +421,43 @@ it("only celebrates a new goal status and animates drawer navigation in either d
   view.render(atGoal);
   expect(drawer.dataset.entrance).toBeUndefined();
   expect(drawer.hidden).toBe(true);
+});
+
+it.each([true, false])("keeps counting through log renders (event first: %s)", (eventFirst) => {
+  const frames: FrameRequestCallback[] = [];
+  const frame = (time: number) => frames.splice(0).forEach((cb) => cb(time));
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    frames.push(cb);
+    return 1;
+  });
+  const app = document.getElementById("app")!;
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(), deleteEntry: vi.fn(), snooze: vi.fn(), pause: vi.fn(),
+    openPanel: vi.fn(), closeWindow: vi.fn(), startDragging: vi.fn(),
+  });
+  const view = new WidgetView(app, controller);
+  const before = makeSnapshot({ pureMl: 250 });
+  const after = makeSnapshot({ pureMl: 500 });
+  view.render(before);
+  controller.ui.pending = true;
+  view.render(before);
+  if (eventFirst) view.render(after);
+  controller.ui.justLogged = { id: "log", ml: 250 };
+  controller.ui.pending = false;
+  view.render(after);
+  const heading = app.querySelector<HTMLElement>("h1")!;
+  expect(heading.getAttribute("aria-label")).toBe("500");
+  frame(1);
+  expect(heading.dataset.digits).toBe("250");
+  frame(201);
+  const middle = Number(heading.dataset.digits);
+  expect(middle).toBeGreaterThan(250);
+  expect(middle).toBeLessThan(500);
+  view.render({ ...after });
+  expect(app.querySelector("h1")).toBe(heading);
+  frame(600);
+  expect(heading.dataset.digits).toBeDefined();
+  frame(601);
+  expect(heading.dataset.digits).toBeUndefined();
+  expect(heading.textContent).toBe("500");
 });

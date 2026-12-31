@@ -436,10 +436,11 @@ export class WidgetView {
       else top.prepend(amount);
 
       if (!reduced && sameDay && pureMl !== previous.pureMl) {
-        const start = performance.now();
+        let start: number | undefined;
         const initial = this.displayedMl;
         const tick = (now: number): void => {
-          const t = now <= start ? 1 : Math.min(1, (now - start) / (grew ? 600 : 520));
+          start ??= now;
+          const t = Math.min(1, (now - start) / (grew ? 600 : 520));
           this.displayedMl = Math.round(initial + (pureMl - initial) * (1 - (1 - t) ** 3));
           if (t < 1) {
             amount.dataset.digits = formatNumber(document.documentElement.lang as Locale, this.displayedMl);
@@ -501,13 +502,13 @@ export class WidgetView {
                 [
                   { transform: from, easing: easeOut },
                   { transform: `translateY(${(oldWaterY ?? 0) + 4}px)`, offset: reachedGoal ? 0.16 : 0.23, easing: easeOut },
-                  { transform: shift(offset, reachedGoal ? -25 : -12), offset: 0.48, easing: easeOut },
-                  { transform: shift(offset, reachedGoal ? 12 : 6), offset: 0.66, easing: easeOut },
-                  { transform: shift(offset, reachedGoal ? -8 : -4), offset: 0.8, easing: easeOut },
+                  { transform: shift(offset, reachedGoal ? -25 : -12), offset: reachedGoal ? 0.38 : 0.48, easing: easeOut },
+                  { transform: shift(offset, reachedGoal ? 52 : 6), offset: reachedGoal ? 0.55 : 0.66, easing: easeOut },
+                  { transform: shift(offset, reachedGoal ? 47 : -4), offset: reachedGoal ? 0.72 : 0.8, easing: easeOut },
                   { transform: shift(offset, 2), offset: 0.91, easing: easeOut },
                   { transform: to },
                 ],
-                reachedGoal ? 1600 : 1140,
+                reachedGoal ? 1760 : 1140,
               )
             : this.waterLevelEl.animate(
                 [{ transform: from }, { transform: to }],
@@ -522,11 +523,11 @@ export class WidgetView {
         const splash = el("div", {
           className: reachedGoal ? "pour pour--goal" : "pour",
           attrs: { "aria-hidden": "true" },
-        }, [el("i"), el("b"), ...(reachedGoal ? [el("em"), el("em"), el("em")] : [])]);
+        }, [el("i"), el("b"), ...(reachedGoal ? [el("em"), el("em"), el("em"), el("em"), el("em")] : [])]);
         const height = this.waterEl.clientHeight;
         const landing = Math.max(24, Math.min(height - 8, (oldWaterY ?? height) + 8));
         splash.style.setProperty("--landing", `${landing}px`);
-        splash.style.setProperty("--surface", `${Math.max(8, (1 - ratio) * height)}px`);
+        splash.style.setProperty("--surface", "30px");
         splash.lastElementChild?.addEventListener("animationend", () => splash.remove(), { once: true });
         this.splash = splash;
         this.waterEl.append(splash);

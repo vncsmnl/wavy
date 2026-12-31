@@ -389,20 +389,20 @@
 .pour {
   position: absolute;
   inset: 0;
-  color: var(--w2);
+  color: light-dark(#12628e, #70cfff);
 }
 
 .pour > * {
   position: absolute;
-  left: 26%;
+  left: 52%;
   top: var(--landing);
   pointer-events: none;
   opacity: 0;
 }
 
 .pour > i {
-  width: 9px;
-  height: 12px;
+  width: 11px;
+  height: 17px;
   border-radius: 60% 60% 55% 55%;
   background: currentColor;
   top: 0;
@@ -415,7 +415,7 @@
   margin-left: -7px;
   border: 2px solid currentColor;
   border-radius: 50%;
-  animation: widget-ripple 600ms var(--ease-out) 260ms both;
+  animation: widget-ripple 600ms var(--ease-out) 260ms forwards;
 }
 
 .pour > em {
@@ -424,18 +424,20 @@
   height: 10px;
   border-radius: 50%;
   background: currentColor;
-  --arc: -30px;
-  --rise: -24px;
-  animation: widget-splash 950ms var(--ease-out) 480ms both;
+  --arc: -42px;
+  --rise: -15px;
+  animation: widget-splash 530ms var(--ease-out) 935ms both;
 }
 
-.pour > em:nth-of-type(2) { --arc: 9px; --rise: -30px; }
-.pour > em:nth-of-type(3) { --arc: 42px; --rise: -21px; }
+.pour > em:nth-of-type(2) { animation-delay: 975ms; --arc: -20px; --rise: -21px; }
+.pour > em:nth-of-type(3) { animation-delay: 950ms; --arc: 3px; --rise: -24px; }
+.pour > em:nth-of-type(4) { animation-delay: 990ms; --arc: 25px; --rise: -19px; }
+.pour > em:nth-of-type(5) { animation-delay: 1005ms; --arc: 48px; --rise: -14px; }
 
 @keyframes widget-drop {
-  from { opacity: 1; transform: translateY(8px) scale(0.9); }
+  from { opacity: 1; transform: translateY(0) scale(1); }
   90% { opacity: 1; }
-  to { opacity: 0; transform: translateY(var(--landing)) scale(0.65, 1.6); }
+  to { opacity: 0; transform: translateY(var(--landing)) scale(0.79, 1.38); }
 }
 
 @keyframes widget-ripple {
@@ -446,9 +448,10 @@
 @keyframes widget-splash {
   0% { opacity: 0; transform: translate(0, 0) scale(0.6); }
   18% { opacity: 1; }
-  47% { transform: translate(calc(var(--arc) * 0.55), var(--rise)); }
-  80% { opacity: 1; }
-  100% { opacity: 0; transform: translate(var(--arc), 4px) scale(0.65, 1.3); }
+  47% { transform: translate(calc(var(--arc) * 0.55), var(--rise)); animation-timing-function: ease-in; }
+  62% { opacity: 1; }
+  /* Gone where they meet the water, not under it. */
+  82%, 100% { opacity: 0; transform: translate(var(--arc), 4px) scale(0.65, 1.3); }
 }
 
 @media (forced-colors: active) {
