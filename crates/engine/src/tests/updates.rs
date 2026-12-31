@@ -115,3 +115,22 @@ fn a_finished_check_publishes_the_new_version() {
         assert_eq!(last().as_deref(), expected);
     }
 }
+
+fn offer_update(e: &Engine) {
+    let now = e.begin_check(false).unwrap().unwrap();
+    e.finish_check(now, false, Some("99.0.0")).unwrap();
+}
+
+#[test]
+fn corrected_clock_allows_a_new_check_after_refusal() {
+    let rig = Rig::ready("2028-01-02 09:00");
+    let e = &rig.engine;
+    offer_update(e);
+    let (_, v, prev) = e.claim_update().unwrap().unwrap();
+    e.retry_update(&v, prev.as_deref()).unwrap();
+    rig.jump("2027-01-02 09:00");
+    assert_eq!(e.claim_update().unwrap(), None);
+    offer_update(e);
+    assert!(e.claim_update().unwrap().is_some());
+    assert_eq!(e.begin_check(false).unwrap(), None);
+}

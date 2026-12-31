@@ -59,7 +59,7 @@ impl Engine {
                 return Ok(None);
             }
             let changed = w.conn.execute(
-                "UPDATE updates SET checked_ms = ?1 WHERE ?2 OR checked_ms IS NULL OR checked_ms <= ?3",
+                "UPDATE updates SET checked_ms = ?1 WHERE ?2 OR checked_ms IS NULL OR checked_ms > ?1 OR checked_ms <= ?3",
                 (w.now_ms, manual, w.now_ms - DAY),
             ).map_err(|_| ErrorCode::Internal)?;
             Ok((changed == 1).then_some(w.now_ms))
