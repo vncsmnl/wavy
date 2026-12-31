@@ -238,8 +238,7 @@ impl Tray {
         self.settings.set_text(say("menu.settings"))?;
         self.quit.set_text(say("menu.quit"))?;
 
-        let reminds = snapshot.mode == Mode::Active;
-        self.snooze.set_enabled(reminds)?;
+        self.snooze.set_enabled(can_snooze(snapshot))?;
         submenus.pause.set_enabled(can_pause(snapshot))?;
 
         let paused = snapshot.paused.is_some();
@@ -542,6 +541,12 @@ fn amount_line(snapshot: &Snapshot) -> String {
     }
 }
 
+/// A pause without an end leaves nothing to snooze.
+fn can_snooze(snapshot: &Snapshot) -> bool {
+    snapshot.mode == Mode::Active
+        && (snapshot.next_ms.is_some() || snapshot.open_notice_id.is_some())
+}
+
 /// Breaks work without a water goal, and share its pause.
 fn can_pause(snapshot: &Snapshot) -> bool {
     snapshot.mode == Mode::Active || snapshot.next_break.is_some() || snapshot.open_break.is_some()
@@ -776,6 +781,26 @@ mod tests {
         assert_eq!(line(Locale::En, 24, 0), "Paused until Monday at 07:00");
         assert_eq!(line(Locale::En, 23, 59), "Paused until 07:00");
         assert_eq!(line(Locale::PtBr, 23, 59), "Pausado até 07:00");
+    }
+
+    #[test]
+    fn snooze_needs_a_water_reminder() {
+        let mut s = Snapshot {
+            mode: Mode::Active,
+            paused: Some(Paused { until_ms: None }),
+            next_ms: None,
+            open_notice_id: None,
+            ..test_snapshot()
+        };
+        assert!(!can_snooze(&s));
+        s.paused = None;
+        s.next_ms = Some(AT);
+        assert!(can_snooze(&s));
+        s.next_ms = None;
+        s.open_notice_id = Some("water".into());
+        assert!(can_snooze(&s));
+        s.mode = Mode::Passive;
+        assert!(!can_snooze(&s));
     }
 
     #[test]
