@@ -143,6 +143,14 @@ export function parseTimeInput(value: string): number | null {
   return h * 60 + m;
 }
 
+/** What a person means by "7", "730", "7:30" or "07h30". `null` when it is not a time. */
+export function readTyped(value: string): string | null {
+  const match = /^(\d{1,2})(?:[:h.]?(\d{2}))?$/i.exec(value.trim());
+  if (!match) return null;
+  const time = `${match[1]!.padStart(2, "0")}:${match[2] ?? "00"}`;
+  return parseTimeInput(time) === null ? null : time;
+}
+
 function dayToLocalNoon(day: Day): Date {
   const parts = day.split("-");
   const y = Number(parts[0] ?? 2026);

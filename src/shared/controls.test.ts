@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createErrorBanner, createUnitField } from "./fields";
+import { createErrorBanner, createTimeInput, createUnitField } from "./fields";
 
 it("animates a banner on a new key or after it was cleared", () => {
   const banner = createErrorBanner();
@@ -63,5 +63,68 @@ describe("unit field paste", () => {
     await Promise.resolve();
     input.dispatchEvent(new Event("blur"));
     expect(onChange).toHaveBeenCalledExactlyOnceWith("300", input);
+  });
+});
+
+describe("time field", () => {
+  function field(value: string) {
+    const input = createTimeInput("wake", value);
+    document.body.replaceChildren(input);
+    const changes: string[] = [];
+    input.addEventListener("change", () => changes.push(input.value));
+    input.focus();
+    const type = (text: string): void => {
+      input.value = "";
+      for (const character of text) {
+        input.value += character;
+        input.setSelectionRange(input.value.length, input.value.length);
+        input.dispatchEvent(new Event("input"));
+      }
+    };
+    const press = (key: string): void => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
+    };
+    const leave = async (): Promise<void> => {
+      input.blur();
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+    return { input, changes, type, press, leave };
+  }
+
+  it("never asks for AM or PM and adds the colon while typing", async () => {
+    const { input, changes, type, leave } = field("07:00");
+    expect(input.type).toBe("text");
+    type("1930");
+    expect(input.value).toBe("19:30");
+    expect(changes).toEqual([]);
+    await leave();
+    expect(changes).toEqual(["19:30"]);
+    input.focus();
+    type("6");
+    await leave();
+    expect(changes).toEqual(["19:30", "06:00"]);
+  });
+
+  it("gives the last time back when the entry is not a time", async () => {
+    const { input, changes, type, leave } = field("07:00");
+    type("2561");
+    await leave();
+    expect(input.value).toBe("07:00");
+    expect(changes).toEqual([]);
+  });
+
+  it("changes the hour or the minutes with the arrow keys and saves once", async () => {
+    const { input, changes, press, leave } = field("23:59");
+    input.setSelectionRange(0, 0);
+    press("ArrowUp");
+    expect(input.value).toBe("00:59");
+    input.setSelectionRange(4, 4);
+    press("ArrowUp");
+    expect(input.value).toBe("01:00");
+    press("ArrowDown");
+    expect(input.value).toBe("00:59");
+    press("Enter");
+    await leave();
+    expect(changes).toEqual(["00:59"]);
   });
 });

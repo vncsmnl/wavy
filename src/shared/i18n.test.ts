@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import enUi from "../../locales/en/ui.json";
 import ptBrUi from "../../locales/pt-BR/ui.json";
 import type { ErrorCode } from "./contract";
-import { errorText, formatMinutes, formatNumber, formatTime, plural } from "./i18n";
+import { errorText, formatMinutes, formatNumber, formatTime, plural, readTyped } from "./i18n";
 
 function extractParams(text: string): string[] {
   return [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).sort();
@@ -65,5 +65,14 @@ describe("i18n", () => {
     expect(formatMinutes(1439)).toBe("23:59");
     expect(formatNumber("pt-BR", 1000)).toBe("1.000");
     expect(formatNumber("en", 1000)).toBe("1,000");
+  });
+
+  it("reads a time the way people type it, always in 24 hours", () => {
+    const typed: [string, string | null][] = [
+      ["7", "07:00"], ["19", "19:00"], ["730", "07:30"], ["0730", "07:30"], ["7:30", "07:30"],
+      ["19h30", "19:30"], ["19.30", "19:30"], ["23:59", "23:59"],
+      ["24:00", null], ["12:60", null], ["7:3", null], ["7 PM", null], ["", null],
+    ];
+    for (const [value, time] of typed) expect(readTyped(value), value).toBe(time);
   });
 });

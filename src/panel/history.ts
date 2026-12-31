@@ -27,6 +27,7 @@ import {
 } from "../shared/dom";
 import {
   createActionRow,
+  createTimeInput,
   createUnitField,
   createErrorBanner,
   renderErrorShell,
@@ -42,6 +43,7 @@ import {
   formatWeekdayNarrow,
   formatWeekdayShortHeaders,
   msg,
+  parseTimeInput,
   plural,
   t,
   toErrorCode,
@@ -843,20 +845,14 @@ export class HistoryView {
 
     if (this.editTimeOpen) {
       const currentZone = Intl.DateTimeFormat().resolvedOptions().timeZone || entry.zone;
-      const timeInput = el("input", {
-        className: "time-input",
-        attrs: { id: "edit-entry-time", type: "time", value: this.editTimeDraft },
-        on: {
-          input: () => {
-            this.editTimeDraft = timeInput.value;
-          },
-          change: () => {
-            this.editTimeDraft = timeInput.value;
-            this.render();
-          },
-        },
+      const timeInput = createTimeInput("edit-entry-time", this.editTimeDraft);
+      timeInput.addEventListener("input", () => {
+        if (parseTimeInput(timeInput.value) !== null) this.editTimeDraft = timeInput.value;
       });
-      timeInput.value = this.editTimeDraft;
+      timeInput.addEventListener("change", () => {
+        this.editTimeDraft = timeInput.value;
+        this.render();
+      });
       timeRows.appendChild(
         el("div", { className: "row-expand" }, [
           el("div", { className: "row-expand__item" }, [

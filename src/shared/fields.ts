@@ -8,7 +8,7 @@ import {
   type SegmentedItem,
 } from "./dom";
 import { createIcon } from "./icons";
-import { parseTimeInput } from "./i18n";
+import { formatMinutes, parseTimeInput, readTyped } from "./i18n";
 
 export interface DeductionDraft {
   raw: string | null;
@@ -274,6 +274,71 @@ export function createSelectRow<T extends string>(opts: SelectRowOptions<T>): HT
   ]);
 }
 
+/**
+ * A 24-hour time field. The native one follows the system and may ask for AM or PM. Its `change`
+ * comes once per edit, with a complete time: an entry that is not a time gives the last one back.
+ */
+export function createTimeInput(id: string, value: string): HTMLInputElement {
+  const input = el("input", {
+    className: "time-input",
+    attrs: {
+      id,
+      type: "text",
+      inputmode: "numeric",
+      autocomplete: "off",
+      spellcheck: "false",
+      maxlength: "5",
+      placeholder: "00:00",
+    },
+  });
+  input.value = value;
+  let saved = value;
+
+  const finish = (): void => {
+    input.value = readTyped(input.value) ?? saved;
+    // The draft may still hold what was typed.
+    input.dispatchEvent(new Event("input"));
+    save();
+  };
+  const save = (): void => {
+    if (input.value === saved) return;
+    saved = input.value;
+    input.dispatchEvent(new Event("change"));
+  };
+
+  input.addEventListener("input", () => {
+    // Only at the end, so that a correction in the middle does not move the cursor.
+    if (input.selectionStart !== input.value.length) return;
+    const digits = /^(?:([3-9])(\d{2})|(\d{2})(\d{1,2}))$/.exec(input.value);
+    if (digits) input.value = `${digits[1] ?? digits[3]}:${digits[2] ?? digits[4]}`;
+  });
+  // A complete time is saved while the field has the focus, which the redraw then keeps.
+  input.addEventListener("input", (event) => {
+    if (event.isTrusted && parseTimeInput(input.value) !== null) save();
+  });
+  // The browser's own event may come before the time is complete, or not at all after a value set
+  // from here.
+  input.addEventListener("change", (event) => {
+    if (event.isTrusted) event.stopImmediatePropagation();
+  });
+  // Saving redraws the screen, so the next control must have the focus first.
+  input.addEventListener("blur", () => setTimeout(finish));
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") finish();
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const now = parseTimeInput(readTyped(input.value) ?? saved);
+    if (now === null) return;
+    event.preventDefault();
+    const at = input.selectionStart ?? 0;
+    const step = at <= 2 ? 60 : 1;
+    input.value = formatMinutes(now + (event.key === "ArrowUp" ? step : -step));
+    if (step === 60) input.setSelectionRange(0, 2);
+    else input.setSelectionRange(3, 5);
+    input.dispatchEvent(new Event("input"));
+  });
+  return input;
+}
+
 export interface TimeRangeRowsOptions {
   toggleKey: string;
   rowLabel: string;
@@ -300,18 +365,12 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
   });
   if (!opts.open) return [toggleRow];
 
-  const wakeInput = el("input", {
-    className: "time-input",
-    attrs: { id: opts.wakeId, type: "time", value: opts.wakeValue },
-  });
-  wakeInput.value = opts.wakeValue;
-  const sleepInput = el("input", {
-    className: "time-input",
-    attrs: { id: opts.sleepId, type: "time", value: opts.sleepValue },
-  });
-  sleepInput.value = opts.sleepValue;
+  const wakeInput = createTimeInput(opts.wakeId, opts.wakeValue);
+  const sleepInput = createTimeInput(opts.sleepId, opts.sleepValue);
 
   const notifyDraft = (): void => {
+    // Half a time is not a draft worth keeping.
+    if (parseTimeInput(wakeInput.value) === null || parseTimeInput(sleepInput.value) === null) return;
     opts.onDraftChange?.(wakeInput.value, sleepInput.value);
   };
   const commit = (): void => {
