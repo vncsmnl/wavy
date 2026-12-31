@@ -33,12 +33,16 @@ One `std::thread` owns the schedule. It waits on a channel for at most 30 s and 
 ```text
 now = UTC wall clock; reset the jiff time zone cache
 if the clock jumped, the zone changed or the day changed → recompute
-if due and late by more than 60 s → drop it as missed, plan the next future point
+if newly due and late by more than 60 s → drop it as missed, plan the next future point
 if due and every gate passes → reserve row, commit, show, store result
 wait min(time to next event, 30 s) or until a command wakes it
 ```
 
 Sleeping until the due time would be wrong: `Instant` stops during suspend on Linux and macOS but not on Windows. Only one next reminder is ever stored, so nothing can pile up.
+
+**Waiting for input.** When the system reports at least three minutes without input, Wavy holds one due water notification until the first tick back. While typing, it waits for five seconds without input or five minutes from the due time, whichever comes first. A return from away and a requested snooze both skip this typing delay. The usual 30 s loop checks for input. With no idle reading, neither delay applies. Quiet water hints keep their schedule.
+
+The wait lives in memory. The widget shows no next time while waiting. Wavy checks the gates again before sending, and skips the held point if the next regular point is less than ten minutes away. Sleep, a new day or replanning clears the wait.
 
 **Reserve before showing.** A unique `slot` row is committed first. A crash between commit and display loses one reminder and never duplicates one. On start, a leftover `reserved` row becomes `unknown` and is not resent.
 
@@ -67,7 +71,7 @@ reserved ─┬─ accepted ─┬─ logged      live entry within 10 min
           └─ unknown   crash or restart in between
 ```
 
-"Ignored" means **no entry was recorded**. It never means the person did not drink, and the interface says "no entry". Closing the notification is not used, because systems report it unreliably. Failed, unknown, missed and test reminders never count as ignored. If the computer suspends while a reminder is open, it is cancelled.
+"Ignored" means **no entry was recorded**. It never means the person did not drink, and the interface says "no entry". Closing the notification is not used, because systems report it unreliably. Failed, unknown, missed and test reminders never count as ignored. If the computer suspends while a reminder is open, it is cancelled. Wavy also cancels an unanswered notification if the idle reading at expiry shows no input since it was sent. Partial inactivity or an unknown reading still counts as ignored. In both cases the notification stays on screen and a late press can still log water.
 
 - **Snooze** replaces the open reminder with one return. It is dropped if it would fall in sleep time. It cannot chain: the returned reminder has no snooze button. A snooze from the widget with no open reminder delays the next point by the same time.
 - **Pause** lasts 1 h, 2 h, until the next wake time, or until resumed. It survives restarts.

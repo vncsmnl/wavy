@@ -29,6 +29,12 @@ const DRIFT_MS: Ms = 1_000;
 pub(crate) const JITTER_MS: Ms = 2_000;
 const MAX_WAIT_MS: Ms = 30_000;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum WaterWait {
+    Away,
+    InputUntil(Ms),
+}
+
 pub struct Work<'a> {
     pub conn: &'a Connection,
     pub now: ZonedDateTime,
@@ -123,7 +129,11 @@ impl<'a> Work<'a> {
     /// the computer may have been off for days and either can be the first to notice.
     ///
     /// `seen` is the instant and zone of the last pass, or `None` for the first one after opening.
-    pub fn catch_up(&mut self, seen: Option<&(Ms, TimeZone)>) -> Result<()> {
+    pub fn catch_up(
+        &mut self,
+        seen: Option<&(Ms, TimeZone)>,
+        idle: impl FnOnce() -> Option<Duration>,
+    ) -> Result<()> {
         let moved_back = seen.is_some_and(|(at, _)| self.now_ms < at - DRIFT_MS);
         let gap = moved_back || seen.is_some_and(|(at, _)| self.now_ms - at > GAP_MS);
         if moved_back {
@@ -136,7 +146,7 @@ impl<'a> Work<'a> {
         let preferences = self.preferences()?;
 
         if let Some(open) = storage::open_notice(self.conn)? {
-            self.settle(&open, gap || new_day, &preferences)?;
+            self.settle(&open, gap || new_day, &preferences, idle)?;
         }
         if new_day {
             self.breaks.new_day();
@@ -168,7 +178,7 @@ impl<'a> Work<'a> {
                     || (regular && (zone != self.now.time_zone() || (new_day && !pending)))
             }
         };
-        if stale {
+        if stale || (new_day && self.breaks.water_wait.is_some()) {
             self.plan()?;
         }
         Ok(())
@@ -184,6 +194,7 @@ impl<'a> Work<'a> {
         open: &NoticeRow,
         interrupted: bool,
         preferences: &Preferences,
+        idle: impl FnOnce() -> Option<Duration>,
     ) -> Result<()> {
         let deadline = open.deadline_ms.unwrap_or(open.notice.attempted_ms);
         let asleep = !schedule::is_awake(&self.zoned(deadline.min(self.now_ms))?, preferences);
@@ -196,14 +207,17 @@ impl<'a> Work<'a> {
             // Showing it never finished, so its silence says nothing about the user.
             storage::finish(self.conn, &open.notice.id, NoticeStatus::Unknown)
         } else {
-            // Not `answer`: it stays on screen, where a late press can still log.
-            storage::answer(
-                self.conn,
-                &open.notice.id,
-                NoticeResponse::Ignored,
-                self.now_ms,
-            )?;
-            self.set_tone(self.tone().after_ignored());
+            // Only expiry needs a fresh reading when a command beats the next tick.
+            let elapsed =
+                Duration::from_millis((self.now_ms - open.notice.attempted_ms).unsigned_abs());
+            let response = if idle().is_some_and(|idle| idle >= elapsed) {
+                NoticeResponse::Cancelled
+            } else {
+                self.set_tone(self.tone().after_ignored());
+                NoticeResponse::Ignored
+            };
+            // Keep either notice on screen so a late press can still log.
+            storage::answer(self.conn, &open.notice.id, response, self.now_ms)?;
             Ok(())
         }
     }
@@ -212,7 +226,12 @@ impl<'a> Work<'a> {
     pub fn wait(&self) -> Result<Duration> {
         let deadline = storage::open_notice(self.conn)?.and_then(|open| open.deadline_ms);
         let next = [
-            self.water_due_time()?,
+            self.water_due_time()?
+                .filter(|_| self.breaks.water_wait.is_none()),
+            match self.breaks.water_wait {
+                Some(WaterWait::InputUntil(end)) => Some(end),
+                _ => None,
+            },
             deadline.map(|at| at + 1),
             self.flags()?.paused_until_ms,
             self.breaks.deadline(),
@@ -236,6 +255,7 @@ impl<'a> Work<'a> {
     }
 
     fn plan_from(&mut self, earliest_ms: Option<Ms>) -> Result<()> {
+        self.breaks.water_wait = None;
         self.schedule.due_kind = NoticeKind::Normal;
         self.schedule.due_ms = None;
         let flags = self.flags()?;
@@ -296,6 +316,7 @@ impl<'a> Work<'a> {
     /// Moves the next reminder to `due_ms` as a snooze. One that would fall in sleep time is dropped.
     pub fn plan_snooze(&mut self, due_ms: Ms) -> Result<()> {
         if schedule::is_awake(&self.zoned(due_ms)?, &self.preferences()?) {
+            self.breaks.water_wait = None;
             self.schedule.due_ms = Some(due_ms);
             self.schedule.due_kind = NoticeKind::Snooze;
             Ok(())
@@ -357,7 +378,8 @@ impl<'a> Work<'a> {
         let Some(due) = self.schedule.due_ms else {
             return Ok(None);
         };
-        let alert = self.preferences()?.water_alert;
+        let preferences = self.preferences()?;
+        let alert = preferences.water_alert;
         if alert != Alert::Notify {
             self.breaks.water_due = alert == Alert::Quiet
                 && !self.is_late(due)
@@ -366,12 +388,39 @@ impl<'a> Work<'a> {
             self.plan()?;
             return Ok(None);
         }
-        let reminder = match self.reminder_goal()? {
-            Some((goal_id, _)) if !self.is_late(effective) && self.may_send()? => {
-                self.reserve_due(due, goal_id)?
+        let waiting = self.breaks.water_wait.is_some();
+        if (!waiting && self.is_late(effective)) || !schedule::is_awake(&self.now, &preferences) {
+            self.plan()?;
+            return Ok(None);
+        }
+        let typing = self
+            .breaks
+            .idle
+            .is_some_and(|idle| idle < crate::breaks::INPUT_GAP);
+        // Keep the original slot in storage. A return takes priority over typing.
+        let end = effective + 5 * MINUTE_MS;
+        if self.breaks.away {
+            self.breaks.water_wait = Some(WaterWait::Away);
+            return Ok(None);
+        }
+        if typing
+            && self.schedule.due_kind == NoticeKind::Normal
+            && self.now_ms < end
+            && self.breaks.water_wait != Some(WaterWait::Away)
+        {
+            self.breaks.water_wait = Some(WaterWait::InputUntil(end));
+            return Ok(None);
+        }
+        let mut reminder = None;
+        if let Some((goal_id, goal_ml)) = self.reminder_goal()? {
+            let near = waiting
+                && schedule::next_point(&self.now, &preferences, goal_ml, None).is_some_and(
+                    |next| next.as_millisecond() - self.now_ms < schedule::COOLDOWN_MIN * MINUTE_MS,
+                );
+            if !near && self.may_send()? {
+                reminder = self.reserve_due(due, goal_id)?;
             }
-            _ => None,
-        };
+        }
         self.plan()?;
         Ok(reminder)
     }
@@ -543,6 +592,7 @@ impl<'a> Work<'a> {
                 None
             } else {
                 self.water_due_time()?
+                    .filter(|&at| at >= self.now_ms && self.breaks.water_wait.is_none())
             },
             paused: paused.then_some(Paused {
                 until_ms: flags.paused_until_ms,
