@@ -100,6 +100,7 @@ export class SettingsView {
   private shownImportPreview: ImportPreview | null = null;
   private shownEvalReason: Evaluation["reason"] | null = null;
   private pending = false;
+  private checking = false;
   private pauseDraft: string | null = null;
   private glassDraft: string | null = null;
   private queuedPrefs: PrefChange[] = [];
@@ -166,11 +167,12 @@ export class SettingsView {
       })
       .finally(() => {
         if (opts.lock) this.pending = false;
-        if (!this.isAlive()) return;
+        // Edits already made are sent even when the view is gone.
         if (opts.lock && this.queuedPrefs.length) {
           this.flushPrefs();
           return;
         }
+        if (!this.isAlive()) return;
         if (opts.segmentArrival) {
           renderSegmentSelection(this.container, opts.segmentArrival, () => this.render());
         } else this.render();
@@ -269,15 +271,17 @@ export class SettingsView {
   }
 
   private flushPrefs(segmentArrival?: string): void {
-    if (!this.settings) return;
-    // Apply nested edits in order against the latest saved values.
-    let next = this.settings.preferences;
-    for (const change of this.queuedPrefs) {
-      next = { ...next, ...(typeof change === "function" ? change(next) : change) };
-    }
+    const changes = this.queuedPrefs;
     this.queuedPrefs = [];
     this.runTask(
       async () => {
+        // Apply nested edits in order against the latest saved values. A closed view may hold old ones.
+        let next = this.isAlive() && this.settings
+          ? this.settings.preferences
+          : (await call("get_settings")).preferences;
+        for (const change of changes) {
+          next = { ...next, ...(typeof change === "function" ? change(next) : change) };
+        }
         const startGen = this.store.generation;
         const snap = await call("save_preferences", { preferences: next }).catch((err) => {
           if (this.settings) this.resetHourDrafts(this.settings.preferences);
@@ -285,7 +289,11 @@ export class SettingsView {
         });
         if (!this.isAlive()) return;
         this.store.applyMutationResult(snap, startGen);
-        const updated = await call("get_settings");
+        const updated = await call("get_settings").catch((err) => {
+          // The save went through, so later edits must build on it.
+          if (this.settings) this.settings = { ...this.settings, preferences: next };
+          throw err;
+        });
         if (!this.isAlive()) return;
         if (this.glassDraft === String(updated.preferences.quickMl) &&
             this.settings?.preferences.quickMl !== updated.preferences.quickMl) {
@@ -435,6 +443,8 @@ export class SettingsView {
     if (!this.isAlive()) return;
     const loc = this.locale;
     if (!this.settings) {
+      // Still loading. A push from the engine must not look like a failure.
+      if (!this.errorCode) return;
       const message =
         (this.errorCode ? errorText(loc, this.errorCode) : null) ?? t(loc, "ui.error.internal");
       renderErrorShell(this.container, message, t(loc, "ui.common.retry"), () => void this.mount());
@@ -796,13 +806,22 @@ export class SettingsView {
           label: t(loc, "ui.settings.checkNow"),
           focusKey: "check-now",
           chevron: false,
-          onClick: () => this.runTask(async () => {
-            try {
-              this.checkResult = (await call("check_updates")) ? null : "current";
-            } catch {
-              this.checkResult = "failedCheck";
-            }
-          }, { lock: true }),
+          onClick: () => {
+            // A slow check has its own flag, so it never holds back a save.
+            if (this.checking) return;
+            this.checking = true;
+            this.errorCode = null;
+            this.render();
+            this.runTask(async () => {
+              try {
+                this.checkResult = (await call("check_updates")) ? null : "current";
+              } catch {
+                this.checkResult = "failedCheck";
+              } finally {
+                this.checking = false;
+              }
+            });
+          },
         }),
         this.checkResult && !snap?.availableUpdate
           ? el("p", { className: "note", attrs: { role: "status" },
@@ -829,7 +848,7 @@ export class SettingsView {
     ]);
 
     // A native disabled button loses focus while the check runs.
-    if (this.pending) rows.querySelector('[data-focus-key="check-now"]')?.setAttribute("aria-disabled", "true");
+    if (this.checking) rows.querySelector('[data-focus-key="check-now"]')?.setAttribute("aria-disabled", "true");
 
     if (!settings.tray) {
       rows.appendChild(
@@ -1533,7 +1552,11 @@ export class SettingsView {
               el("button", {
                 className: "btn btn--primary",
                 text: t(loc, "ui.settings.restoreApply"),
-                attrs: { type: "button" },
+                attrs: {
+                  type: "button",
+                  "data-focus-key": "restore-apply",
+                  "aria-disabled": this.pending ? "true" : undefined,
+                },
                 on: {
                   click: () => {
                     const token = this.importPreview!.token;
@@ -1541,16 +1564,19 @@ export class SettingsView {
                       const startGen = this.store.generation;
                       const snap = await call("apply_import", { token });
                       if (!this.isAlive()) return;
+                      // The data is replaced: retire the token and the old settings before the next read can fail.
+                      if (this.importPreview?.token === token) this.importPreview = null;
+                      this.glassDraft = null;
                       this.store.applyMutationResult(snap, startGen);
+                      this.render();
+                      this.settings = null;
+                      this.toast = t(loc, "ui.settings.restoreDone");
+                      announce(this.toast);
                       const updated = await call("get_settings");
                       if (!this.isAlive()) return;
                       this.settings = updated;
                       this.resetHourDrafts(updated.preferences);
-                      this.glassDraft = null;
-                      this.importPreview = null;
-                      this.toast = t(loc, "ui.settings.restoreDone");
-                      announce(this.toast);
-                    });
+                    }, { lock: true });
                   },
                 },
               }),
