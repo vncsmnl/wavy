@@ -316,12 +316,17 @@ fn screen_of(icon: Area, screens: &[Screen]) -> Option<&Screen> {
     })
 }
 
-/// Menu bar managers for macOS hide an icon by pushing it far to the left of every monitor. The
-/// widget then opens at the right end of the main menu bar, where the icons are.
+/// Menu bar managers for macOS hide an icon by pushing it far to the left of every monitor, and an
+/// icon that was just created starts at the bottom of the main one. The widget then opens at the
+/// right end of the main menu bar, where the icons are.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn or_menu_bar_end(icon: Area, screens: &[Screen]) -> Area {
     let x = icon.center().0;
-    let seen = |screen: &Screen| (screen.full.x..screen.full.x + screen.full.width).contains(&x);
+    // The menu bar is always at the top. One that slid away is its own height above it.
+    let seen = |screen: &Screen| {
+        (screen.full.x..screen.full.x + screen.full.width).contains(&x)
+            && (icon.y - screen.full.y).abs() <= icon.height
+    };
     // The main monitor holds the origin.
     let main = screens
         .iter()
@@ -861,6 +866,10 @@ mod tests {
             place(hidden, &main, 150.0),
             area(1036.0, 32.0, 330.0, 150.0)
         );
+
+        // Where a new icon is until macOS puts it in the menu bar.
+        let new = or_menu_bar_end(area(0.0, 744.0, 38.0, 24.0), &[left.clone(), main.clone()]);
+        assert_eq!(new, hidden);
 
         // Icons in view stay where they are, also in a menu bar that slid away.
         for icon in [
