@@ -1,12 +1,15 @@
-//! Draws the tray icon: a body of water that fills up, the reminder dot, and pause bars.
+//! Draws the tray icon: a body of water that fills up, a dot that acts out each kind of
+//! reminder, and pause bars.
 
 use std::sync::LazyLock;
 
 use tauri::image::Image;
-use wavy_core::{Mode, Snapshot};
+use wavy_core::{BreakKind, Mode, Snapshot};
 
 pub const LEVELS: u32 = 5;
-pub const FRAMES: usize = 16;
+const FRAMES: usize = 16;
+/// Signs move slowly enough to follow.
+pub const SIGN_FRAMES: usize = 32;
 const SIZE: usize = 32;
 /// Each pixel averages this many samples per side, which smooths the edges.
 const SAMPLES: usize = 4;
@@ -20,6 +23,9 @@ const BODY: [[u8; 3]; 2] = [[0x14, 0xa4, 0xf2], [0x4a, 0xce, 0xfd]];
 const WATER: [[u8; 3]; 2] = [[0x00, 0x5f, 0xdc], [0x0a, 0x82, 0xfc]];
 /// The body without water, where the system shows only opacity.
 const EMPTY_ALPHA: u32 = 140;
+/// The dot of the logo, in pixels.
+const DOT: (f32, f32) = (22.5, 6.7);
+const DOT_RADIUS: f32 = 4.13;
 /// macOS recolors tray icons, so there the water has to differ in opacity.
 const OPACITY_ONLY: bool = cfg!(target_os = "macos");
 const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
@@ -28,8 +34,27 @@ const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
 pub enum Icon {
     /// From 0 (empty) to `LEVELS` (goal met).
     Water(u32),
-    Due(u32),
+    /// The same water, with the dot of the logo.
+    Reminder(u32, Sign),
     Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Water,
+    Eyes,
+    Stretch,
+    Move,
+}
+
+impl From<BreakKind> for Sign {
+    fn from(kind: BreakKind) -> Self {
+        match kind {
+            BreakKind::Eyes => Self::Eyes,
+            BreakKind::Posture => Self::Stretch,
+            BreakKind::Move => Self::Move,
+        }
+    }
 }
 
 impl Icon {
@@ -42,91 +67,196 @@ impl Icon {
             (Mode::Active, Some(goal)) if goal > 0 => snapshot.pure_ml.min(goal) * LEVELS / goal,
             _ => 0,
         };
-        if snapshot.water_due_now || snapshot.open_break.is_some() {
-            Self::Due(level)
+        // The same order as the widget: a water notification waiting for an answer comes first.
+        if snapshot.open_notice_id.is_some() {
+            Self::Reminder(level, Sign::Water)
+        } else if let Some(open) = &snapshot.open_break {
+            Self::Reminder(level, open.kind.into())
+        } else if snapshot.water_due_now {
+            Self::Reminder(level, Sign::Water)
         } else {
             Self::Water(level)
         }
     }
 
-    pub fn is_animated(self) -> bool {
-        matches!(self, Self::Water(1..=LEVELS) | Self::Due(1..=LEVELS))
+    /// The same icon with another sign.
+    pub fn with_sign(self, sign: Sign) -> Self {
+        match self {
+            Self::Water(level) | Self::Reminder(level, _) => Self::Reminder(level, sign),
+            Self::Paused => Self::Paused,
+        }
+    }
+
+    /// One loop with the sign moving. Empty when nothing moves.
+    pub fn frames(self) -> Vec<Image<'static>> {
+        let count = match self {
+            Self::Water(1..=LEVELS) => FRAMES,
+            Self::Reminder(..) => SIGN_FRAMES,
+            Self::Water(_) | Self::Paused => 0,
+        };
+        (0..count).map(|i| self.draw(i, i, OPACITY_ONLY)).collect()
+    }
+
+    /// One loop with the sign at rest, where only the water moves.
+    pub fn resting_frames(self) -> Vec<Image<'static>> {
+        match self {
+            Self::Reminder(1..=LEVELS, _) => {
+                (0..FRAMES).map(|i| self.draw(i, 0, OPACITY_ONLY)).collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     pub fn image(self) -> Image<'static> {
-        self.frame(0)
+        self.draw(0, 0, OPACITY_ONLY)
     }
 
-    pub fn frame(self, index: usize) -> Image<'static> {
-        self.draw(index, OPACITY_ONLY)
-    }
-
-    fn draw(self, index: usize, opacity_only: bool) -> Image<'static> {
-        let level = match self {
-            Self::Water(level) | Self::Due(level) => level.min(LEVELS),
-            Self::Paused => 0,
+    fn draw(self, water_index: usize, sign_index: usize, opacity_only: bool) -> Image<'static> {
+        let (level, dot) = match self {
+            Self::Water(level) => (level.min(LEVELS), None),
+            Self::Reminder(level, sign) => (level.min(LEVELS), Some(Dot::new(sign, sign_index))),
+            Self::Paused => (0, None),
         };
-        let phase = (index % FRAMES) as f32 / FRAMES as f32;
-        let wave_alpha: [u32; SIZE * SAMPLES] = std::array::from_fn(|column| {
-            let x = sample_position(column);
-            if opacity_only {
-                (227.0 + 28.0 * light(x, phase)).round() as u32
-            } else {
-                255
-            }
-        });
+        let phase = (water_index % FRAMES) as f32 / FRAMES as f32;
         let empty_alpha = if opacity_only { EMPTY_ALPHA } else { 255 };
         let mut rgba = Vec::with_capacity(SIZE * SIZE * 4);
         for (i, pixel) in MASK.iter().enumerate() {
-            let (rgb, opacity) = match self {
-                Self::Paused => (PAUSED, u32::from(pixel.pause) * 255),
-                Self::Water(_) | Self::Due(_) => {
-                    let column = i % SIZE;
-                    let body = pixel.water[0];
-                    let water = if level == 0 {
-                        [0; SAMPLES]
-                    } else {
-                        pixel.water[level as usize]
-                    };
-                    let dot = if matches!(self, Self::Due(_)) {
-                        u32::from(pixel.dot)
-                    } else {
-                        0
-                    };
-                    let opacity = (0..SAMPLES)
-                        .map(|i| {
-                            let (body, water) = (u32::from(body[i]), u32::from(water[i]));
-                            (body - water) * empty_alpha + water * wave_alpha[column * SAMPLES + i]
-                        })
-                        .sum::<u32>()
-                        + dot * 255;
-                    let total = |samples: [u8; SAMPLES]| samples.into_iter().sum::<u8>();
-                    let share =
-                        f32::from(total(water)) / (f32::from(total(body)) + dot as f32).max(1.0);
-                    let x = column as f32 + 0.5;
-                    // The light travels through the water. The body and the dot keep still.
-                    let body = mix(BODY[0], BODY[1], light(x, 0.0));
-                    let water = mix(WATER[0], WATER[1], light(x, phase));
-                    (mix(body, water, share), opacity)
-                }
+            let x = (i % SIZE) as f32 + 0.5;
+            let shine = light(x, phase);
+            let water_alpha = if opacity_only {
+                (227.0 + 28.0 * shine).round() as u32
+            } else {
+                255
             };
+            let (mut pale, mut deep, mut opacity) = (0_u32, 0_u32, 0_u32);
+            for (sample, &from) in pixel.water.iter().enumerate() {
+                if from <= LEVELS {
+                    if from <= level {
+                        (deep, opacity) = (deep + 1, opacity + water_alpha);
+                    } else {
+                        (pale, opacity) = (pale + 1, opacity + empty_alpha);
+                    }
+                    continue;
+                }
+                let x = sample_position(i % SIZE * SAMPLES + sample % SAMPLES);
+                let y = sample_position(i / SIZE * SAMPLES + sample / SAMPLES);
+                if dot.as_ref().is_some_and(|dot| dot.covers(x, y)) {
+                    (pale, opacity) = (pale + 1, opacity + 255);
+                }
+            }
+            // The light travels through the water. Everything else keeps still.
+            let mut color = mix(
+                mix(BODY[0], BODY[1], light(x, 0.0)),
+                mix(WATER[0], WATER[1], shine),
+                deep as f32 / (pale + deep).max(1) as f32,
+            );
+            if matches!(self, Self::Paused) {
+                (color, opacity) = (PAUSED, u32::from(pixel.pause) * 255);
+            }
             let alpha = (opacity / (SAMPLES * SAMPLES) as u32) as u8;
-            rgba.extend(if alpha == 0 { [0; 3] } else { rgb });
+            rgba.extend(if alpha == 0 { [0; 3] } else { color });
             rgba.push(alpha);
         }
         Image::new_owned(rgba, SIZE as u32, SIZE as u32)
     }
 }
 
-#[derive(Default)]
+/// The dot of the logo at one moment. It acts out the reminder in the space above the water.
+struct Dot {
+    x: f32,
+    y: f32,
+    /// Half of its width and height.
+    size: (f32, f32),
+    /// Pointed at the top, like a drop.
+    drop: bool,
+    /// Where a see-through pupil looks, from the middle of the dot.
+    pupil: Option<f32>,
+}
+
+impl Dot {
+    /// Frame 0 is also the still image.
+    fn new(sign: Sign, index: usize) -> Self {
+        let phase = (index % SIGN_FRAMES) as f32 / SIGN_FRAMES as f32;
+        let turn = std::f32::consts::TAU * phase;
+        let rest = Self {
+            x: DOT.0,
+            y: DOT.1,
+            size: (DOT_RADIUS, DOT_RADIUS),
+            drop: false,
+            pupil: None,
+        };
+        match sign {
+            // It hangs, falls behind the edge of the water, and grows again above.
+            Sign::Water => {
+                let fall = ((phase - 0.2) / 0.35).clamp(0.0, 1.0);
+                let grown = if phase < 0.6 {
+                    1.0
+                } else {
+                    ((phase - 0.6) / 0.25).min(1.0)
+                };
+                let radius = 3.8 * grown;
+                let fallen = if phase < 0.6 { 15.0 * fall * fall } else { 0.0 };
+                Self {
+                    y: DOT.1 + 1.0 + fallen,
+                    size: (radius, radius),
+                    drop: true,
+                    ..rest
+                }
+            }
+            // It looks to both sides and blinks.
+            Sign::Eyes => {
+                let shut = (-((phase - 0.5) / 0.045).powi(2)).exp();
+                Self {
+                    size: (4.6, 4.4 - 3.4 * shut),
+                    pupil: (shut < 0.4).then_some(1.9 * turn.sin()),
+                    ..rest
+                }
+            }
+            // It stretches up, then to the sides.
+            Sign::Stretch => {
+                let tall = turn.cos();
+                Self {
+                    size: (DOT_RADIUS - 1.6 * tall, DOT_RADIUS + 1.6 * tall),
+                    ..rest
+                }
+            }
+            // It rolls from side to side in the hollow of the wave.
+            Sign::Move => {
+                let x = DOT.0 - 0.6 + 4.2 * turn.sin();
+                Self {
+                    x,
+                    y: 9.7 - 0.2 * (x - DOT.0 + 0.6).powi(2),
+                    ..rest
+                }
+            }
+        }
+    }
+
+    fn covers(&self, x: f32, y: f32) -> bool {
+        let (dx, dy) = (x - self.x, y - self.y);
+        let (width, height) = self.size;
+        if width <= 0.0 {
+            return false;
+        }
+        let round = distance_squared(dx / width, dy / height) <= 1.0;
+        // The sides of the point touch the circle.
+        let point = self.drop
+            && (-1.75 * width..-0.57 * width).contains(&dy)
+            && dx.abs() <= (dy + 1.75 * width) * 0.696;
+        let pupil = self
+            .pupil
+            .is_some_and(|look| distance_squared(dx - look, dy) <= 1.75 * 1.75);
+        (round || point) && !pupil
+    }
+}
+
 struct Coverage {
-    /// Per column: the whole body at index 0, then the part under water at each level.
-    water: [[u8; SAMPLES]; LEVELS as usize + 1],
-    dot: u8,
+    /// Per sample: the first level whose water covers it. Beyond `LEVELS` outside the body.
+    water: [u32; SAMPLES * SAMPLES],
     pause: u8,
 }
 
-/// The shape is shared by all frames. Only each column's opacity changes.
+/// The body is shared by all frames.
 static MASK: LazyLock<[Coverage; SIZE * SIZE]> = LazyLock::new(|| {
     // The upper edge of docs/assets/icon.svg, in its own units. A circle closes it below.
     let curves = [
@@ -164,7 +294,10 @@ static MASK: LazyLock<[Coverage; SIZE * SIZE]> = LazyLock::new(|| {
             .map_or(132.0, |point| point.1)
     };
     std::array::from_fn(|i| {
-        let mut pixel = Coverage::default();
+        let mut pixel = Coverage {
+            water: [LEVELS + 1; SAMPLES * SAMPLES],
+            pause: 0,
+        };
         for column in 0..SAMPLES {
             let x = sample_position(i % SIZE * SAMPLES + column);
             let across = (x - 16.0) / SCALE + 128.0;
@@ -176,16 +309,11 @@ static MASK: LazyLock<[Coverage; SIZE * SIZE]> = LazyLock::new(|| {
                     && (across - 128.0).abs() <= 100.0
                     && (down <= 132.0
                         || distance_squared(across - 128.0, down - 132.0) <= 100.0 * 100.0);
-                for (level, coverage) in pixel.water.iter_mut().enumerate() {
+                if body {
                     // The same wave rises with each level and meets the edge at the goal.
-                    let missing = if level == 0 {
-                        0
-                    } else {
-                        LEVELS as usize - level
-                    };
-                    coverage[column] += u8::from(body && down >= top + 20.0 * missing as f32);
+                    let depth = ((down - top) / 20.0) as u32;
+                    pixel.water[row * SAMPLES + column] = LEVELS - depth.min(LEVELS - 1);
                 }
-                pixel.dot += u8::from(distance_squared(across - 172.0, down - 78.0) <= 28.0 * 28.0);
                 pixel.pause += u8::from(
                     (7.0..25.0).contains(&y)
                         && ((8.0..14.0).contains(&x) || (18.0..24.0).contains(&x)),
@@ -221,6 +349,8 @@ mod tests {
     use super::*;
     use crate::test_snapshot;
 
+    const SIGNS: [Sign; 4] = [Sign::Water, Sign::Eyes, Sign::Stretch, Sign::Move];
+
     fn with(pure_ml: u32, goal_ml: Option<u32>) -> Icon {
         Icon::of(&Snapshot {
             pure_ml,
@@ -240,20 +370,53 @@ mod tests {
     }
 
     #[test]
-    fn due_state_has_a_distinct_shape_at_the_same_fill_level() {
-        let snapshot = Snapshot {
+    fn each_reminder_has_its_own_sign_and_a_pause_hides_it() {
+        let mut snapshot = Snapshot {
             water_due_now: true,
             ..test_snapshot()
         };
-        let due = Icon::of(&snapshot);
-        assert_eq!(due, Icon::Due(0));
-        for level in 0..=LEVELS {
-            let due = Icon::Due(level).image();
-            let wave = Icon::Water(level).image();
-            let at = (6 * SIZE + 22) * 4 + 3;
-            assert_eq!(due.rgba()[at], 255);
-            assert_eq!(wave.rgba()[at], 0);
-            assert_eq!(&due.rgba()[11 * SIZE * 4..], &wave.rgba()[11 * SIZE * 4..]);
+        assert_eq!(Icon::of(&snapshot), Icon::Reminder(0, Sign::Water));
+        for (kind, sign) in [
+            (BreakKind::Eyes, Sign::Eyes),
+            (BreakKind::Posture, Sign::Stretch),
+            (BreakKind::Move, Sign::Move),
+        ] {
+            snapshot.open_break = Some(wavy_core::OpenBreak {
+                id: "break:1".into(),
+                kind,
+                message_id: String::new(),
+                can_snooze: true,
+            });
+            assert_eq!(Icon::of(&snapshot), Icon::Reminder(0, sign));
+        }
+        snapshot.open_notice_id = Some("water".into());
+        assert_eq!(Icon::of(&snapshot), Icon::Reminder(0, Sign::Water));
+        snapshot.paused = Some(wavy_core::Paused { until_ms: None });
+        assert_eq!(Icon::of(&snapshot), Icon::Paused);
+    }
+
+    #[test]
+    fn a_sign_moves_over_water_that_keeps_its_level() {
+        for sign in SIGNS {
+            let icon = Icon::Reminder(3, sign);
+            assert_eq!(icon.frames().len(), SIGN_FRAMES);
+            assert_eq!(icon.resting_frames().len(), FRAMES);
+            assert_eq!(icon.resting_frames()[0].rgba(), icon.frames()[0].rgba());
+            assert!(Icon::Reminder(0, sign).resting_frames().is_empty());
+            for opacity_only in [false, true] {
+                let draw = |index| icon.draw(0, index, opacity_only);
+                assert_eq!(draw(0).rgba(), draw(SIGN_FRAMES).rgba());
+                assert!((1..SIGN_FRAMES).any(|i| draw(i).rgba() != draw(0).rgba()));
+                let water = Icon::Water(3).draw(0, 0, opacity_only);
+                let solid = Icon::Water(3).draw(0, 0, false);
+                for index in 0..SIGN_FRAMES {
+                    // The dot never covers the logo. Only at the edge do they share pixels.
+                    let frame = draw(index);
+                    let pixels = water.rgba().chunks(4).zip(frame.rgba().chunks(4));
+                    let mut inside = pixels.zip(solid.rgba().chunks(4));
+                    assert!(inside.all(|((water, frame), solid)| solid[3] < 255 || water == frame));
+                }
+            }
         }
     }
 
@@ -274,8 +437,9 @@ mod tests {
         let shapes: std::collections::HashSet<Vec<u8>> = (0..=LEVELS)
             .map(Icon::Water)
             .chain([Icon::Paused])
+            .chain(SIGNS.map(|sign| Icon::Reminder(0, sign)))
             .map(|icon| {
-                icon.draw(0, true)
+                icon.draw(0, 0, true)
                     .rgba()
                     .iter()
                     .skip(3)
@@ -284,23 +448,20 @@ mod tests {
                     .collect()
             })
             .collect();
-        assert_eq!(shapes.len(), 7);
+        assert_eq!(shapes.len(), 11);
     }
 
     #[test]
     fn corners_are_transparent_and_empty_water_is_weaker() {
-        for icon in (0..=LEVELS)
-            .flat_map(|level| [Icon::Water(level), Icon::Due(level)])
-            .chain([Icon::Paused])
-        {
+        for icon in (0..=LEVELS).map(Icon::Water).chain([Icon::Paused]) {
             let image = icon.image();
             for (x, y) in [(0, 0), (SIZE - 1, 0), (0, SIZE - 1), (SIZE - 1, SIZE - 1)] {
                 let at = (y * SIZE + x) * 4;
                 assert_eq!(&image.rgba()[at..at + 4], &[0; 4]);
             }
         }
-        let empty = Icon::Water(0).draw(0, true);
-        let full = Icon::Water(LEVELS).draw(0, true);
+        let empty = Icon::Water(0).draw(0, 0, true);
+        let full = Icon::Water(LEVELS).draw(0, 0, true);
         let center = (18 * SIZE + 16) * 4 + 3;
         assert_eq!(empty.rgba()[center], EMPTY_ALPHA as u8);
         assert!(full.rgba()[center] >= 200);
@@ -309,32 +470,27 @@ mod tests {
     #[test]
     fn in_color_the_body_is_solid_and_the_water_rises_inside_it() {
         let at = (18 * SIZE + 16) * 4;
-        let pixel = |level| Icon::Water(level).draw(0, false).rgba()[at..at + 4].to_vec();
+        let pixel = |level| Icon::Water(level).draw(0, 0, false).rgba()[at..at + 4].to_vec();
         assert_eq!(pixel(0)[..], [0x4a, 0xce, 0xfd, 255]);
         assert_eq!(pixel(LEVELS)[..], [0x0a, 0x82, 0xfc, 255]);
         let images: std::collections::HashSet<Vec<u8>> = (0..=LEVELS)
-            .map(|level| Icon::Water(level).draw(0, false).rgba().to_vec())
+            .map(|level| Icon::Water(level).draw(0, 0, false).rgba().to_vec())
             .collect();
         assert_eq!(images.len(), LEVELS as usize + 1);
         let frames: std::collections::HashSet<Vec<u8>> = (0..FRAMES)
-            .map(|i| Icon::Water(1).draw(i, false).rgba().to_vec())
+            .map(|i| Icon::Water(1).draw(i, 0, false).rgba().to_vec())
             .collect();
         assert_eq!(frames.len(), FRAMES);
     }
 
     #[test]
     fn only_nonempty_water_animates_and_the_loop_takes_even_steps() {
-        for icon in [
-            Icon::Paused,
-            Icon::Water(0),
-            Icon::Due(0),
-            Icon::Water(LEVELS + 1),
-        ] {
-            assert!(!icon.is_animated());
+        for icon in [Icon::Paused, Icon::Water(0), Icon::Water(LEVELS + 1)] {
+            assert!(icon.frames().is_empty());
         }
-        for icon in (1..=LEVELS).flat_map(|level| [Icon::Water(level), Icon::Due(level)]) {
-            assert!(icon.is_animated());
-            let frames: Vec<_> = (0..=FRAMES).map(|i| icon.draw(i, true)).collect();
+        for icon in (1..=LEVELS).map(Icon::Water) {
+            assert_eq!(icon.frames().len(), FRAMES);
+            let frames: Vec<_> = (0..=FRAMES).map(|i| icon.draw(i, 0, true)).collect();
             assert_eq!(frames[FRAMES].rgba(), frames[0].rgba());
             for (i, frame) in frames[..FRAMES].iter().enumerate() {
                 assert!(frames[..i].iter().all(|other| other.rgba() != frame.rgba()));
@@ -350,17 +506,11 @@ mod tests {
                     .max()
                     .unwrap()
             };
-            // A wrap is one phase step, with no jump in the dot or water silhouette.
+            // A wrap is one phase step, with no jump in the silhouette.
             assert!(
                 frames
                     .windows(2)
                     .all(|pair| (1..=10).contains(&change(pair)))
-            );
-            let dot = (6 * SIZE + 22) * 4 + 3;
-            assert!(
-                frames
-                    .iter()
-                    .all(|frame| frame.rgba()[dot] == frames[0].rgba()[dot])
             );
         }
     }
