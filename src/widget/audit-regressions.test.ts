@@ -471,3 +471,20 @@ it.each([true, false])("keeps counting through log renders (event first: %s)", (
   expect(heading.dataset.digits).toBeUndefined();
   expect(heading.textContent).toBe("500");
 });
+
+it("drops water on a new log even without a goal to fill", () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  const app = document.getElementById("app")!;
+  const deps = { addEntry: vi.fn(), deleteEntry: vi.fn(), answerBreak: vi.fn(), snooze: vi.fn(),
+    pause: vi.fn(), openPanel: vi.fn(), closeWindow: vi.fn(), startDragging: vi.fn() };
+  const view = new WidgetView(app, new WidgetController(new SnapshotStore(), deps));
+  for (const mode of ["noGoal", "passive"] as const) {
+    view.renderLoading();
+    view.render(makeSnapshot({ mode, goalMl: null, pureMl: 0 }));
+    expect(app.querySelector(".pour")).toBeNull();
+    view.render(makeSnapshot({ mode, goalMl: null, pureMl: 250 }));
+    expect(app.querySelector(".pour")?.closest("[hidden]")).toBeNull();
+    expect(app.querySelector(".pour")).not.toBeNull();
+    expect(app.querySelector<HTMLElement>(".water")!.hidden).toBe(true);
+  }
+});

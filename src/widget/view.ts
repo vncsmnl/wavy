@@ -587,18 +587,22 @@ export class WidgetView {
     }
     if (!reduced && sameDay && (pureMl !== previous.pureMl || reachedGoal)) {
       this.splash?.remove();
-      if (showWater && (grew || reachedGoal)) {
+      if (grew || reachedGoal) {
         const splash = el("div", {
           className: reachedGoal ? "pour pour--goal" : "pour",
           attrs: { "aria-hidden": "true" },
         }, [el("i"), el("b"), ...(reachedGoal ? [el("em"), el("em"), el("em"), el("em"), el("em")] : [])]);
         const height = this.waterEl.clientHeight;
-        const landing = Math.max(24, Math.min(height - 8, (oldWaterY ?? height) + 8));
+        // Without a goal there is no water to land on, so the drop stops above the buttons.
+        const landing = showWater
+          ? Math.max(24, Math.min(height - 8, (oldWaterY ?? height) + 8))
+          : 88;
         splash.style.setProperty("--landing", `${landing}px`);
         splash.style.setProperty("--surface", "30px");
         splash.lastElementChild?.addEventListener("animationend", () => splash.remove(), { once: true });
         this.splash = splash;
-        this.waterEl.append(splash);
+        if (showWater) this.waterEl.append(splash);
+        else this.waterEl.after(splash);
       }
     }
     this.waterEl.classList.toggle("water--paused", hold === "paused");
