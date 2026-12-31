@@ -938,7 +938,6 @@
 }
 
 .reminder-try {
-  min-height: 24px;
   color: var(--sec);
   background: transparent;
 }
