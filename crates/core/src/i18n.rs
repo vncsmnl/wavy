@@ -105,6 +105,121 @@ mod tests {
             .collect()
     }
 
+    /// Word-boundary phrase match so e.g. `"ande"` catches `"Ande"` without flagging `"grande"`.
+    fn contains_phrase(text: &str, phrase: &str) -> bool {
+        let words: Vec<String> = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let needle: Vec<String> = phrase
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        !needle.is_empty() && words.windows(needle.len()).any(|window| window == needle)
+    }
+
+    const MEDICAL_PROMISES: &[&str] = &[
+        "prevents",
+        "prevent",
+        "protects",
+        "protect",
+        "treats",
+        "treat",
+        "relieves",
+        "relieve",
+        "cures",
+        "cure",
+        "heals",
+        "heal",
+        "previne",
+        "prevenir",
+        "protege",
+        "proteger",
+        "trata",
+        "tratar",
+        "alivia",
+        "aliviar",
+        "cura",
+        "curar",
+        "correct posture",
+        "good posture",
+        "sit up straight",
+        "postura correta",
+        "boa postura",
+        "sente-se reto",
+        "coluna reta",
+        "proven",
+        "optimal",
+        "ideal",
+        "recommended interval",
+        "comprovado",
+        "comprovada",
+        "intervalo recomendado",
+        "who says",
+        "doctors recommend",
+        "oms recomenda",
+        "médicos recomendam",
+        "pain",
+        "glucose",
+        "blood pressure",
+        "lifespan",
+        "productivity",
+        "dor",
+        "glicose",
+        "pressão arterial",
+        "produtividade",
+        "transplant",
+        "transplante",
+        "catheter",
+        "cateter",
+    ];
+
+    const BREAK_FORBIDDEN_MOBILITY: &[&str] = &[
+        "stand up",
+        "get up",
+        "walk",
+        "walking",
+        "take a walk",
+        "on your feet",
+        "levante-se",
+        "levantar-se",
+        "levantar",
+        "levante",
+        "levanta",
+        "ande",
+        "andar",
+        "andando",
+        "caminhe",
+        "caminhar",
+        "caminhada",
+        "em pé",
+        "ficar de pé",
+    ];
+
+    const GUILT_WORDS: &[&str] = &[
+        "guilt",
+        "guilty",
+        "shame",
+        "ashamed",
+        "lazy",
+        "slacking",
+        "you failed",
+        "you neglected",
+        "culpa",
+        "culpado",
+        "culpada",
+        "vergonha",
+        "envergonhado",
+        "envergonhada",
+        "preguiça",
+        "preguiçoso",
+        "preguiçosa",
+        "você falhou",
+        "negligenciou",
+    ];
+
     #[test]
     fn runtime_text_uses_only_messages_and_system_catalogues() {
         assert_eq!(text(Locale::En, "ui.app.onboardingTitle", &[]), "");
@@ -167,6 +282,79 @@ mod tests {
             for reason in Reason::ALL {
                 assert!(messages.contains_key(&format!("evaluation.{}", reason.as_str())));
             }
+        }
+    }
+
+    #[test]
+    fn phrase_matcher_uses_word_boundaries() {
+        assert!(contains_phrase("Stand up and walk around.", "stand up"));
+        assert!(contains_phrase("Stand up and walk around.", "walk"));
+        assert!(contains_phrase("Levante-se e ande um pouco.", "levante-se"));
+        assert!(contains_phrase("Levante-se e ande um pouco.", "ande"));
+        assert!(!contains_phrase("Uma grande ideia no computador.", "ande"));
+        assert!(!contains_phrase("Uma grande ideia no computador.", "dor"));
+        assert!(!contains_phrase("Let your eyes wander.", "ande"));
+    }
+
+    #[test]
+    fn break_messages_and_labels_avoid_mobility_assumptions_promises_and_guilt() {
+        let break_forbidden = BREAK_FORBIDDEN_MOBILITY
+            .iter()
+            .chain(MEDICAL_PROMISES)
+            .chain(GUILT_WORDS);
+
+        for (lang, messages_json, ui_json, system_json) in [
+            (
+                "en",
+                EN[0],
+                include_str!("../../../locales/en/ui.json"),
+                EN[1],
+            ),
+            (
+                "pt-BR",
+                PT_BR[0],
+                include_str!("../../../locales/pt-BR/ui.json"),
+                PT_BR[1],
+            ),
+        ] {
+            let messages: Catalogue = serde_json::from_str(messages_json).unwrap();
+            let ui: Catalogue = serde_json::from_str(ui_json).unwrap();
+            let system: Catalogue = serde_json::from_str(system_json).unwrap();
+
+            // Every break notification and widget key exists in both languages.
+            for kind in ["eyes", "posture", "move", "moveEyes"] {
+                for tone in ["soft", "sharp"] {
+                    for index in 1..=4 {
+                        let key = format!("break.{kind}.{tone}.{index}");
+                        assert!(messages.contains_key(&key), "{lang}:{key} missing");
+                    }
+                }
+                for index in 1..=2 {
+                    let key = format!("breakWidget.{kind}.{index}");
+                    let line = messages
+                        .get(&key)
+                        .unwrap_or_else(|| panic!("{lang}:{key} missing"));
+                    assert!(line.chars().count() <= 22, "{lang}:{key} too long");
+                }
+            }
+
+            let break_entries = messages
+                .iter()
+                .filter(|(key, _)| key.starts_with("break.") || key.starts_with("breakWidget."))
+                .chain(ui.iter().filter(|(key, _)| key.starts_with("ui.breaks.")))
+                .chain(system.iter().filter(|(key, _)| *key == "notification.done"));
+
+            let mut checked = 0;
+            for (key, line) in break_entries {
+                checked += 1;
+                for &forbidden in break_forbidden.clone() {
+                    assert!(
+                        !contains_phrase(line, forbidden),
+                        "{lang}:{key} contains forbidden phrase {forbidden:?}: {line:?}"
+                    );
+                }
+            }
+            assert!(checked >= 70, "{lang}: expected all break entries");
         }
     }
 }

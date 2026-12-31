@@ -1,11 +1,12 @@
 //! Native notifications. Reports refusals, so the caller can fall back.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 #[cfg(not(windows))]
 use std::time::Duration;
 
 #[cfg(any(windows, target_os = "linux"))]
-use std::{collections::HashMap, sync::Mutex};
+use std::sync::Mutex;
 
 #[cfg(target_os = "linux")]
 use std::sync::PoisonError;
@@ -65,10 +66,11 @@ pub struct Notifications {
     #[cfg_attr(not(windows), allow(dead_code))]
     app_id: String,
     on_answer: OnAnswer,
-    /// The server's number of each notification, to close a reminder that no longer applies. Only
-    /// `dismiss` removes one: a server may keep a notification on screen after a button press.
+    /// The server's number of each notification, to close a reminder that no longer applies.
+    /// Kept after an action answer because a server may leave the notification on screen until
+    /// `dismiss`; removed when the notification closes or its wait ends without an answer.
     #[cfg(target_os = "linux")]
-    shown: Mutex<HashMap<String, u32>>,
+    shown: Arc<Mutex<HashMap<String, u32>>>,
     #[cfg(windows)]
     toasts: Mutex<HashMap<String, windows::UI::Notifications::ToastNotification>>,
 }
@@ -79,7 +81,7 @@ impl Notifications {
             app_id,
             on_answer,
             #[cfg(target_os = "linux")]
-            shown: Mutex::default(),
+            shown: Arc::default(),
             #[cfg(windows)]
             toasts: Mutex::default(),
         };
@@ -122,6 +124,15 @@ fn answer_to(response: &NotificationResponse) -> Option<Answer> {
         NotificationResponse::Default => answer(None),
         NotificationResponse::Action(action) => answer(Some(action)),
         _ => None,
+    }
+}
+
+/// Removes a Linux notification id once its wait ends without an answer, unless a newer entry
+/// replaced the same key. Answered notifications stay for `dismiss` to close them.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn forget_shown(shown: &mut HashMap<String, u32>, id: &str, number: u32, answered: bool) {
+    if !answered && shown.get(id) == Some(&number) {
+        shown.remove(id);
     }
 }
 
@@ -441,27 +452,31 @@ mod desktop {
             let handle = within(CALL_LIMIT, notification.show_async())
                 .and_then(Result::ok)
                 .ok_or(Refused)?;
-            self.lock_shown().insert(message.id.clone(), handle.id());
-            if has_buttons {
-                self.wait(message.id.clone(), handle);
-            }
+            lock_shown(&self.shown).insert(message.id.clone(), handle.id());
+            // Always wait so `shown` drops closed or expired ids even on servers without actions.
+            self.wait(message.id.clone(), handle, has_buttons);
             Ok(())
         }
 
-        fn wait(&self, id: String, handle: NotificationHandle) {
+        fn wait(&self, id: String, handle: NotificationHandle, has_buttons: bool) {
+            let number = handle.id();
             let on_answer = self.on_answer.clone();
+            let shown = self.shown.clone();
             std::thread::spawn(move || {
+                let mut answered = false;
                 let wait = handle.wait_for_action_async(|response: &NotificationResponse| {
-                    if let Some(answer) = answer_to(response) {
+                    if has_buttons && let Some(answer) = answer_to(response) {
+                        answered = true;
                         on_answer(&id, answer);
                     }
                 });
                 within(ANSWER_LIMIT, wait);
+                forget_shown(&mut lock_shown(&shown), &id, number, answered);
             });
         }
 
         pub fn dismiss(&self, id: &str) {
-            let number = self.lock_shown().remove(id);
+            let number = lock_shown(&self.shown).remove(id);
             if let Some(number) = number {
                 within(CALL_LIMIT, ask("CloseNotification", &(number,)));
             }
@@ -478,10 +493,10 @@ mod desktop {
         pub fn request_permission(&self) -> Permission {
             self.permission()
         }
+    }
 
-        fn lock_shown(&self) -> MutexGuard<'_, HashMap<String, u32>> {
-            self.shown.lock().unwrap_or_else(PoisonError::into_inner)
-        }
+    fn lock_shown(shown: &Mutex<HashMap<String, u32>>) -> MutexGuard<'_, HashMap<String, u32>> {
+        shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What the notification server can do. `None` without a server.
@@ -545,5 +560,27 @@ mod tests {
         // One that cannot be snoozed again.
         message.snooze_label = None;
         assert_eq!(answers(&message), [Some(Answer::Log(350))]);
+    }
+
+    #[test]
+    fn closed_notification_is_forgotten_without_touching_newer_or_answered_entries() {
+        let mut shown = HashMap::from([("a".to_owned(), 10), ("b".to_owned(), 20)]);
+
+        // An answered notification stays in `shown` so `dismiss` can still close it.
+        forget_shown(&mut shown, "a", 10, true);
+        assert_eq!(shown.get("a"), Some(&10));
+
+        // Closing an older notification for the same key does not remove the newer entry.
+        forget_shown(&mut shown, "a", 9, false);
+        assert_eq!(shown.get("a"), Some(&10));
+
+        // Closing the matching notification without an answer removes it.
+        forget_shown(&mut shown, "a", 10, false);
+        assert!(!shown.contains_key("a"));
+        assert_eq!(shown.get("b"), Some(&20));
+
+        // Closing after `dismiss` already removed the key is a no-op.
+        forget_shown(&mut shown, "a", 10, false);
+        assert_eq!(shown.get("b"), Some(&20));
     }
 }
