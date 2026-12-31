@@ -11,6 +11,9 @@ const FRAMES: usize = 16;
 /// Signs move slowly enough to follow.
 pub const SIGN_FRAMES: usize = 32;
 const SIZE: usize = 32;
+/// See-through pixels around the drawing. macOS stretches the image to the 22 points of the menu bar,
+/// where its own icons are about 16 points tall.
+const MARGIN: usize = if cfg!(target_os = "macos") { 4 } else { 0 };
 /// Each pixel averages this many samples per side, which smooths the edges.
 const SAMPLES: usize = 4;
 
@@ -94,21 +97,24 @@ impl Icon {
             Self::Reminder(..) => SIGN_FRAMES,
             Self::Water(_) | Self::Paused => 0,
         };
-        (0..count).map(|i| self.draw(i, i, OPACITY_ONLY)).collect()
+        (0..count).map(|i| self.shown(i, i)).collect()
     }
 
     /// One loop with the sign at rest, where only the water moves.
     pub fn resting_frames(self) -> Vec<Image<'static>> {
         match self {
-            Self::Reminder(1..=LEVELS, _) => {
-                (0..FRAMES).map(|i| self.draw(i, 0, OPACITY_ONLY)).collect()
-            }
+            Self::Reminder(1..=LEVELS, _) => (0..FRAMES).map(|i| self.shown(i, 0)).collect(),
             _ => Vec::new(),
         }
     }
 
     pub fn image(self) -> Image<'static> {
-        self.draw(0, 0, OPACITY_ONLY)
+        self.shown(0, 0)
+    }
+
+    /// One frame the way this system needs it.
+    fn shown(self, water_index: usize, sign_index: usize) -> Image<'static> {
+        with_margin(&self.draw(water_index, sign_index, OPACITY_ONLY), MARGIN)
     }
 
     fn draw(self, water_index: usize, sign_index: usize, opacity_only: bool) -> Image<'static> {
@@ -159,6 +165,16 @@ impl Icon {
         }
         Image::new_owned(rgba, SIZE as u32, SIZE as u32)
     }
+}
+
+fn with_margin(image: &Image<'_>, margin: usize) -> Image<'static> {
+    let size = SIZE + 2 * margin;
+    let mut rgba = vec![0; size * size * 4];
+    for (y, row) in image.rgba().chunks(SIZE * 4).enumerate() {
+        let start = ((y + margin) * size + margin) * 4;
+        rgba[start..start + row.len()].copy_from_slice(row);
+    }
+    Image::new_owned(rgba, size as u32, size as u32)
 }
 
 /// The dot of the logo at one moment. It acts out the reminder in the space above the water.
@@ -454,7 +470,7 @@ mod tests {
     #[test]
     fn corners_are_transparent_and_empty_water_is_weaker() {
         for icon in (0..=LEVELS).map(Icon::Water).chain([Icon::Paused]) {
-            let image = icon.image();
+            let image = icon.draw(0, 0, OPACITY_ONLY);
             for (x, y) in [(0, 0), (SIZE - 1, 0), (0, SIZE - 1), (SIZE - 1, SIZE - 1)] {
                 let at = (y * SIZE + x) * 4;
                 assert_eq!(&image.rgba()[at..at + 4], &[0; 4]);
@@ -465,6 +481,23 @@ mod tests {
         let center = (18 * SIZE + 16) * 4 + 3;
         assert_eq!(empty.rgba()[center], EMPTY_ALPHA as u8);
         assert!(full.rgba()[center] >= 200);
+    }
+
+    #[test]
+    fn a_margin_surrounds_the_drawing_without_changing_it() {
+        let drawing = Icon::Water(3).draw(0, 0, true);
+        assert_eq!(with_margin(&drawing, 0).rgba(), drawing.rgba());
+        let framed = with_margin(&drawing, 4);
+        assert_eq!((framed.width(), framed.height()), (40, 40));
+        for (i, pixel) in framed.rgba().chunks(4).enumerate() {
+            let (x, y) = (i % 40, i / 40);
+            if (4..36).contains(&x) && (4..36).contains(&y) {
+                let at = ((y - 4) * SIZE + x - 4) * 4;
+                assert_eq!(pixel, &drawing.rgba()[at..at + 4]);
+            } else {
+                assert_eq!(pixel, [0; 4]);
+            }
+        }
     }
 
     #[test]

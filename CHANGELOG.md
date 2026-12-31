@@ -15,9 +15,13 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 ### Fixed
 
 - On Windows, the tray icon no longer stays empty after signing in when Wavy starts before the taskbar is ready.
+- On macOS, **Settings** and **History** open from the widget every time. Before, the window could close at once and then stay closed until you restarted Wavy.
 - With a larger **Text size** in Windows, the widget grows with the text and scrolls when it runs out of room. Before, its buttons were cut off.
+- On macOS, Wavy stays out of the Dock and lives only in the menu bar.
 - In Windows contrast themes, today stands out from the other days in the month, and the water line no longer crosses the amount while it changes.
+- On macOS, the widget opens at the right end of the menu bar when a menu bar manager hides the icon, or when Wavy has just started. Before, it opened at the left edge of the screen.
 - Screen readers no longer find an outdated amount while the number is changing.
+- On macOS, the menu bar icon is about the size of the system ones.
 
 ## [0.3.0] - 2026-12-31
 

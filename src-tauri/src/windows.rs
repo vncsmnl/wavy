@@ -316,6 +316,31 @@ fn screen_of(icon: Area, screens: &[Screen]) -> Option<&Screen> {
     })
 }
 
+/// Menu bar managers for macOS hide an icon by pushing it far to the left of every monitor, and an
+/// icon that was just created starts at the bottom of the main one. The widget then opens at the
+/// right end of the main menu bar, where the icons are.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn or_menu_bar_end(icon: Area, screens: &[Screen]) -> Area {
+    let x = icon.center().0;
+    // The menu bar is always at the top. One that slid away is its own height above it.
+    let seen = |screen: &Screen| {
+        (screen.full.x..screen.full.x + screen.full.width).contains(&x)
+            && (icon.y - screen.full.y).abs() <= icon.height
+    };
+    // The main monitor holds the origin.
+    let main = screens
+        .iter()
+        .find(|screen| (screen.full.x, screen.full.y) == (0.0, 0.0));
+    match main {
+        Some(main) if !screens.iter().any(seen) => Area {
+            x: main.full.width - icon.width,
+            y: main.full.y,
+            ..icon
+        },
+        _ => icon,
+    }
+}
+
 /// Where a widget of this logical height goes. Calling it again with another height keeps the
 /// edge nearest the icon where it was.
 fn place(icon: Area, screen: &Screen, height: f64) -> Area {
@@ -402,6 +427,11 @@ fn open_widget(app: &AppHandle, reminder: Option<&str>) -> tauri::Result<bool> {
 fn build_widget(app: &AppHandle, label: &str, focus: bool) -> tauri::Result<bool> {
     let windows = app.state::<Windows>();
     let icon = app.try_state::<Tray>().and_then(|tray| icon_area(&tray));
+    #[cfg(target_os = "macos")]
+    let icon = match icon {
+        Some(icon) => Some(or_menu_bar_end(icon, &screens(app)?)),
+        None => None,
+    };
     *lock(&windows.icon) = icon;
 
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("widget.html".into()))
@@ -582,11 +612,12 @@ pub fn open_panel(app: &AppHandle, panel: Panel) -> tauri::Result<()> {
     let windows = app.state::<Windows>();
     let _opening = lock(&windows.opening);
     // The widget stays on top, so it would cover the panel.
-    destroy(app, windows.widget(Widget::close_any));
+    let widget = windows.widget(Widget::close_any);
     *lock(&windows.panel) = Some(panel);
     let title = panel_title(crate::locale(app), panel);
 
     if let Some(window) = app.get_webview_window(PANEL) {
+        destroy(app, widget);
         window.set_title(&title)?;
         window.emit_to(PANEL, "wavy://panel", panel)?;
         window.unminimize()?;
@@ -601,7 +632,11 @@ pub fn open_panel(app: &AppHandle, panel: Panel) -> tauri::Result<()> {
         .center()
         // Shown once the background is set: only the window knows the system's appearance.
         .visible(false)
-        .build()?;
+        .build();
+    // Only now: macOS identifies a window by its address. A panel created right after the widget is
+    // gone can get the same one, and the widget's late `Destroyed` event would close it.
+    destroy(app, widget);
+    let window = window?;
     // Only cosmetic, so it must never leave the panel hidden.
     if paint_panel(&window, crate::theme(app)).is_err() {
         tracing::warn!("the panel background could not be set");
@@ -807,6 +842,42 @@ mod tests {
         let icon = |size| area(2000.0, 0.0, size, size);
         assert_eq!(screen_of(icon(24.0), &screens), Some(&external));
         assert_eq!(screen_of(icon(48.0), &screens), Some(&retina));
+    }
+
+    #[test]
+    fn a_hidden_macos_icon_opens_the_widget_at_the_end_of_the_menu_bar() {
+        // Measured with the menu bar manager Ice on a 1366-point screen.
+        let main = Screen {
+            full: area(0.0, 0.0, 1366.0, 768.0),
+            work: area(0.0, 25.0, 1366.0, 670.0),
+            scale: 1.0,
+        };
+        let left = Screen {
+            full: area(-1920.0, 0.0, 1920.0, 1080.0),
+            work: area(-1920.0, 25.0, 1920.0, 1055.0),
+            scale: 1.0,
+        };
+        let hidden = or_menu_bar_end(
+            area(-4208.0, 0.0, 38.0, 24.0),
+            &[left.clone(), main.clone()],
+        );
+        assert_eq!(hidden, area(1328.0, 0.0, 38.0, 24.0));
+        assert_eq!(
+            place(hidden, &main, 150.0),
+            area(1036.0, 32.0, 330.0, 150.0)
+        );
+
+        // Where a new icon is until macOS puts it in the menu bar.
+        let new = or_menu_bar_end(area(0.0, 744.0, 38.0, 24.0), &[left.clone(), main.clone()]);
+        assert_eq!(new, hidden);
+
+        // Icons in view stay where they are, also in a menu bar that slid away.
+        for icon in [
+            area(1000.0, -24.0, 38.0, 24.0),
+            area(-300.0, 0.0, 38.0, 24.0),
+        ] {
+            assert_eq!(or_menu_bar_end(icon, &[left.clone(), main.clone()]), icon);
+        }
     }
 
     #[test]
