@@ -32,6 +32,8 @@ Also required for the MVP:
 
 Phase 4 adds: JSON round trip without loss, newer schema refused, restore interrupted at every step keeps the old data, CSV opens without running formulas, averages and streaks match hand-checked cases.
 
+Version 0.5.0 adds: weekends with their own hours or silence; one held water reminder after time away or typing, and the next at least half an interval after it; an entry on a past day updates that day, the average and the streak, and never the tone or an open reminder; a chosen pause ends on time; the check for a new version stays off when turned off and never repeats a notice.
+
 ## Evidence
 
 The network results below predate the optional update check.
@@ -78,5 +80,7 @@ Builds after 0.3.0, on Windows 11 Pro 26200 and in Windows Sandbox (Windows 11 E
 | 18 | The four contrast themes, applied with the windows open. Widget at 100%, 130% and 200% text size | Speech of NVDA and Narrator |
 | Breaks | Done and Snooze on the notification, the return after a snooze with no second Snooze, removal after 2 minutes, a notice left by an earlier run, and Quiet with no notification | |
 | Appearance | A change of the system theme with the widget and Settings open, a choice against the system, a restart, and no flash of the other colours | |
+
+No run by hand is recorded here for the released 0.4.0, for 0.4.1 or for 0.5.0.
 
 The remaining checks are in [MANUAL_TESTS.md](MANUAL_TESTS.md) and in the [issues labelled testing](https://github.com/vncsmnl/wavy/issues?q=label%3Atesting).

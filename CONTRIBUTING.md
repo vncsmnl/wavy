@@ -13,12 +13,14 @@ Useful help right now: tests on Apple Silicon, on KDE and GNOME, and a review of
 
 ## Build and check
 
-You need Rust 1.94 or newer, Node.js, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
+You need Rust 1.94 or newer, Node.js (CI uses version 24), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
 
 ```sh
 npm ci
 npm run tauri dev
 ```
+
+A development build opens the same data folder as an installed Wavy. Set `WAVY_DATA_DIR` to an empty folder first, and quit the installed app: only one Wavy runs at a time. **Open with the system** and **Erase all data** change the real autostart entry, even in development.
 
 Checks:
 
@@ -30,16 +32,18 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+CI also checks licences and advisories with `cargo deny check`.
+
 ## Release
 
-Every push to `main` runs the checks on Windows, macOS and Linux, on x64 and ARM64. To release, set the version in `Cargo.toml` and give it a section in `CHANGELOG.md`. A tag with that version runs the checks again, builds the installers and opens a draft release with that section as its notes. A person publishes it.
+Every pull request and every push to `main` runs the checks on Windows, macOS and Linux, on x64 and ARM64. To release, set the version in `Cargo.toml` and `package.json`, update both lock files, and give the version a section in `CHANGELOG.md`. A tag with that version runs the checks again, builds the installers and opens a draft release with that section as its notes. A person publishes it.
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 To build every installer without a release, run the Release workflow by hand on a branch.
 
 ## Documentation
 
-[Product](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE.md) · [Reminders](docs/NOTIFICATION_ENGINE.md) · [Science](docs/SCIENTIFIC_REFERENCES.md) · [Plan](docs/DEVELOPMENT_PLAN.md) · [Acceptance](docs/ACCEPTANCE_CRITERIA.md) · [Manual tests](docs/MANUAL_TESTS.md)
+[Install](docs/INSTALL.md) · [Product](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE.md) · [Reminders](docs/NOTIFICATION_ENGINE.md) · [Science](docs/SCIENTIFIC_REFERENCES.md) · [Plan](docs/DEVELOPMENT_PLAN.md) · [Acceptance](docs/ACCEPTANCE_CRITERIA.md) · [Manual tests](docs/MANUAL_TESTS.md) · [Coding agents](AGENTS.md)

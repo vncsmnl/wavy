@@ -4,7 +4,7 @@ Status: approved on 2026-12-30.
 
 ## Release notices
 
-After setup, a newer stable release can trigger one silent native notice per version. Wait through pauses, sleep, silent weekends and open reminders. Leave ten minutes around planned and recent water and break notifications. Retry if the system refuses delivery. Release notices never affect tone, ignored reminders or streaks.
+After setup, and while daily checks are on, a newer stable release can trigger one silent native notice per version. Its button opens the release page. Wait through pauses, sleep, silent weekends and open reminders. Leave ten minutes around planned and recent water and break notifications. Retry if the system refuses delivery. Release notices never affect tone, ignored reminders or streaks.
 
 ## When reminders happen
 
@@ -25,7 +25,7 @@ first point = wake + floor(I / 2), then every I, strictly before sleep
 | 2000 / 150, 4 h awake | 240 | 30 | Floor applied |
 
 - **After a live entry**, the next reminder is the first grid point at least `I / 2` from now. Logged at 14:03 → 16:00. Logged at 17:10 → 20:00.
-- Consecutive normal reminders are at least `I` apart. After a goal or schedule change, compare against the previous reminder and the new `I`.
+- Consecutive normal reminders are planned at least `I` apart. After one that was held because the person was away or typing, the next comes at least `I / 2` after it was really shown. After a goal or schedule change, compare against the previous reminder and the new `I`.
 - The interval never shrinks because the user is behind.
 - A sleep window crossing midnight is supported. Goals and totals still use the local calendar day.
 - Saturday and Sunday use the weekday hours, hours of their own, or no reminders. A window belongs to the day it starts on: Friday's still runs after midnight on a silent Saturday, and Sunday's own hours may end on Monday. `W`, `I` and the points come from that window's hours. If two windows overlap, the one that started last gives `I`.
@@ -71,7 +71,7 @@ Failing a gate drops the point. There is no queue.
 
 ```text
 reserved ─┬─ accepted ─┬─ logged      live entry within 10 min
-          │            ├─ snoozed     returns once, 10 min later
+          │            ├─ snoozed     returns once, after the snooze time
           │            ├─ ignored     10 min passed with neither
           │            └─ cancelled   pause, goal met, sleep, setting change
           ├─ failed    system refused it
@@ -80,8 +80,8 @@ reserved ─┬─ accepted ─┬─ logged      live entry within 10 min
 
 "Ignored" means **no entry was recorded**. It never means the person did not drink, and the interface says "no entry". Closing the notification is not used, because systems report it unreliably. Failed, unknown, missed and test reminders never count as ignored. If the computer suspends while a reminder is open, it is cancelled. Wavy also cancels an unanswered notification if the idle reading at expiry shows no input since it was sent. Partial inactivity or an unknown reading still counts as ignored. In both cases the notification stays on screen and a late press can still log water.
 
-- **Snooze** replaces the open reminder with one return. It is dropped if it would fall in sleep time. It cannot chain: the returned reminder has no snooze button. A snooze from the widget with no open reminder delays the next point by the same time.
-- **Pause** lasts 30 min, 1 h, 2 h, until a chosen local time, until the next wake time, or until resumed. A chosen time must be in the future and at most 24 h away. A time already past means tomorrow. It survives restarts.
+- **Snooze** replaces the open reminder with one return, after the snooze time in Settings: 10, 15, 20 or 30 min. It is dropped if it would fall in sleep time. It cannot chain: the returned reminder has no snooze button. A snooze from the widget with no open reminder delays the next point by the same time.
+- **Pause** lasts 30 min, 1 h, 2 h, until the next wake time, until resumed, or until a chosen local time. The chosen time, **Until…**, is the last choice in the widget and in Settings. The tray menu does not have it. A chosen time must be in the future and at most 24 h away. A time already past means tomorrow. It survives restarts.
 - **Test** ignores tone changes and history counts, and has its own 3 s limit. It is allowed at any hour because the user asked for it. Nothing else skips the gates.
 
 ## Breaks
@@ -96,7 +96,7 @@ Eye, stretching and movement reminders are optional and default to off, includin
 - `Done` closes the notice. `Snooze` schedules that kind once using the configured snooze time. The returned notice offers only `Done`. Native break notices expire after two minutes and are dismissed sooner when paused, asleep, away or switched off.
 - Two unanswered break notifications trigger a shared cooldown across all kinds. Wavy sends at most one break notification every two hours until the next local day or until the user answers an active break with Done or Snooze. Only accepted notifications that expire unanswered count. Away, pause and disabling a kind can close a break without changing the counter. Quiet breaks and water keep their normal schedules. When the cooldown ends, Wavy applies the usual priority and combining rules to deliver one break. For a Notify break, the snapshot reports the earliest time allowed by the cooldown. Input and water gates can still delay delivery. Breaks add no history rows, counters, streaks or changes to water tone.
 
-The snapshot exposes `nextBreak` and `openBreak`. The latter has an in-memory `break:<uuid>` id. Native body clicks open the widget. Windows break toasts have their own tag so Wavy can clear the banner and its Notification Center entry on dismissal. In code and stored settings, the stretching kind keeps its first name, `posture`. The messages use `break.<kind>.<soft|sharp>.<1..4>` and `break.moveEyes.<soft|sharp>.<1..4>`. The initial tone setting selects soft at levels 1–2 and sharp at levels 3–4, and the last message of each kind is excluded.
+The snapshot exposes `nextBreak` and `openBreak`. The latter has an in-memory `break:<uuid>` id. Native body clicks open the widget. Water and break toasts on Windows have separate groups, and Wavy clears the banner and the Notification Center entry of either once it is answered or no longer applies. In code and stored settings, the stretching kind keeps its first name, `posture`. The messages use `break.<kind>.<soft|sharp>.<1..4>` and `break.moveEyes.<soft|sharp>.<1..4>`. The initial tone setting selects soft at levels 1–2 and sharp at levels 3–4, and the last message of each kind is excluded.
 
 ## Tone
 
@@ -115,7 +115,7 @@ Example from 3: four ignored → 4. One entry → 3. A fifth ignored → stays 3
 3. No invented statistics. No threat of transplant, catheter or certain illness.
 4. No insults aimed at groups.
 5. Errors, health, backup and deletion use neutral text at every level.
-6. Lines that mention an earlier reminder are tagged `afterMissed` and used only when one was ignored that day.
+6. Lines that mention an earlier reminder have a key ending in `.missed` and are used only when one was ignored that day.
 7. No personal volume or health detail. Notifications can appear on a lock screen.
 8. Avoid the last three messages shown. Store the message id, never the text.
 
@@ -125,7 +125,7 @@ The product owner approved the lines `notice.2.1.missed`, `notice.3.1` and `noti
 
 The lines live in [`locales/en/messages.json`](../locales/en/messages.json) and [`locales/pt-BR/messages.json`](../locales/pt-BR/messages.json): eight per level and language. Keys ending in `.missed` need an ignored reminder that day. Each language is written on its own, with the same ids.
 
-Widget lines have at most 22 characters (24 when the goal is met), so they fit beside the buttons.
+Widget lines, for water and breaks, have at most 22 characters (24 when the goal is met), so they fit beside the buttons.
 
 ## Platform behaviour
 
