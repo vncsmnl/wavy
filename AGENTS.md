@@ -38,11 +38,15 @@ Read the document before you change its area: [architecture](docs/ARCHITECTURE.m
 ## Safety on a developer's computer
 
 - Do not start, stop or change an installed Wavy, its data or its autostart entry. A release build shares all three, and finishing its setup registers autostart. Test release builds in a virtual machine or Windows Sandbox.
-- `npm run tauri dev` does not register autostart. `vite` alone opens the screens in a browser with sample data.
+- `npm run tauri dev` does not register autostart when setup ends, but it opens the installed app's data unless `WAVY_DATA_DIR` names another folder. Always set it. The **Open with the system** switch and **Erase all data** change the real autostart entry even there.
+- If an installed Wavy is running, do not quit it and do not run `npm run tauri dev`: the launch goes to the installed app. Ask the person.
+- `npm run dev` alone opens the screens in a browser with sample data.
 - Put no personal data, local paths or logs in commits, issues or pull requests.
 
 ## Commits and reports
 
+- A change to the contract between Rust and TypeScript goes alone and first. Work in parallel only on different files.
+- An approved decision stands until the owner changes it. Bring the evidence, the impact and an alternative.
 - One change per commit: `type(scope): description`, in lowercase, under 72 characters. Add no AI attribution.
 - Commit, push, tag or publish only when asked. A person publishes each release.
-- Say what you tested, on which system, and what you did not test. Compiling is not evidence.
+- Say what you tested, on which system and version, and what you did not test. Results go in [ACCEPTANCE_CRITERIA.md](docs/ACCEPTANCE_CRITERIA.md#evidence). Compiling is not evidence.
