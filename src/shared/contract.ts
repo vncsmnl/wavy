@@ -219,8 +219,8 @@ export interface Commands {
   apply_import: [{ token: string }, Snapshot];
   erase_all: [{ confirmed: true }, Snapshot];
   open_panel: [{ panel: Panel }, null];
-  /** The widget reports its content height so the window fits it. */
-  resize_widget: [{ height: number }, null];
+  /** The widget reports its content height so the window fits it. An open form keeps it on screen. */
+  resize_widget: [{ height: number; form: boolean }, null];
   start_dragging: [Record<string, never>, null];
   close_window: [Record<string, never>, null];
   quit: [Record<string, never>, null];

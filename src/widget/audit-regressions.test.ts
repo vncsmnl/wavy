@@ -225,7 +225,7 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     );
   });
 
-  it("scrolls only when the content is taller than the tallest widget", async () => {
+  it("fits the window to the content, also when the system enlarges text", async () => {
     mockCall.mockImplementation(async (name: keyof Commands) =>
       name === "get_snapshot" ? makeSnapshot() : null,
     );
@@ -249,6 +249,15 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     height = 150;
     resized();
     expect(document.body.classList.contains("is-taller")).toBe(false);
+
+    // Text at 200% in Windows: half the CSS pixels in the same window. It is not a form.
+    vi.stubGlobal("innerWidth", 165);
+    height = 189;
+    resized();
+    expect(mockCall).toHaveBeenLastCalledWith("resize_widget", { height: 378, form: false });
+    height = 301;
+    resized();
+    expect(document.body.classList.contains("is-taller")).toBe(true);
 
     rect.mockRestore();
     vi.unstubAllGlobals();
