@@ -1,3 +1,4 @@
+import { preferences as defaultPreferences } from "../shared/fixtures";
 import { describe, expect, it, vi } from "vitest";
 import type { Preferences, Snapshot } from "../shared/contract";
 import base from "../styles/base.css?raw";
@@ -25,6 +26,9 @@ const snapshot: Snapshot = {
   ignored: 0,
   messageId: "widget.noGoal.1",
   openNoticeId: null,
+  waterDueNow: false,
+  nextBreak: null,
+  openBreak: null,
   quickMl: 250,
   snoozeMin: 10,
   onboarded: true,
@@ -33,6 +37,7 @@ const snapshot: Snapshot = {
 };
 
 let preferences: Preferences = {
+  ...defaultPreferences,
   wakeMin: 420,
   sleepMin: 1380,
   quickMl: 250,

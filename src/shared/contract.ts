@@ -11,6 +11,29 @@ export type PauseFor = "1h" | "2h" | "tomorrow" | "forever" | "off";
 export type Panel = "onboarding" | "history" | "settings";
 export type PermissionState = "granted" | "denied" | "unknown" | "unsupported";
 
+export type Alert = "off" | "quiet" | "notify";
+export type BreakKind = "eyes" | "posture" | "move";
+export type BreakResponse = "done" | "snoozed";
+
+export interface BreakSetting {
+  alert: Alert;
+  everyMin: number;
+}
+
+export type BreakPreferences = Record<BreakKind, BreakSetting>;
+
+export interface NextBreak {
+  kind: BreakKind;
+  atMs: Ms;
+}
+
+export interface OpenBreak {
+  id: string;
+  kind: BreakKind;
+  messageId: string;
+  canSnooze: boolean;
+}
+
 export interface Snapshot {
   day: Day;
   pureMl: number;
@@ -26,6 +49,9 @@ export interface Snapshot {
   /** Catalogue key of the widget line. */
   messageId: string;
   openNoticeId: string | null;
+  waterDueNow: boolean;
+  nextBreak: NextBreak | null;
+  openBreak: OpenBreak | null;
   quickMl: number;
   snoozeMin: number;
   onboarded: boolean;
@@ -76,6 +102,9 @@ export interface Preferences {
   sound: boolean;
   language: "system" | "pt-BR" | "en";
   theme: "system" | "light" | "dark";
+  breaks: BreakPreferences;
+  waterAlert: Alert;
+  breakSound: boolean;
 }
 
 export type Reason =
@@ -181,6 +210,8 @@ export interface Commands {
   pause: [{ duration: PauseFor }, Snapshot];
   request_notifications: [Record<string, never>, PermissionState];
   test_notification: [Record<string, never>, Notice];
+  test_break: [{ kind: BreakKind }, Notice];
+  answer_break: [{ id: string; response: BreakResponse }, Snapshot];
   /** Rejects with "cancelled" when the user closes the file dialog. Resolves to the entry count. */
   export_data: [{ format: "json" | "csv" }, number];
   backup_now: [Record<string, never>, null];

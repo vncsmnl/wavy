@@ -140,6 +140,15 @@ fn migrating_backs_up_first_and_a_failure_changes_nothing() {
         let dir = TempDir::new().unwrap();
         let (path, folder) = (dir.path().join("wavy.db"), dir.path().join("backups"));
         fs::copy(&source, &path).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE preferences DROP COLUMN breaks;
+             ALTER TABLE preferences DROP COLUMN water_alert;
+             ALTER TABLE preferences DROP COLUMN break_sound;
+             PRAGMA user_version = 2;",
+            )
+            .unwrap();
         let opened = storage::open(&path, &folder, migrations);
         assert_eq!(opened.is_ok(), works);
         drop(opened);
@@ -273,7 +282,7 @@ fn a_bad_file_is_refused_before_anything_changes() {
     for content in &bad {
         assert_eq!(import(&rig, content), Err(ErrorCode::InvalidBackup));
     }
-    let newer = changed("/schemaVersion", json!(3));
+    let newer = changed("/schemaVersion", json!(4));
     assert_eq!(import(&rig, &newer), Err(ErrorCode::NewerSchema));
     assert_eq!(export(&rig, "after.json"), good);
     assert!(backups(&rig).is_empty());
@@ -541,8 +550,87 @@ fn the_chosen_appearance_survives_a_round_trip() {
         Theme::Light
     );
     let saved = export(&rig, "light.json");
-    assert_eq!(saved["schemaVersion"], 2);
+    assert_eq!(saved["schemaVersion"], 3);
     let other = Rig::empty(rig.clock.now());
     assert_eq!(import(&other, &saved).unwrap().theme, Theme::Light);
     assert_eq!(other.restart().snapshot().theme, Theme::Light);
+}
+
+#[test]
+fn version_two_migrates_with_data_and_breaks_off() {
+    let rig = lived_in();
+    let source = rig.engine.backup_now().unwrap();
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("wavy.db");
+    fs::copy(source, &path).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE preferences DROP COLUMN breaks;
+         ALTER TABLE preferences DROP COLUMN water_alert;
+         ALTER TABLE preferences DROP COLUMN break_sound;
+         PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    let conn = storage::open(&path, &dir.path().join("backups"), storage::MIGRATIONS).unwrap();
+    let version: u32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 3);
+    assert_eq!(storage::entries(&conn).unwrap().len(), 2);
+    let (preferences, _) = storage::preferences(&conn).unwrap();
+    assert_eq!(preferences.breaks, wavy_core::BreakPreferences::default());
+    assert_eq!(preferences.water_alert, wavy_core::Alert::Notify);
+    assert!(!preferences.break_sound);
+}
+
+#[test]
+fn version_two_backup_restores_with_defaults_and_exports_schema_three() {
+    let rig = lived_in();
+    let mut file = export(&rig, "new.json");
+    file["schemaVersion"] = json!(2);
+    for field in ["breaks", "waterAlert", "breakSound"] {
+        file["preferences"].as_object_mut().unwrap().remove(field);
+    }
+    let other = Rig::empty(rig.clock.now());
+    import(&other, &file).unwrap();
+    let saved = export(&other, "again.json");
+    assert_eq!(saved["schemaVersion"], 3);
+    assert_eq!(saved["entries"], file["entries"]);
+    assert_eq!(
+        saved["preferences"]["breaks"],
+        json!(wavy_core::BreakPreferences::default())
+    );
+    assert_eq!(saved["preferences"]["waterAlert"], "notify");
+    assert_eq!(saved["preferences"]["breakSound"], false);
+}
+
+#[test]
+fn version_three_checks_break_fields_and_round_trips_preferences() {
+    let rig = lived_in();
+    let mut preferences = rig.engine.settings().unwrap().preferences;
+    preferences.breaks.eyes.alert = wavy_core::Alert::Quiet;
+    preferences.breaks.eyes.every_min = 45;
+    preferences.break_sound = true;
+    preferences.water_alert = wavy_core::Alert::Off;
+    rig.engine.save_preferences(preferences.clone()).unwrap();
+
+    let file = export(&rig, "breaks.json");
+    let other = Rig::empty(rig.clock.now());
+    import(&other, &file).unwrap();
+    assert_eq!(other.engine.settings().unwrap().preferences, preferences);
+    for field in ["breaks", "waterAlert", "breakSound"] {
+        let mut invalid = file.clone();
+        invalid["preferences"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert_eq!(import(&other, &invalid), Err(ErrorCode::InvalidBackup));
+    }
+    let mut invalid = file.clone();
+    invalid["preferences"]["breaks"]["eyes"]["everyMin"] = json!(21);
+    assert_eq!(import(&other, &invalid), Err(ErrorCode::InvalidBackup));
+    invalid["preferences"]["breaks"]["eyes"]["everyMin"] = json!(45);
+    invalid["preferences"]["breaks"]["eyes"]["extra"] = json!(true);
+    assert_eq!(import(&other, &invalid), Err(ErrorCode::InvalidBackup));
 }

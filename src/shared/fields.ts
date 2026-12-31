@@ -67,15 +67,24 @@ export function validateDeductions(
 
 export interface ErrorBanner {
   readonly el: HTMLParagraphElement;
-  set(text: string | null): void;
+  set(text: string | null, key?: string | null): void;
 }
 
 /** Persistent error box updated in place so incoming faults never rebuild forms. */
 export function createErrorBanner(): ErrorBanner {
   const node = el("p", { className: "panel-error-box", attrs: { hidden: true } });
+  let previousKey: string | null = null;
   return {
     el: node,
-    set(text: string | null): void {
+    set(text: string | null, key?: string | null): void {
+      const entering = Boolean(text) && key !== undefined && key !== previousKey;
+      if (entering && node.classList.contains("panel-message-enter")) {
+        node.classList.remove("panel-message-enter");
+        // Let consecutive errors restart the same CSS animation.
+        void node.offsetWidth;
+      }
+      node.classList.toggle("panel-message-enter", entering);
+      previousKey = text ? key ?? null : null;
       if (text) {
         node.textContent = text;
         node.hidden = false;
@@ -148,6 +157,10 @@ export function createUnitField(opts: UnitFieldOptions): {
   field: HTMLDivElement;
   input: HTMLInputElement;
 } {
+  let pendingPaste = false;
+  const commitPaste = (): void => {
+    if (pendingPaste) input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
   const input = el("input", {
     className: "field__input",
     attrs: {
@@ -162,8 +175,34 @@ export function createUnitField(opts: UnitFieldOptions): {
       "aria-label": opts.ariaLabel,
     },
     on: {
+      paste: (event) => {
+        const raw = event.clipboardData?.getData("text/plain");
+        if (!raw) return;
+        let cleaned = raw.trim();
+        const unit = opts.unit.trim().toLowerCase();
+        if (unit && cleaned.toLowerCase().endsWith(unit)) {
+          cleaned = cleaned.slice(0, -unit.length).trimEnd();
+        } else if (/^ml[\s/]/.test(unit) && cleaned.toLowerCase().endsWith("ml")) {
+          cleaned = cleaned.slice(0, -2).trimEnd();
+        } else {
+          return;
+        }
+        if (!/^\d+$/.test(cleaned)) return;
+        event.preventDefault();
+        if (input.value === cleaned) return;
+        input.value = cleaned;
+        pendingPaste = true;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      blur: commitPaste,
+      keydown: (event) => {
+        if (event.key === "Enter" && !event.isComposing && pendingPaste) queueMicrotask(commitPaste);
+      },
       input: opts.onInput ? () => opts.onInput!(input.value, input) : undefined,
-      change: opts.onChange ? () => opts.onChange!(input.value, input) : undefined,
+      change: () => {
+        pendingPaste = false;
+        opts.onChange?.(input.value, input);
+      },
     },
   });
   input.value = opts.value;

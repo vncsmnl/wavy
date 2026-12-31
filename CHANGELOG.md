@@ -4,6 +4,29 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Added
+
+- Reminders to rest your eyes, change position and move. All three are off until you turn them on in **Settings → Reminders**, each with its own interval.
+- Every goal, water included, can be **Off**, **Quiet** or **Notify**. Quiet shows a dot on the icon and a line in the widget, with no notification.
+- Wavy keeps notifications few. Breaks wait for a pause in your typing, time away from the computer counts as a break, and water and breaks together send at most two notifications an hour. Ignore two breaks in a row and they slow down.
+- A 20-second countdown in the widget for resting your eyes.
+- Motion in the widget and windows: a drop falls when you log water, a wave spreads from it and raises the level, and the goal gets a small celebration. It stops when your system reduces motion.
+- The widget can be dragged, and stays where you leave it.
+
+### Changed
+
+- New icon: a wave with a dot. In the tray, the wave fills as you drink and the dot appears when a reminder is waiting.
+- Backups now include the break settings. Older versions of Wavy cannot restore them.
+
+### Fixed
+
+- Tray submenus on Linux showed empty labels.
+- Snooze did nothing on a test notification.
+
+### Known limits
+
+- On KDE with Wayland, Wavy cannot tell whether you are typing or away, so breaks arrive when due.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

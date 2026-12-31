@@ -9,8 +9,8 @@ use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use wavy_core::{
-    EntryEdit, ErrorCode, Evaluation, GoalInput, History, ImportPreview, NewEntry, Notice,
-    PauseFor, Preferences, Profile, Settings, Snapshot,
+    BreakKind, BreakResponse, EntryEdit, ErrorCode, Evaluation, GoalInput, History, ImportPreview,
+    NewEntry, Notice, PauseFor, Preferences, Profile, Settings, Snapshot,
 };
 use wavy_engine::{Engine, ExportFormat, Result};
 
@@ -143,6 +143,16 @@ pub async fn request_notifications(app: AppHandle) -> Result<Permission> {
 #[tauri::command]
 pub async fn test_notification(app: AppHandle) -> Result<Notice> {
     engine(app, |engine| engine.test_notification()).await
+}
+
+#[tauri::command]
+pub async fn answer_break(app: AppHandle, id: String, response: BreakResponse) -> Result<Snapshot> {
+    engine(app, move |engine| engine.answer_break(&id, response)).await
+}
+
+#[tauri::command]
+pub async fn test_break(app: AppHandle, kind: BreakKind) -> Result<Notice> {
+    engine(app, move |engine| engine.test_break(kind)).await
 }
 
 #[tauri::command]

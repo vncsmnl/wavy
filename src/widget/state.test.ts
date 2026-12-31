@@ -17,6 +17,9 @@ function makeSnap(pureMl: number): Snapshot {
     ignored: 0,
     messageId: "widget.normal.1",
     openNoticeId: null,
+    waterDueNow: false,
+    nextBreak: null,
+    openBreak: null,
     quickMl: 250,
     snoozeMin: 10,
     onboarded: true,
@@ -42,6 +45,7 @@ function makeHarness(overrides: Partial<{
   const controller = new WidgetController(store, {
     addEntry,
     deleteEntry,
+    answerBreak: vi.fn(),
     snooze: async () => makeSnap(1000),
     pause: async () => makeSnap(1000),
     openPanel: async () => null,

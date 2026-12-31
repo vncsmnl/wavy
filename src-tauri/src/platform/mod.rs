@@ -5,5 +5,6 @@ pub mod autostart;
 mod bus;
 pub mod motion;
 pub mod notify;
+pub mod presence;
 #[cfg(target_os = "linux")]
 pub mod tray_host;

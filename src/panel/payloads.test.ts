@@ -1,3 +1,4 @@
+import { preferences as defaultPreferences } from "../shared/fixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Commands,
@@ -51,6 +52,9 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     ignored: 0,
     messageId: "widget.noGoal.1",
     openNoticeId: null,
+    waterDueNow: false,
+    nextBreak: null,
+    openBreak: null,
     quickMl: 250,
     snoozeMin: 10,
     onboarded: false,
@@ -73,6 +77,7 @@ function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
       professionalMl: null,
     },
     preferences: {
+      ...defaultPreferences,
       wakeMin: 7 * 60,
       sleepMin: 23 * 60,
       quickMl: 250,
@@ -255,7 +260,7 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
       expectNotifCall: false,
     },
     {
-      name: "denied notification permission at finish shows one-time notice then Done closes",
+      name: "denied notification permission at finish shows the notice before the optional breaks step",
       setup: (app) => {
         clickButton(app, "None of these");
         const age = app.querySelector("#onb-age") as HTMLInputElement;
@@ -302,12 +307,24 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     await flush();
 
     if (tc.expectedGoal.method === "off") {
-      clickButton(app, "Get started");
+      clickButton(app, "Continue");
     } else if (tc.expectedGoal.method === "manual") {
       clickButton(app, "Use goal");
     } else {
       clickButton(app, "Use 2,000 ml");
     }
+    await flush();
+
+    if (tc.expectDeniedNotice) {
+      expect(app.textContent).toContain("Notifications are off");
+      expect(mockCall.mock.calls.filter((c) => c[0] === "close_window")).toHaveLength(0);
+      clickButton(app, "Continue");
+      await flush();
+    }
+    expect(app.textContent).toContain("Want a nudge for anything else?");
+    expect([...app.querySelectorAll('[role="switch"]')].map((node) => node.getAttribute("aria-checked")))
+      .toEqual(["false", "false", "false"]);
+    clickButton(app, "Get started");
     await flush();
 
     const saveCall = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
@@ -318,13 +335,57 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     const notifCalls = mockCall.mock.calls.filter((c) => c[0] === "request_notifications");
     expect(notifCalls.length).toBe(tc.expectNotifCall ? 1 : 0);
 
-    if (tc.expectDeniedNotice) {
-      expect(app.textContent).toContain("Notifications are off");
-      expect(mockCall.mock.calls.filter((c) => c[0] === "close_window")).toHaveLength(0);
-      clickButton(app, "Done");
-      await flush();
-    }
     expect(mockCall.mock.calls.filter((c) => c[0] === "close_window")).toHaveLength(1);
+  });
+
+  it("keeps every preference field and the stored interval when enabling a break", async () => {
+    const settings = makeSettings();
+    settings.preferences.breaks = {
+      ...settings.preferences.breaks,
+      eyes: { alert: "off", everyMin: 90 },
+    };
+    mockCall.mockImplementation(async (name: keyof Commands) => {
+      if (name === "get_settings") return settings;
+      if (name === "save_preferences") return makeSnapshot();
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="nav-reminders"]')!.click();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="reminders-eyes-quiet"]')!.click();
+    await flush();
+    expect(mockCall).toHaveBeenCalledWith("save_preferences", {
+      preferences: {
+        ...settings.preferences,
+        breaks: { ...settings.preferences.breaks, eyes: { alert: "quiet", everyMin: 90 } },
+      },
+    });
+  });
+
+  it("reports a refused break test without changing preferences", async () => {
+    const settings = makeSettings();
+    settings.preferences.breaks = {
+      ...settings.preferences.breaks,
+      eyes: { alert: "quiet", everyMin: 30 },
+    };
+    mockCall.mockImplementation(async (name: keyof Commands) => {
+      if (name === "get_settings") return settings;
+      if (name === "test_break") return { status: "failed" };
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="nav-reminders"]')!.click();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="try-eyes"]')!.click();
+    await flush();
+    expect(mockCall).toHaveBeenCalledWith("test_break", { kind: "eyes" });
+    expect(app.querySelector(".panel-error-box")?.textContent).toBeTruthy();
+    expect(app.querySelector(".status-toast")).toBeNull();
+    expect(mockCall.mock.calls.some(([name]) => name === "save_preferences")).toBe(false);
   });
 
   it("changes active profile to unsure, sends goal off, keeps professional note, and cancels reminders in store", async () => {

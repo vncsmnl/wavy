@@ -26,7 +26,7 @@ One Rust process, no server, no permanent window.
 | `src-tauri` | Commands, tray, windows, notifications, autostart, system language | Contain rules or SQL |
 | `src/` (TypeScript) | Render snapshots and send intents | Compute goals, totals or schedules |
 
-Dependencies point one way: `src-tauri` → `engine` → `core`. `Clock` and `Notifier` are the only traits, because tests need fakes for them. An engine operation is: lock, load, call `core`, commit, unlock, publish. The lock is never held while a dialog or notification is shown.
+Dependencies point one way: `src-tauri` → `engine` → `core`. `Clock`, `Presence` and `Notifier` let the tests replace the system clock, sample input activity and capture notifications. An engine operation is: lock, load, call `core`, commit, unlock, publish. Input activity is sampled before the scheduler takes the lock. The lock is never held while a dialog or notification is shown.
 
 ```text
 locales/<en|pt-BR>/                      messages (reminders, widget), system (menu, notification), ui
@@ -89,7 +89,9 @@ The TypeScript types are written by hand. A Rust test generates `src/shared/fixt
 | `notify-rust` | 4.19 | Notifications on macOS and Linux, behind `Notifier` |
 | `mac-usernotifications` | 0.3.1 | Removes an answered notification on macOS. Already under `notify-rust` |
 | `tauri-winrt-notification`, `windows` | 0.8.1, 0.62 | Notifications on Windows, and whether they are turned off |
-| `zbus`, `tokio` | 6, 1 | Linux: finds a tray and limits every wait for a desktop service |
+| `system-idle-time` | 1.0.4 | Measures keyboard and mouse idle time on Windows |
+| `objc2-core-graphics` | 0.3.2 | Measures keyboard and mouse idle time on macOS |
+| `zbus`, `tokio` | 6, 1 | Linux tray discovery, input idle time, and desktop service timeouts |
 | `rusqlite`, `rusqlite_migration` | 0.43, 2.9 | Storage. 0.44 does not match the migration crate |
 | `jiff` | 1.x | Time and zones. Chrono is [no longer maintained](https://rustsec.org/advisories/RUSTSEC-2026-0543) |
 | `sys-locale` | 0.3.2 | System language |

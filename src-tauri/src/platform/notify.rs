@@ -4,11 +4,11 @@ use std::sync::Arc;
 #[cfg(not(windows))]
 use std::time::Duration;
 
+#[cfg(any(windows, target_os = "linux"))]
+use std::{collections::HashMap, sync::Mutex};
+
 #[cfg(target_os = "linux")]
-use std::{
-    collections::HashMap,
-    sync::{Mutex, PoisonError},
-};
+use std::sync::PoisonError;
 
 #[cfg(target_os = "macos")]
 use mac_usernotifications::AuthorizationStatus;
@@ -29,6 +29,7 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(60 * 60);
 pub enum Answer {
     /// The volume printed on the button.
     Log(u32),
+    Done,
     Snooze,
     Open,
 }
@@ -48,8 +49,8 @@ pub enum Permission {
 pub struct Message {
     pub id: String,
     pub body: String,
-    pub log_label: String,
-    pub log_ml: u32,
+    pub main_label: String,
+    pub main_action: wavy_engine::ReminderAction,
     /// `None` when this reminder may not be snoozed again.
     pub snooze_label: Option<String>,
     pub sound: bool,
@@ -68,26 +69,34 @@ pub struct Notifications {
     /// `dismiss` removes one: a server may keep a notification on screen after a button press.
     #[cfg(target_os = "linux")]
     shown: Mutex<HashMap<String, u32>>,
+    #[cfg(windows)]
+    break_toasts: Mutex<HashMap<String, windows::UI::Notifications::ToastNotification>>,
 }
 
 impl Notifications {
     pub fn new(app_id: String, on_answer: OnAnswer) -> Self {
-        Self {
+        let notifications = Self {
             app_id,
             on_answer,
             #[cfg(target_os = "linux")]
             shown: Mutex::default(),
-        }
+            #[cfg(windows)]
+            break_toasts: Mutex::default(),
+        };
+        #[cfg(windows)]
+        notifications.clear_breaks();
+        notifications
     }
 }
 
 /// The action and the label of each button.
 fn buttons(message: &Message) -> Vec<(String, &str)> {
     // The volume travels with the button, because the quick volume may change before the press.
-    let mut buttons = vec![(
-        format!("{LOG}{}", message.log_ml),
-        message.log_label.as_str(),
-    )];
+    let action = match message.main_action {
+        wavy_engine::ReminderAction::Log(ml) => format!("{LOG}{ml}"),
+        wavy_engine::ReminderAction::Done => "done".to_owned(),
+    };
+    let mut buttons = vec![(action, message.main_label.as_str())];
     if let Some(label) = &message.snooze_label {
         buttons.push((SNOOZE.to_owned(), label));
     }
@@ -98,6 +107,7 @@ fn buttons(message: &Message) -> Vec<(String, &str)> {
 fn answer(action: Option<&str>) -> Option<Answer> {
     match action {
         None => Some(Answer::Open),
+        Some("done") => Some(Answer::Done),
         Some(SNOOZE) => Some(Answer::Snooze),
         Some(action) => {
             let ml = action.strip_prefix(LOG)?.parse().ok()?;
@@ -124,9 +134,18 @@ fn add_buttons(notification: &mut Notification, message: &Message) {
 
 #[cfg(windows)]
 mod toast {
+    use std::fmt::Write;
+    use std::sync::PoisonError;
     use tauri_winrt_notification::{Duration, Sound, Toast};
-    use windows::UI::Notifications::{NotificationSetting, ToastNotificationManager};
-    use windows::core::HSTRING;
+
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::Foundation::TypedEventHandler;
+    use windows::UI::Notifications::{
+        NotificationSetting, ToastActivatedEventArgs, ToastNotification, ToastNotificationManager,
+    };
+    use windows::core::{HSTRING, IInspectable, Interface, h};
+
+    const BREAK_GROUP: &HSTRING = h!("wavybreak");
 
     use super::{Message, Notifications, Permission, Refused, answer, buttons};
 
@@ -136,6 +155,9 @@ mod toast {
             // Windows accepts a toast from a blocked app and then drops it without an error.
             if self.permission() == Permission::Denied {
                 return Err(Refused);
+            }
+            if let Some(tag) = break_tag(&message.id) {
+                return self.show_break(message, &tag).map_err(|_| Refused);
             }
             let id = message.id.clone();
             let on_answer = self.on_answer.clone();
@@ -157,9 +179,57 @@ mod toast {
             toast.show().map_err(|_| Refused)
         }
 
-        /// The crate gives its toasts no tag, so Windows cannot find one to remove. It leaves the
-        /// screen after 25 s by itself.
-        pub fn dismiss(&self, _id: &str) {}
+        fn show_break(&self, message: &Message, tag: &HSTRING) -> windows::core::Result<()> {
+            let xml = XmlDocument::new()?;
+            xml.LoadXml(&HSTRING::from(break_xml(message)))?;
+            let toast = ToastNotification::CreateToastNotification(&xml)?;
+            toast.SetTag(tag)?;
+            toast.SetGroup(BREAK_GROUP)?;
+            let id = message.id.clone();
+            let callback = self.on_answer.clone();
+            toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
+                move |_, args| {
+                    let action = args
+                        .as_ref()
+                        .and_then(|args| args.cast::<ToastActivatedEventArgs>().ok())
+                        .and_then(|args| args.Arguments().ok())
+                        .filter(|args| !args.is_empty())
+                        .map(|args| args.to_string());
+                    if let Some(answer) = answer(action.as_deref()) {
+                        callback(&id, answer);
+                    }
+                    Ok(())
+                },
+            ))?;
+            let app_id = HSTRING::from(self.toast_id());
+            let notifier = ToastNotificationManager::CreateToastNotifierWithId(&app_id)?;
+            notifier.Show(&toast)?;
+            self.break_toasts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(message.id.clone(), toast);
+            Ok(())
+        }
+
+        pub fn dismiss(&self, id: &str) {
+            let Some(tag) = break_tag(id) else {
+                return;
+            };
+            let app_id = HSTRING::from(self.toast_id());
+            let toast = self
+                .break_toasts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(id);
+            if let Some(toast) = toast
+                && let Ok(notifier) = ToastNotificationManager::CreateToastNotifierWithId(&app_id)
+            {
+                let _ = notifier.Hide(&toast);
+            }
+            if let Ok(history) = ToastNotificationManager::History() {
+                let _ = history.RemoveGroupedTagWithId(&tag, BREAK_GROUP, &app_id);
+            }
+        }
 
         pub fn permission(&self) -> Permission {
             let id = HSTRING::from(self.toast_id());
@@ -180,6 +250,14 @@ mod toast {
 
         /// Only an installed app has a Start menu shortcut with Wavy's id, and Windows silently
         /// drops toasts from unknown ones. Development builds borrow the id of PowerShell.
+        /// Buttons of a break left by an earlier run would answer nothing.
+        pub fn clear_breaks(&self) {
+            let app_id = HSTRING::from(self.toast_id());
+            if let Ok(history) = ToastNotificationManager::History() {
+                let _ = history.RemoveGroupWithId(BREAK_GROUP, &app_id);
+            }
+        }
+
         fn toast_id(&self) -> &str {
             if cfg!(debug_assertions) {
                 Toast::POWERSHELL_APP_ID
@@ -187,6 +265,46 @@ mod toast {
                 &self.app_id
             }
         }
+    }
+
+    fn break_tag(id: &str) -> Option<HSTRING> {
+        let tag: String = id
+            .strip_prefix("break:")?
+            .chars()
+            .filter(|character| character.is_ascii_alphanumeric())
+            .take(16)
+            .collect();
+        Some(HSTRING::from(tag))
+    }
+
+    fn xml_escape(value: &str) -> String {
+        value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+
+    fn break_xml(message: &Message) -> String {
+        let mut xml = format!(
+            r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>Wavy</text><text>{}</text></binding></visual><actions>"#,
+            xml_escape(&message.body),
+        );
+        for (action, label) in buttons(message) {
+            write!(
+                xml,
+                r#"<action content="{}" arguments="{}"/>"#,
+                xml_escape(label),
+                xml_escape(&action)
+            )
+            .expect("writing XML to a string");
+        }
+        xml.push_str(if message.sound {
+            "</actions></toast>"
+        } else {
+            r#"</actions><audio silent="true"/></toast>"#
+        });
+        xml
     }
 }
 
@@ -364,6 +482,7 @@ mod tests {
     #[test]
     fn only_a_deliberate_action_counts_as_an_answer() {
         assert_eq!(answer(Some("log:250")), Some(Answer::Log(250)));
+        assert_eq!(answer(Some("done")), Some(Answer::Done));
         assert_eq!(answer(Some("snooze")), Some(Answer::Snooze));
         assert_eq!(answer(None), Some(Answer::Open));
         for other in ["log", "log:", "log:a lot", "something else"] {
@@ -385,8 +504,8 @@ mod tests {
         let mut message = Message {
             id: "n".into(),
             body: "text".into(),
-            log_label: "Log 350".into(),
-            log_ml: 350,
+            main_label: "Log 350".into(),
+            main_action: wavy_engine::ReminderAction::Log(350),
             snooze_label: Some("Snooze".into()),
             sound: false,
         };

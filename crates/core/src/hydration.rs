@@ -180,6 +180,9 @@ pub fn validate_preferences(preferences: &Preferences) -> Result<(), ErrorCode> 
     {
         return Err(ErrorCode::InvalidInput);
     }
+    if !preferences.breaks.valid() {
+        return Err(ErrorCode::InvalidInput);
+    }
     validate_volume(preferences.quick_ml)
 }
 

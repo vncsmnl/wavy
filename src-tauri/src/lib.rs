@@ -65,6 +65,8 @@ pub fn run() {
             commands::pause,
             commands::request_notifications,
             commands::test_notification,
+            commands::answer_break,
+            commands::test_break,
             commands::export_data,
             commands::backup_now,
             commands::preview_import,
@@ -123,13 +125,14 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     let locale = resolve_locale(Language::System, &system_languages);
     let reminders = Arc::new(Reminders::new(app));
     let handle = app.clone();
-    let opened = Engine::open(
+    let opened = Engine::open_with_presence(
         Config {
             data_dir: folder,
             system_languages,
         },
         Arc::new(SystemClock),
         reminders.clone(),
+        Arc::new(platform::presence::idle),
         Arc::new(move |snapshot| publish(&handle, snapshot)),
     )
     .and_then(|engine| Ok((engine.snapshot()?, Arc::new(engine))));
@@ -341,6 +344,9 @@ fn test_snapshot() -> Snapshot {
         ignored: 0,
         message_id: String::new(),
         open_notice_id: None,
+        water_due_now: false,
+        next_break: None,
+        open_break: None,
         quick_ml: 250,
         snooze_min: 10,
         onboarded: true,

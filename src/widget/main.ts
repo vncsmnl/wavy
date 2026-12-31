@@ -18,6 +18,7 @@ async function boot(): Promise<void> {
   const controller = new WidgetController(store, {
     addEntry: (entry) => call("add_entry", { entry }),
     deleteEntry: (id) => call("delete_entry", { id }),
+    answerBreak: (id, response) => call("answer_break", { id, response }),
     snooze: (noticeId) => call("snooze", { noticeId }),
     pause: (duration) => call("pause", { duration }),
     openPanel: (panel) => call("open_panel", { panel }),

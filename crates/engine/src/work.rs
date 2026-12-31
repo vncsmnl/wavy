@@ -10,7 +10,7 @@ use wavy_core::hydration::{self, MAX_ML_PER_HOUR};
 use wavy_core::schedule::{self, ANSWER_MIN, LATE_SECS};
 use wavy_core::tone::{self, Tone};
 use wavy_core::{
-    DayStats, ErrorCode, Goal, GoalInput, Hold, Kind, Locale, Mode, Ms, Notice, NoticeKind,
+    Alert, DayStats, ErrorCode, Goal, GoalInput, Hold, Kind, Locale, Mode, Ms, Notice, NoticeKind,
     NoticeResponse, NoticeStatus, Paused, Preferences, Profile, Snapshot, i18n, statistics,
 };
 
@@ -25,7 +25,7 @@ const GAP_MS: Ms = 90_000;
 const DRIFT_MS: Ms = 1_000;
 /// Threads wake a little late. Without this, a reminder shown 5 ms late would still count
 /// against the one planned exactly an hour after it.
-const JITTER_MS: Ms = 2_000;
+pub(crate) const JITTER_MS: Ms = 2_000;
 const MAX_WAIT_MS: Ms = 30_000;
 
 pub struct Work<'a> {
@@ -33,9 +33,10 @@ pub struct Work<'a> {
     pub now: ZonedDateTime,
     pub now_ms: Ms,
     pub schedule: Schedule,
+    pub breaks: crate::breaks::Breaks,
     stored: Schedule,
     languages: &'a [String],
-    dismissed: Vec<String>,
+    pub(crate) dismissed: Vec<String>,
 }
 
 impl<'a> Work<'a> {
@@ -47,6 +48,7 @@ impl<'a> Work<'a> {
             now,
             schedule,
             stored: schedule,
+            breaks: crate::breaks::Breaks::default(),
             languages,
             dismissed: Vec::new(),
         })
@@ -82,7 +84,7 @@ impl<'a> Work<'a> {
 
     /// Goal id and volume, when reminders may be sent for it. The goal is checked again because the
     /// waking hours may have changed since it was saved, before the day it starts.
-    fn reminder_goal(&self) -> Result<Option<(String, u32)>> {
+    pub(crate) fn reminder_goal(&self) -> Result<Option<(String, u32)>> {
         let profile = self.profile()?;
         if !hydration::may_remind(&profile) {
             return Ok(None);
@@ -123,6 +125,12 @@ impl<'a> Work<'a> {
     pub fn catch_up(&mut self, seen: Option<&(Ms, TimeZone)>) -> Result<()> {
         let moved_back = seen.is_some_and(|(at, _)| self.now_ms < at - DRIFT_MS);
         let gap = moved_back || seen.is_some_and(|(at, _)| self.now_ms - at > GAP_MS);
+        if moved_back {
+            self.breaks.rewind(self.now_ms);
+        }
+        if gap {
+            self.breaks.interrupt(&mut self.dismissed);
+        }
         let new_day = self.schedule.day != self.today();
         let preferences = self.preferences()?;
 
@@ -130,6 +138,7 @@ impl<'a> Work<'a> {
             self.settle(&open, gap || new_day, &preferences)?;
         }
         if new_day {
+            self.breaks.new_day();
             self.set_tone(Tone::start_of_day(preferences.initial_level));
             self.schedule.day = self.today();
         }
@@ -202,9 +211,12 @@ impl<'a> Work<'a> {
     pub fn wait(&self) -> Result<Duration> {
         let deadline = storage::open_notice(self.conn)?.and_then(|open| open.deadline_ms);
         let next = [
-            self.schedule.due_ms,
+            self.water_due_time()?,
             deadline.map(|at| at + 1),
             self.flags()?.paused_until_ms,
+            self.breaks.deadline(),
+            self.breaks.next_wake(self.now_ms),
+            self.breaks.input_wait.then_some(self.now_ms + 2_000),
         ]
         .into_iter()
         .flatten()
@@ -323,14 +335,38 @@ impl<'a> Work<'a> {
         Ok(())
     }
 
-    /// Reserves the reminder that is due, if every gate passes. One that is late or refused is
-    /// dropped. Either way the next one is planned in the same transaction, so none can repeat.
-    pub fn take_due(&mut self) -> Result<Option<Reminder>> {
-        let Some(due) = self.schedule.due_ms.filter(|&due| due <= self.now_ms) else {
+    /// Keeps a newly introduced water point outside a break's cooldown.
+    fn water_due_time(&self) -> Result<Option<Ms>> {
+        let Some(due) = self.schedule.due_ms else {
             return Ok(None);
         };
+        if self.preferences()?.water_alert != Alert::Notify {
+            return Ok(Some(due));
+        }
+        Ok(Some(due.max(
+            self.breaks.protected_until(self.now_ms).unwrap_or(due),
+        )))
+    }
+
+    /// Reserves due water and plans the next point in the same transaction.
+    pub fn take_due(&mut self) -> Result<Option<Reminder>> {
+        let Some(effective) = self.water_due_time()?.filter(|&due| due <= self.now_ms) else {
+            return Ok(None);
+        };
+        let Some(due) = self.schedule.due_ms else {
+            return Ok(None);
+        };
+        let alert = self.preferences()?.water_alert;
+        if alert != Alert::Notify {
+            self.breaks.water_due = alert == Alert::Quiet
+                && !self.is_late(due)
+                && self.reminder_goal()?.is_some()
+                && self.hold()?.is_none();
+            self.plan()?;
+            return Ok(None);
+        }
         let reminder = match self.reminder_goal()? {
-            Some((goal_id, _)) if !self.is_late(due) && self.may_send()? => {
+            Some((goal_id, _)) if !self.is_late(effective) && self.may_send()? => {
                 self.reserve_due(due, goal_id)?
             }
             _ => None,
@@ -389,6 +425,7 @@ impl<'a> Work<'a> {
             notice_id: row.notice.id,
             locale: self.locale(&preferences),
             message_id: row.notice.message_id,
+            action: crate::ReminderAction::Log(preferences.quick_ml),
             quick_ml: preferences.quick_ml,
             snooze_min: preferences.snooze_min,
             can_snooze: row.notice.kind != NoticeKind::Snooze,
@@ -431,7 +468,7 @@ impl<'a> Work<'a> {
     // ------------------------------------------------------------ views
 
     /// Why no reminder would be sent now, in the order of the gates.
-    fn hold(&self) -> Result<Option<Hold>> {
+    pub(crate) fn hold(&self) -> Result<Option<Hold>> {
         let (preferences, flags) = storage::preferences(self.conn)?;
         Ok(if self.goal_met()? {
             Some(Hold::GoalMet)
@@ -448,7 +485,7 @@ impl<'a> Work<'a> {
         })
     }
 
-    fn locale(&self, preferences: &Preferences) -> Locale {
+    pub(crate) fn locale(&self, preferences: &Preferences) -> Locale {
         i18n::resolve_locale(preferences.language, self.languages)
     }
 
@@ -489,7 +526,7 @@ impl<'a> Work<'a> {
             } else {
                 None
             },
-            next_ms: self.schedule.due_ms,
+            next_ms: self.water_due_time()?,
             paused: paused.then_some(Paused {
                 until_ms: flags.paused_until_ms,
             }),
@@ -497,6 +534,9 @@ impl<'a> Work<'a> {
             ignored: self.schedule.ignored,
             message_id: String::new(),
             open_notice_id: storage::open_notice(self.conn)?.map(|open| open.notice.id),
+            water_due_now: self.breaks.water_due,
+            next_break: self.breaks.next(self.now_ms),
+            open_break: self.breaks.open(),
             quick_ml: preferences.quick_ml,
             snooze_min: preferences.snooze_min,
             onboarded: flags.onboarded,

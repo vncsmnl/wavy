@@ -16,14 +16,25 @@ impl Engine {
     pub fn tick(&self) -> Result<Duration> {
         // Reserved and committed before showing: a crash in between loses one reminder and never
         // repeats one.
-        let ((due, wait), _) =
-            self.run(Caller::Tick, |work| Ok((work.take_due()?, work.wait()?)))?;
+        let idle = self.presence.idle();
+        let ((due, wait), _) = self.run_sampled(Caller::Tick, Some(idle), |work| {
+            let due = match work.take_due()? {
+                Some(water) => Some(water),
+                None => work.take_break()?,
+            };
+            Ok((due, work.wait()?))
+        })?;
         let Some(reminder) = due else {
             return Ok(wait);
         };
         let status = self.show(&reminder)?;
         let (wait, _) = self.run(Caller::Tick, |work| {
-            work.record_shown(&reminder.notice_id, status)?;
+            match reminder.action {
+                crate::ReminderAction::Done => work.record_break_shown(&reminder.notice_id, status),
+                crate::ReminderAction::Log(_) => {
+                    work.record_shown(&reminder.notice_id, status)?;
+                }
+            }
             work.wait()
         })?;
         Ok(wait)

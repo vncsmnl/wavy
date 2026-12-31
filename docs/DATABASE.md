@@ -63,13 +63,14 @@ Numbered SQL files, embedded, forward only, each in one transaction. Wavy backs 
 - **JSON:** complete, readable, versioned.
 
 ```json
-{"format":"wavy","schemaVersion":2,"exportedAt":"2026-12-30T12:00:00Z",
+{"format":"wavy","schemaVersion":3,"exportedAt":"2026-12-30T12:00:00Z",
  "profile":null,"preferences":null,"goals":[],"entries":[],"notices":[]}
 ```
 
 - **CSV:** entries only. `id,day,occurred_at,zone,kind,label,ml`, UTF-8, ISO 8601, cells that start with `=`, `+`, `-` or `@` escaped.
 - **Import** replaces, it does not merge. Validate size, version, ranges and references first, show a count, confirm, back up the current data, then write in one transaction. Reminders come back paused. A failure leaves the old data untouched.
 - Older schema versions are upgraded in memory with tests. Newer ones are refused.
+- Schema 3 adds break settings, a separate break sound setting and the water alert mode. They are required when preferences are present. Schema 1 and 2 restore with all breaks off, break sound off and water notifications on. Migration 003 adds these settings to the preferences row. Break clocks, notices and backoff are kept in memory.
 - Schema 2 added `theme` to the preferences, and requires it when they are present. A schema 1 file imports with `system`.
 
 ## Deleting everything

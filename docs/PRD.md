@@ -2,7 +2,7 @@
 
 Status: approved on 2026-12-30.
 
-Wavy is a small tray app that reminds you to drink water, with attitude. It runs on Windows, macOS and Linux, works offline, and keeps everything on your computer. It is open source under the MIT license.
+Wavy is a small tray app that reminds you to drink water, with attitude. It can also remind you to rest your eyes, change position and move, when you ask for it. It runs on Windows, macOS and Linux, works offline, and keeps everything on your computer. It is open source under the MIT license.
 
 ## Goals
 
@@ -26,7 +26,8 @@ The design file is [`design/wavy-nivel.figcraft`](design/wavy-nivel.figcraft). R
 | Widget | 330 × 150 tile that fills with water. Shows amount, goal, next reminder, one short line and one main action | Left click on the tray icon (Windows, macOS); "Open Wavy" in the menu; second launch |
 | Expanded widget | Same tile plus other volumes, custom volume, other drink, snooze, pause, history, settings | "More" button |
 | Tray menu | Native menu with the same actions in text | Right click; on Linux, the click the desktop provides |
-| Reminder | Native notification with "Log 250 ml" and "Snooze 10 min" where the system supports buttons | Scheduler, or "Test reminder" |
+| Water reminder | Native notification with "Log 250 ml" and "Snooze 10 min" where the system supports buttons | Scheduler, or "Test reminder" |
+| Break reminder | Native notification with "Done" and "Snooze", or only a dot on the tray icon and a line in the widget | Scheduler, or "Try it" in Settings |
 | Panel window | Onboarding, History or Settings. One window, created on demand and destroyed on close | Widget or menu |
 
 The widget looks the same on every system: compact, one accent of water. It is light or dark as the system is, and Settings can fix either one. Notifications and the right-click menu stay native. macOS uses the system font. Windows and Linux ship Inter (OFL), because SF Pro cannot be redistributed.
@@ -53,6 +54,7 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | Asleep | Wake time | More | Logging still works |
 | No goal | Empty | Set goal | Amount only, no reminders |
 | Passive (health) | Empty | + quick volume | Amount only: no fill, percent, streak or reminders |
+| Break waiting | Unchanged | Done, or a 20 s countdown for the eyes | Snooze stays beside it. A water notification waiting for an answer comes first |
 | Save failed | "Not saved" | Retry | Neutral text. The amount on screen never includes the unsaved entry |
 
 ## Functional requirements
@@ -75,12 +77,15 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | F14 | Week, month, streak and reminder history | 4 |
 | F15 | CSV and JSON export, JSON import, local backup, delete everything | 4 |
 | F16 | Installers for three systems | 5 |
+| F17 | Break reminders for eyes, position and movement. Each is off by default and has its own interval | 6 |
+| F18 | Every goal, water included, can be off, quiet or notify | 6 |
+| F19 | Few interruptions: wait for a pause in typing, count time away as a break, combine breaks, send at most two notifications an hour, and slow down when breaks are ignored | 6 |
 
 A basic "delete everything" ships with Phase 1, because the app stores personal data from its first build.
 
 ## Defaults
 
-Wake 07:00, sleep 23:00, every day. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
+Wake 07:00, sleep 23:00, every day. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Break reminders: off, with 30 min for eyes, 45 min for position and 60 min for movement once turned on, and no sound. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
 
 Snooze choices are 10, 15, 20 and 30 min. The 10-minute floor matches the cooldown.
 

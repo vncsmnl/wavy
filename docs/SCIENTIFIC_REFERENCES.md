@@ -95,3 +95,87 @@ Peer review and expert panels examined the cited studies and reference values. *
 The README and Settings must say: "Wavy gives a general estimate based on published references. It was not reviewed by a health professional and does not replace one." A review is welcome as an open source contribution.
 
 Text used when a rule acts: "Check your entries and follow your own guidance. Don't try to catch up."
+
+## Breaks for eyes, position and movement
+
+Sources read on 2026-12-30. These reminders are optional comfort prompts. Statements are marked as above.
+
+**Every number in this section is a design choice (product rule). No study supports an ideal interval.** The World Health Organization says so for sitting, and a controlled trial (S1) found no effect of 20-second breaks.
+
+### Defaults
+
+| Reminder | Default | State |
+|---|---:|---|
+| Eyes | 30 min | Off until chosen |
+| Position | 45 min | Off until chosen |
+| Movement | 60 min | Off until chosen |
+
+The allowed intervals are 20, 30, 45, 60, 90 and 120 minutes. **Product rule.** The defaults are longer than some schedules that were studied, to keep prompts few. They must not be presented as doses that produce the results of any study below.
+
+### Quiet rules
+
+All are **product rules** with no clinical validation.
+
+| Rule | Value |
+|---|---|
+| Time between any two notifications | At least 10 min |
+| Notifications per hour, water included | At most 2 |
+| Delivery | Waits for a gap in typing, for at most 5 min |
+| Two unanswered reminders in a row | At least 2 hours between breaks until one is answered or the day ends |
+| Time away from the computer | Counts as a break |
+| Movement stands in for eyes | Only when its text also says to look far away |
+
+No source here establishes a minimum spacing, an hourly limit, the two-hour rule or what time away is worth. Substituting one break for another was not tested by any of them. S11 gives limited support: in data-entry workers, extra breaks lowered both discomfort and eyestrain.
+
+**Fact.** Waiting for a transition in a task has some support. In S9, 16 people working on programming or diagrams were less frustrated overall when notifications waited for a breakpoint than when they arrived at once (mean wait 89 seconds). The benefit depended on the kind of breakpoint. Against immediate delivery, only medium breakpoints were reported as significantly better, and only for diagrams (2.6 against 4.5 on a 7-point scale). Fine breakpoints, the smallest ones, scored 5.5, numerically worse than immediate delivery. Users wanted notifications unrelated to their task only at coarse breakpoints, between larger activities. Break reminders are of that kind.
+
+**Assumption.** A short pause in typing is our rough stand-in for a transition, and it may resemble a fine breakpoint more than a coarse one. S9 detected breakpoints from application events, not typing gaps. It supports waiting for a real transition between tasks. **It does not show that a short typing pause helps.**
+
+**Fact.** Interruptions have a cost: in S10 they raised reported stress and frustration. Prompts may also lose effect: in S12, activity suggestions worked less over 6 weeks.
+
+### What the evidence says
+
+**Eyes.** **Fact.** In S1, 20-second breaks every 5, 10 or 20 minutes did not change symptoms, reading speed or accuracy during a 40-minute task. In S2, two weeks of 20-20-20 reminders went with fewer symptoms, but there was no control group and computer time also fell. In S3, breaks every 10 minutes or at will lowered some symptoms; no benefit is reported for the single break at 20 minutes. The evidence is mixed and short term.
+
+**Position.** **Fact.** S4 found no consensus that particular spinal postures cause low back pain. In S5, high-risk office workers prompted to take breaks, or moved by an inflating seat pad, had less new neck and back pain over 6 months. The pad shifted them automatically, 20 to 60 times an hour, so this does not show that a posture reminder works. For extra breaks and discomfort, S6 rates the evidence very low certainty. There is no support here for one correct posture or for a posture interval.
+
+**Movement.** **Fact.** WHO (S7) recommends limiting sedentary time and states: "There is insufficient evidence to make recommendations on the frequency and/or duration of breaks in sedentary behaviour." In a trial of 11 adults (S8a), only 5 minutes of light walking every 30 minutes lowered glucose over one day. All four schedules tested, including 1 minute every 60 minutes, lowered systolic blood pressure. A meta-analysis of short-term trials (S8b) favoured interruptions every 30 minutes or less for glucose, with low-quality evidence, and found no difference in blood pressure between frequencies. Wavy's 60-minute default claims none of these effects.
+
+### Words the app must not use
+
+This applies to every language, to reminders, settings and the README.
+
+- "prevents", "protects", "treats", "relieves", "cures" or "heals"
+- "correct posture", "good posture" or "sit up straight"
+- "proven", "optimal", "ideal" or "recommended interval"
+- "WHO says every N minutes" or "doctors recommend"
+- Promises about eyes, pain, glucose, blood pressure, lifespan, mood or productivity
+- An instruction that assumes the person can stand or walk, such as "stand up" or "take a walk"
+
+### Neutral wording
+
+Movement and position reminders invite a change without naming a body part the person must use or a position they must reach, for example "Move in whatever way works for you" or "Shift position if you'd like".
+
+**Fact.** S7 says people living with disability can avoid sedentary behaviour while sitting or lying, for example through upper-body activity, and that wheelchair users may unavoidably sit for long periods. It tells women with complications of pregnancy or delivery to seek clinical guidance. **Product rule.** The same neutral text goes to everyone, so Wavy does not have to ask about disability, injury or pregnancy. No source here covers injuries.
+
+### Sources
+
+| Id | Source | Read | Limits |
+|---|---|---|---|
+| S1 | Johnson & Rosenfield 2023, Optom Vis Sci 100:52-56. [10.1097/OPX.0000000000001971](https://doi.org/10.1097/OPX.0000000000001971), PMID 36473088 | Abstract | 30 young people, one 40-minute task |
+| S2 | Talens-Estarelles et al. 2023, Cont Lens Anterior Eye 46:101744. [10.1016/j.clae.2022.101744](https://doi.org/10.1016/j.clae.2022.101744), PMID 35963776 | Abstract | 29 people with symptoms, no control group; gains gone a week after stopping |
+| S3 | Redondo et al. 2025, Exp Eye Res 258:110463. [10.1016/j.exer.2025.110463](https://doi.org/10.1016/j.exer.2025.110463), PMID 40466853 | Abstract | 24 young people, 40 minutes; break length not in the abstract |
+| S4 | Swain et al. 2020, J Biomech 102:109312. [10.1016/j.jbiomech.2019.08.006](https://doi.org/10.1016/j.jbiomech.2019.08.006), PMID 31451200 | Abstract | Umbrella review to 2018, low back only; associations were also reported |
+| S5 | Waongenngarm et al. 2021, Scand J Work Environ Health 47:306-317. [10.5271/sjweh.3949](https://doi.org/10.5271/sjweh.3949), PMID 33906239 | Abstract, plus parts of the full text | 193 high-risk workers; individual schedules; compliance not assessed; no less pain in those who had it |
+| S6 | Luger et al. 2025, Cochrane Database Syst Rev 10:CD012886. [10.1002/14651858.CD012886.pub3](https://doi.org/10.1002/14651858.CD012886.pub3), PMID 41060296 | Abstract | 9 trials, 626 workers, very low certainty; break duration not studied |
+| S7 | WHO 2020, [Guidelines on physical activity and sedentary behaviour](https://iris.who.int/server/api/core/bitstreams/faa83413-d89e-4be9-bb01-b24671aef7ca/content), ISBN 9789240015128 | Relevant parts of the full text | Population guidance; disability advice partly extrapolated |
+| S8a | Duran et al. 2023, Med Sci Sports Exerc 55:847-855. [10.1249/MSS.0000000000003109](https://doi.org/10.1249/MSS.0000000000003109), PMID 36728338 | Abstract | 11 middle-aged and older adults, acute effects only |
+| S8b | Yin et al. 2024, Scand J Med Sci Sports 34:e14769. [10.1111/sms.14769](https://doi.org/10.1111/sms.14769), PMID 39630056 | Abstract | 13 crossover trials, 211 people, acute effects, low quality |
+| S9 | Iqbal & Bailey 2008, CHI, 93-102. [10.1145/1357054.1357070](https://doi.org/10.1145/1357054.1357070) | Full text ([copy](https://interruptions.net/literature/Iqbal-CHI08.pdf)) | 16 users, one 2-hour session; users labelled breakpoint types afterwards; 61 deferred notifications that users did not accept as breakpoints were left out |
+| S10 | Mark, Gudith & Klocke 2008, CHI, 107-110. [10.1145/1357054.1357072](https://doi.org/10.1145/1357054.1357072) | Full text ([copy](https://ics.uci.edu/~gmark/chi08-mark.pdf)) | 48 people, mostly students, interrupted every 2 minutes with questions |
+| S11 | Galinsky et al. 2007, Am J Ind Med 50:519-527. [10.1002/ajim.20472](https://doi.org/10.1002/ajim.20472), PMID 17514726 | Abstract | 51 data-entry workers; four extra 5-minute breaks a day |
+| S12 | Klasnja et al. 2019, Ann Behav Med 53:573-582. [10.1093/abm/kay067](https://doi.org/10.1093/abm/kay067), PMID 30192907 | Abstract | 44 adults, phone suggestions to move, not desk breaks |
+
+**Checked how.** Abstracts were retrieved from PubMed. Sources marked "Abstract" need a full-text check before the app quotes them.
+
+**Nobody has clinically reviewed these reminders.** Settings and the README must say that they are optional comfort prompts based on limited evidence, and that they are not medical advice.

@@ -21,6 +21,88 @@
   gap: 0;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  [data-step-enter] {
+    --panel-offset: 40px;
+  }
+
+  [data-step-enter="back"] {
+    --panel-offset: -40px;
+  }
+
+  [data-step-enter] > .panel-body > :not(.panel-spacer, [class^="gap-"], .panel-error-box),
+  [data-step-enter] > .panel-footer {
+    animation: panel-slide-enter var(--dur-move) var(--ease-out) calc(var(--stagger) * var(--step-group, 4)) backwards;
+  }
+
+  [data-step-enter] > .panel-body > :nth-child(1 of :not(.panel-spacer, [class^="gap-"], .panel-error-box)) {
+    --step-group: 0;
+  }
+
+  [data-step-enter] > .panel-body > :nth-child(2 of :not(.panel-spacer, [class^="gap-"], .panel-error-box)) {
+    --step-group: 1;
+  }
+
+  [data-step-enter] > .panel-body > :nth-child(3 of :not(.panel-spacer, [class^="gap-"], .panel-error-box)) {
+    --step-group: 2;
+  }
+
+  [data-step-enter] > .panel-body > :nth-child(4 of :not(.panel-spacer, [class^="gap-"], .panel-error-box)) {
+    --step-group: 3;
+  }
+
+  [data-step-enter] > .panel-footer {
+    --step-group: 5;
+  }
+
+  [data-settings-enter] > :is(.panel-body, .panel-footer) {
+    --panel-offset: 28px;
+    animation: panel-slide-enter var(--dur-quick) var(--ease-out);
+  }
+
+  [data-settings-enter="back"] > :is(.panel-body, .panel-footer) {
+    --panel-offset: -28px;
+  }
+
+  .history-tab-enter,
+  .history-month-enter {
+    animation: panel-rise-enter var(--dur-quick) var(--ease-out);
+  }
+
+  .history-range-repeat {
+    animation-duration: var(--dur-press);
+  }
+
+  .panel-message-enter {
+    animation: panel-rise-enter var(--dur-quick) var(--ease-settle);
+  }
+
+  .panel-error-box.panel-message-enter {
+    animation-name: panel-error-enter;
+  }
+}
+
+@keyframes panel-slide-enter {
+  from {
+    opacity: 0.2;
+    transform: translateX(var(--panel-offset));
+  }
+}
+
+@keyframes panel-rise-enter {
+  from {
+    opacity: 0.35;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes panel-error-enter {
+  from {
+    opacity: 0.92;
+    transform: translateY(10px);
+  }
+}
+
 .panel-spacer {
   flex: 1 1 auto;
   min-height: 1rem;
@@ -92,6 +174,31 @@
   margin-left: -0.375rem;
   border-radius: var(--radius-pill);
   color: var(--txt);
+}
+
+.back-btn,
+.month-nav__btn,
+.cal-day {
+  position: relative;
+}
+
+.back-btn::after,
+.month-nav__btn::after,
+.cal-day::after {
+  content: "";
+  position: absolute;
+}
+
+.back-btn::after {
+  inset: -4px;
+}
+
+.month-nav__btn::after {
+  inset: -4px -2px;
+}
+
+.cal-day::after {
+  inset: -3px 0;
 }
 
 .back-btn:hover {
@@ -395,7 +502,22 @@
 .week-day__fill {
   width: 100%;
   background: var(--bar-below);
-  transition: height 220ms ease;
+  transform-origin: bottom;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .week-chart--enter .week-day__fill {
+    animation: week-bar-enter var(--dur-move) var(--ease-settle) calc(var(--stagger) * var(--bar-index, 0)) backwards;
+  }
+
+  .week-chart--enter.history-range-repeat .week-day__fill {
+    animation-duration: var(--dur-quick);
+    animation-delay: 0ms;
+  }
+}
+
+@keyframes week-bar-enter {
+  from { transform: scaleY(0); }
 }
 
 .week-day__fill--met {
@@ -789,4 +911,31 @@
     border-style: double;
     border-width: 3px;
   }
+}
+
+.reminder-body {
+  gap: 0.5rem;
+}
+
+.reminder-rows .reminder-goal {
+  padding-block: 0.375rem;
+}
+
+.reminder-goal .row__label {
+  flex-basis: 5rem;
+}
+
+.reminder-goal .segmented {
+  width: min(100%, 15.25rem);
+}
+
+.reminder-try {
+  min-height: 24px;
+  color: var(--sec);
+  background: transparent;
+}
+
+.reminder-try:hover:not(:disabled) {
+  color: var(--txt);
+  background: var(--bg-el);
 }

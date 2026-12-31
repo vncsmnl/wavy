@@ -1,7 +1,9 @@
 //! Types shared by the backend and the interface.
 //! `src/shared/contract.ts` mirrors this file; `tests/contract.rs` keeps both in step.
 
+use crate::{BreakPreferences, NextBreak, OpenBreak};
 use jiff::civil::Date;
+
 use serde::{Deserialize, Serialize};
 
 /// UTC milliseconds since the Unix epoch.
@@ -31,6 +33,7 @@ macro_rules! text_enum {
     };
 }
 
+text_enum!(Alert { Off = "off", Quiet = "quiet", Notify = "notify" });
 text_enum!(Kind { Water = "water", Other = "other" });
 text_enum!(Sex { Male = "m", Female = "f" });
 text_enum!(Activity { Low = "low", Moderate = "moderate", High = "high", Unknown = "unknown" });
@@ -83,6 +86,9 @@ pub struct Snapshot {
     /// Catalogue key of the line shown on the widget.
     pub message_id: String,
     pub open_notice_id: Option<String>,
+    pub water_due_now: bool,
+    pub next_break: Option<NextBreak>,
+    pub open_break: Option<OpenBreak>,
     pub quick_ml: u32,
     pub snooze_min: u32,
     pub onboarded: bool,
@@ -172,6 +178,9 @@ pub struct Preferences {
     pub sound: bool,
     pub language: Language,
     pub theme: Theme,
+    pub breaks: BreakPreferences,
+    pub water_alert: Alert,
+    pub break_sound: bool,
 }
 
 impl Default for Preferences {
@@ -185,6 +194,9 @@ impl Default for Preferences {
             sound: true,
             language: Language::System,
             theme: Theme::System,
+            breaks: BreakPreferences::default(),
+            water_alert: Alert::Notify,
+            break_sound: false,
         }
     }
 }

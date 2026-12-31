@@ -1,3 +1,4 @@
+import { preferences as defaultPreferences } from "../shared/fixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Commands,
@@ -53,6 +54,9 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     ignored: 0,
     messageId: "widget.normal.1",
     openNoticeId: null,
+    waterDueNow: false,
+    nextBreak: null,
+    openBreak: null,
     quickMl: 250,
     snoozeMin: 10,
     onboarded: true,
@@ -75,6 +79,7 @@ function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
       professionalMl: null,
     },
     preferences: {
+      ...defaultPreferences,
       wakeMin: 7 * 60,
       sleepMin: 23 * 60,
       quickMl: 250,
@@ -662,7 +667,11 @@ describe("Audit 2 regressions (Findings 1-3, 5)", () => {
 
     const app = document.getElementById("app")!;
     [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Not sure")!.click();
+    [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Continue")!.click();
+    await flush();
     [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Get started")!.click();
+    await flush();
+    expect(mockCall.mock.calls.filter((c) => c[0] === "save_profile")).toHaveLength(1);
     panelHandler!("settings");
     await flush();
     expect(app.querySelector("h1")?.textContent).toBe("Settings");
@@ -1274,6 +1283,10 @@ describe("Audit 3 regressions — deduction drafts", () => {
           : [...app.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Use "))!;
       submitBtn.click();
       await flush();
+      if (tc.surface === "onboarding") {
+        [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Get started")!.click();
+        await flush();
+      }
 
       const saveCall = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
       expect(saveCall.goal[tc.payloadKey]).toBe(Number(visible));
@@ -1352,16 +1365,19 @@ describe("Keyboard accessibility — panel", () => {
         settings.preferences.sound = false;
         return result;
       }
-      if (name === "get_settings") return settings;
+      if (name === "get_settings") return structuredClone(settings);
       return null;
     });
     const app = document.getElementById("app")!;
-    const { store } = makeStore(makeSnapshot());
+    const snap = makeSnapshot();
+    const { store, push } = makeStore(snap);
     await store.start();
     const view = new SettingsView(app, store);
+    store.subscribe(() => view.onSnapshot());
     await view.mount();
 
     const currentSwitch = () => app.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+    expect(currentSwitch().hasAttribute("data-slide")).toBe(false);
     currentSwitch().focus();
     currentSwitch().click();
     expect(document.activeElement).toBe(currentSwitch());
@@ -1369,5 +1385,172 @@ describe("Keyboard accessibility — panel", () => {
     await flush();
     expect(document.activeElement).toBe(currentSwitch());
     expect(currentSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(currentSwitch().getAttribute("data-slide")).toBe("");
+    push({ ...snap });
+    expect(currentSwitch().hasAttribute("data-slide")).toBe(false);
+    push({ ...snap });
+    expect(currentSwitch().hasAttribute("data-slide")).toBe(false);
+  });
+});
+
+describe("Panel motion", () => {
+  it("preserves the under-18 transition and heading focus past promise completion", async () => {
+    mockCall.mockResolvedValue(makeSettings());
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new OnboardingView(app, store).mount();
+
+    app.querySelector<HTMLButtonElement>('[data-focus-key="health-none"]')!.click();
+    const age = app.querySelector<HTMLInputElement>("#onb-age")!;
+    age.value = "17";
+    age.dispatchEvent(new Event("input"));
+    const next = app.querySelector<HTMLButtonElement>('[data-focus-key="onb-continue"]')!;
+    next.focus();
+    next.click();
+    const main = app.querySelector("main")!;
+    expect(main.dataset.stepEnter).toBe("forward");
+    expect(document.activeElement).toBe(main.querySelector("h1"));
+    await flush();
+    expect(app.querySelector("main")).toBe(main);
+    expect(document.activeElement).toBe(main.querySelector("h1"));
+  });
+
+  it("preserves the synchronous calculation error fade and button focus", async () => {
+    const settings = makeSettings();
+    mockCall.mockImplementation(async (name: CommandName) =>
+      name === "get_settings" ? settings : settings.evaluation,
+    );
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new OnboardingView(app, store).mount();
+
+    app.querySelector<HTMLButtonElement>('[data-focus-key="health-none"]')!.click();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="onb-continue"]')!.click();
+    await flush();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="onb-food-row"]')!.click();
+    const food = app.querySelector<HTMLInputElement>("#onb-edit-food")!;
+    food.value = "";
+    food.dispatchEvent(new Event("input"));
+    const useEstimate = () => app.querySelector<HTMLButtonElement>('[data-focus-key="onb-use-estimate"]')!;
+    useEstimate().focus();
+    useEstimate().click();
+    const alert = app.querySelector('[role="alert"]')!;
+    expect(alert.classList.contains("panel-message-enter")).toBe(true);
+    expect(document.activeElement).toBe(useEstimate());
+    await flush();
+    expect(alert.classList.contains("panel-message-enter")).toBe(true);
+    expect(document.activeElement).toBe(useEstimate());
+  });
+
+  it("enters onboarding steps in the navigation direction and leaves identical snapshots still", async () => {
+    mockCall.mockResolvedValue(makeSettings());
+    const app = document.getElementById("app")!;
+    const snap = makeSnapshot();
+    const { store, push } = makeStore(snap);
+    await store.start();
+    const view = new OnboardingView(app, store);
+    store.subscribe((snapshot) => view.onSnapshot(snapshot));
+    await view.mount();
+
+    const stepMotion = () => app.querySelector("main")?.dataset.stepEnter;
+    expect(stepMotion()).toBeUndefined();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="health-none"]')!.click();
+    expect(stepMotion()).toBe("forward");
+    push({ ...snap, locale: "pt-BR" });
+    expect(stepMotion()).toBeUndefined();
+    push({ ...snap, locale: "pt-BR" });
+    expect(stepMotion()).toBeUndefined();
+
+    app.querySelector<HTMLButtonElement>(".panel-footer .btn--secondary")!.click();
+    expect(stepMotion()).toBe("back");
+    view.render();
+    expect(stepMotion()).toBeUndefined();
+  });
+
+  it("grows history bars on first show and on entering Week, but not on snapshots or day selection", async () => {
+    const entry: History["entries"][number] = {
+      id: "e1", day: "2026-12-30", occurredMs: 0, zone: "UTC", kind: "water", ml: 250, label: null,
+    };
+    mockCall.mockImplementation(async (_name, { from, to }) => makeHistory(from, to, { entries: [entry] }));
+    const app = document.getElementById("app")!;
+    const snap = makeSnapshot();
+    const { store, push } = makeStore(snap);
+    await store.start();
+    const view = new HistoryView(app, store);
+    store.subscribe(() => view.onSnapshot());
+    await view.mount();
+
+    const barsEnter = () => app.querySelector(".week-chart--enter");
+    expect(barsEnter()).not.toBeNull();
+    expect(barsEnter()?.querySelector<HTMLElement>(".week-day:last-child .week-day__fill")?.style.getPropertyValue("--bar-index")).toBe("6");
+    push({ ...snap });
+    await flush();
+    expect(barsEnter()).toBeNull();
+    push({ ...snap });
+    await flush();
+    expect(barsEnter()).toBeNull();
+
+    const tabs = () => app.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    tabs()[1]!.click();
+    expect([...app.querySelectorAll("[data-arrival]")]).toEqual([tabs()[1]]);
+    tabs()[1]!.click();
+    expect(app.querySelector("[data-arrival]")).toBeNull();
+    tabs()[2]!.click();
+    expect([...app.querySelectorAll("[data-arrival]")]).toEqual([tabs()[2]]);
+    push({ ...snap });
+    await flush();
+    expect(app.querySelector("[data-arrival]")).toBeNull();
+    expect(barsEnter()).toBeNull();
+    tabs()[0]!.click();
+    expect(barsEnter()?.classList.contains("history-range-repeat")).toBe(true);
+    app.querySelector<HTMLButtonElement>(".week-day")!.click();
+    expect(barsEnter()).toBeNull();
+  });
+
+  it("fades a new Settings error without replaying it on snapshots or a locale change", async () => {
+    mockCall.mockResolvedValue(makeSettings());
+    const app = document.getElementById("app")!;
+    const snap = makeSnapshot();
+    const { store, push } = makeStore(snap);
+    await store.start();
+    const view = new SettingsView(app, store);
+    store.subscribe(() => view.onSnapshot());
+    await view.mount();
+
+    view.showExternalError("storage");
+    const alert = app.querySelector('[role="alert"]')!;
+    expect(alert.classList.contains("panel-message-enter")).toBe(true);
+    push({ ...snap });
+    push({ ...snap });
+    expect(app.querySelector('[role="alert"]')).toBe(alert);
+    expect(alert.classList.contains("panel-message-enter")).toBe(false);
+    push({ ...snap, locale: "pt-BR" });
+    expect(alert.classList.contains("panel-message-enter")).toBe(false);
+  });
+
+  it("fades a new inline reminder result once across identical snapshots", async () => {
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return makeSettings();
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const snap = makeSnapshot();
+    const { store, push } = makeStore(snap);
+    await store.start();
+    const view = new SettingsView(app, store);
+    store.subscribe(() => view.onSnapshot());
+    await view.mount();
+
+    const toast = () => app.querySelector(".status-toast");
+    expect(toast()).toBeNull();
+    app.querySelector<HTMLButtonElement>(".panel-footer .btn")!.click();
+    await flush();
+    expect(toast()?.classList.contains("panel-message-enter")).toBe(true);
+    push({ ...snap });
+    expect(toast()?.classList.contains("panel-message-enter")).toBe(false);
+    push({ ...snap });
+    expect(toast()?.classList.contains("panel-message-enter")).toBe(false);
   });
 });

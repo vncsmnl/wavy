@@ -12,6 +12,7 @@ vi.mock("../shared/api", () => ({
 import { SnapshotStore } from "../shared/store";
 import { WidgetController } from "./state";
 import { WidgetView } from "./view";
+import { Swell } from "./swell";
 
 function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   return {
@@ -27,6 +28,9 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     ignored: 0,
     messageId: "widget.normal.1",
     openNoticeId: "n-1",
+    waterDueNow: false,
+    nextBreak: null,
+    openBreak: null,
     quickMl: 250,
     snoozeMin: 10,
     onboarded: true,
@@ -48,8 +52,9 @@ beforeEach(() => {
   mockOn.mockReset();
   mockOn.mockImplementation(async () => () => {});
   document.body.innerHTML = `<div id="app"></div><div id="live"></div>`;
+  let frameTime = 0;
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-    cb(0);
+    cb(frameTime += 16);
     return 0;
   });
 });
@@ -60,6 +65,7 @@ it("starts dragging only on single left presses on non-interactive parts of the 
   const controller = new WidgetController(new SnapshotStore(), {
     addEntry: vi.fn(),
     deleteEntry: vi.fn(),
+    answerBreak: vi.fn(),
     snooze: vi.fn(),
     pause: vi.fn(),
     openPanel: vi.fn(),
@@ -101,6 +107,7 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     const controller = new WidgetController(store, {
       addEntry: async () => makeSnapshot(),
       deleteEntry: async () => makeSnapshot(),
+      answerBreak: vi.fn(),
       snooze: async () => makeSnapshot(),
       pause: async () => makeSnapshot(),
       openPanel: async () => null,
@@ -150,6 +157,7 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
       deleteEntry: async () => {
         throw "storage";
       },
+      answerBreak: vi.fn(),
       snooze: async () => {
         throw "storage";
       },
@@ -254,6 +262,7 @@ describe("Keyboard accessibility — widget", () => {
     const controller = new WidgetController(store, {
       addEntry,
       deleteEntry: async () => makeSnapshot(),
+      answerBreak: vi.fn(),
       snooze: async () => makeSnapshot(),
       pause: async () => makeSnapshot(),
       openPanel: async () => null,
@@ -287,4 +296,199 @@ describe("Keyboard accessibility — widget", () => {
     expect(document.activeElement).toBe(app.querySelector(primary));
     expect(document.activeElement?.textContent).toContain("250");
   });
+});
+it("animates only same-day water growth and keeps it going on an identical snapshot", () => {
+  const app = document.getElementById("app")!;
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(),
+    deleteEntry: vi.fn(),
+    answerBreak: vi.fn(),
+    snooze: vi.fn(),
+    pause: vi.fn(),
+    openPanel: vi.fn(),
+    closeWindow: vi.fn(),
+    startDragging: vi.fn(),
+  });
+  const view = new WidgetView(app, controller);
+  const level = app.querySelector<HTMLElement>(".water-level")!;
+  const animate = vi.fn((_frames: Keyframe[], _timing: number | KeyframeAnimationOptions) => ({ cancel: vi.fn() }));
+  Object.defineProperty(level, "animate", { value: animate });
+  // jsdom does not load the widget stylesheet in these view tests.
+  level.style.transform = "translateY(var(--water-offset))";
+  const rise = vi.spyOn(Swell.prototype, "rise").mockImplementation(() => {});
+  vi.stubGlobal("DOMMatrix", class { m42 = 60; });
+
+  view.render(makeSnapshot({ pureMl: 0 }));
+  expect(animate).not.toHaveBeenCalled();
+  const logged = makeSnapshot({ pureMl: 250 });
+  controller.ui.justLogged = { id: "first", ml: 250 };
+  view.render(logged);
+  const amount = app.querySelector(".widget-amount");
+  const message = app.querySelector(".widget-msg--logged");
+  expect(amount).not.toBeNull();
+  expect(message).not.toBeNull();
+  expect(rise).toHaveBeenCalledTimes(1);
+  expect(animate).not.toHaveBeenCalled();
+  expect(app.querySelector(".pour")?.getAttribute("aria-hidden")).toBe("true");
+
+  view.render({ ...logged });
+  view.render({ ...logged, ignored: 1 });
+  expect(app.querySelector(".widget-amount")).toBe(amount);
+  expect(app.querySelector(".widget-msg")).toBe(message);
+  expect(rise).toHaveBeenCalledTimes(1);
+
+  controller.ui.justLogged = null;
+  level.style.setProperty("--dur-move", ".52s");
+  view.render(makeSnapshot({ pureMl: 0 }));
+  expect(app.querySelector(".widget-msg--logged")).toBeNull();
+  expect(animate).toHaveBeenCalledTimes(1);
+
+  view.render(makeSnapshot({ day: "2026-12-31", pureMl: 250, locale: "pt-BR" }));
+  expect(animate).toHaveBeenCalledTimes(1);
+  expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 520 });
+
+  level.style.setProperty("--dur-move", "520ms");
+  view.render(makeSnapshot({ day: "2026-12-31", pureMl: 0 }));
+  expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 520 });
+  expect(rise).toHaveBeenCalledTimes(1);
+  rise.mockRestore();
+  vi.unstubAllGlobals();
+});
+
+it("keeps the approved resting levels from empty to full", () => {
+  const app = document.getElementById("app")!;
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(),
+    deleteEntry: vi.fn(),
+    answerBreak: vi.fn(),
+    snooze: vi.fn(),
+    pause: vi.fn(),
+    openPanel: vi.fn(),
+    closeWindow: vi.fn(),
+    startDragging: vi.fn(),
+  });
+  const view = new WidgetView(app, controller);
+  const level = app.querySelector<HTMLElement>(".water-level")!;
+
+  for (const [pureMl, offset] of [
+    [0, "calc(100% + 4px)"],
+    [250, "calc(87.5% - 10px)"],
+    [1000, "calc(50% - 10px)"],
+    [2000, "-24px"],
+    [0, "calc(100% + 4px)"],
+  ] as const) {
+    view.render(makeSnapshot({ pureMl }));
+    expect(level.style.getPropertyValue("--water-offset")).toBe(offset);
+    expect(level.hasAttribute("data-filled")).toBe(pureMl > 0);
+  }
+});
+
+it("only celebrates a new goal status and animates drawer navigation in either direction", () => {
+  const app = document.getElementById("app")!;
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(),
+    deleteEntry: vi.fn(),
+    answerBreak: vi.fn(),
+    snooze: vi.fn(),
+    pause: vi.fn(),
+    openPanel: vi.fn(),
+    closeWindow: vi.fn(),
+    startDragging: vi.fn(),
+  });
+  const view = new WidgetView(app, controller);
+  const atGoal = makeSnapshot({ hold: "goalMet", pureMl: 2000 });
+  view.render(atGoal);
+  expect(app.querySelector("[data-arrival]")).toBeNull();
+
+  view.render(makeSnapshot());
+  // A snapshot may arrive before a successful retry clears the prior error.
+  controller.ui.failedEntry = { id: "retry", kind: "water", ml: 1000, label: null, occurredMs: null };
+  view.render(atGoal);
+  expect(app.querySelector("[data-arrival]")).toBeNull();
+  controller.ui.failedEntry = null;
+  view.render({ ...atGoal });
+  const check = app.querySelector("[data-arrival]");
+  expect(check).not.toBeNull();
+  view.render({ ...atGoal });
+  expect(app.querySelector("[data-arrival]")).toBe(check);
+  view.render({ ...atGoal, locale: "pt-BR" });
+  expect(app.querySelector("[data-arrival]")).toBeNull();
+
+  const drawer = app.querySelector<HTMLElement>(".widget-drawer")!;
+  controller.setDrawer("menu");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBe("forward");
+  controller.setDrawer("custom");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBe("forward");
+  const input = drawer.querySelector("input");
+  view.render({ ...atGoal });
+  expect(drawer.querySelector("input")).toBe(input);
+
+  controller.setDrawer("menu");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBe("back");
+  controller.setDrawer("pause");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBe("forward");
+  controller.setDrawer("closed");
+  view.render(atGoal);
+  expect(drawer.dataset.entrance).toBeUndefined();
+  expect(drawer.hidden).toBe(true);
+});
+
+it.each([true, false])("keeps counting through log renders (event first: %s)", (eventFirst) => {
+  const frames: FrameRequestCallback[] = [];
+  const frame = (time: number) => frames.splice(0).forEach((cb) => cb(time));
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    frames.push(cb);
+    return 1;
+  });
+  const app = document.getElementById("app")!;
+  const controller = new WidgetController(new SnapshotStore(), {
+    addEntry: vi.fn(), deleteEntry: vi.fn(), answerBreak: vi.fn(), snooze: vi.fn(), pause: vi.fn(),
+    openPanel: vi.fn(), closeWindow: vi.fn(), startDragging: vi.fn(),
+  });
+  const view = new WidgetView(app, controller);
+  const before = makeSnapshot({ pureMl: 250 });
+  const after = makeSnapshot({ pureMl: 500 });
+  view.render(before);
+  controller.ui.pending = true;
+  view.render(before);
+  if (eventFirst) view.render(after);
+  controller.ui.justLogged = { id: "log", ml: 250 };
+  controller.ui.pending = false;
+  view.render(after);
+  const heading = app.querySelector<HTMLElement>("h1")!;
+  expect(heading.getAttribute("aria-label")).toBe("500");
+  frame(1);
+  expect(heading.dataset.digits).toBe("250");
+  frame(700);
+  const middle = Number(heading.dataset.digits);
+  expect(middle).toBeGreaterThan(250);
+  expect(middle).toBeLessThan(500);
+  view.render({ ...after });
+  expect(app.querySelector("h1")).toBe(heading);
+  frame(1280);
+  expect(heading.dataset.digits).toBeDefined();
+  frame(1281);
+  expect(heading.dataset.digits).toBeUndefined();
+  expect(heading.textContent).toBe("500");
+});
+
+it("drops water on a new log even without a goal to fill", () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  const app = document.getElementById("app")!;
+  const deps = { addEntry: vi.fn(), deleteEntry: vi.fn(), answerBreak: vi.fn(), snooze: vi.fn(),
+    pause: vi.fn(), openPanel: vi.fn(), closeWindow: vi.fn(), startDragging: vi.fn() };
+  const view = new WidgetView(app, new WidgetController(new SnapshotStore(), deps));
+  for (const mode of ["noGoal", "passive"] as const) {
+    view.renderLoading();
+    view.render(makeSnapshot({ mode, goalMl: null, pureMl: 0 }));
+    expect(app.querySelector(".pour")).toBeNull();
+    view.render(makeSnapshot({ mode, goalMl: null, pureMl: 250 }));
+    expect(app.querySelector(".pour")?.closest("[hidden]")).toBeNull();
+    expect(app.querySelector(".pour")).not.toBeNull();
+    expect(app.querySelector<HTMLElement>(".water")!.hidden).toBe(true);
+  }
 });

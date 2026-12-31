@@ -6,8 +6,8 @@
 </h1>
 
 <p align="center">
-  A small app that reminds you to drink water while you work.<br>
-  It gets a little sarcastic when you ignore it.
+  A small app that reminds you to drink water and take breaks while you work.<br>
+  It gets a little sarcastic when you ignore the water.
 </p>
 
 <p align="center">
@@ -36,6 +36,8 @@
 
   <img width="380" src="docs/images/history.png" alt="The history: seven days as filling glasses, and today's drinks">
 
+- **Take short breaks, if you want them.** Turn on reminders to rest your eyes, change position or move a little. Each one is off until you choose it, and can send a notification or just show a dot on the icon.
+- **Work without constant pinging.** Break reminders wait for a pause in your typing. If you step away, that counts as a break. Water and breaks together send at most two notifications in an hour, plus any water reminder you snoozed.
 - **Light or dark.** Wavy follows your computer, or you choose in Settings.
 - **Get a goal that makes sense.** Answer a few short questions for a suggestion, or set your own goal.
 
@@ -81,7 +83,7 @@ After setup, look for the Wavy icon near the clock on Windows, or in the menu ba
 
 **Does coffee count?** You can log it, but only water counts toward the goal.
 
-**Is this medical advice?** No. The suggested goal is a general estimate based on [published references](docs/SCIENTIFIC_REFERENCES.md). Wavy was not reviewed by a health professional and does not replace one.
+**Is this medical advice?** No. The suggested goal is a general estimate based on [published references](docs/SCIENTIFIC_REFERENCES.md). The break reminders are for comfort, and the evidence for them is limited. Change them or turn them off if they don't suit you. Wavy was not reviewed by a health professional and does not replace one.
 
 **Something went wrong. What now?** [Tell us about it](https://github.com/vncsmnl/wavy/issues/new/choose).
 

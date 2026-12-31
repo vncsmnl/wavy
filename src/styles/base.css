@@ -61,6 +61,23 @@
   --radius-seg: 10px;
   --radius-seg-btn: 8px;
   --radius-pill: 999px;
+
+  /* Motion. It starts at once and never holds back input, so it may take time to be enjoyed. */
+  --dur-press: 90ms;
+  --dur-release: 420ms;
+  --dur-quick: 320ms;
+  --dur-move: 520ms;
+  --stagger: 45ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* Passes the target, then settles. Old webviews without linear() get a single overshoot. */
+  --ease-settle: cubic-bezier(0.34, 1.7, 0.64, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-settle: linear(0, 0.35 8%, 0.86 17%, 1.13 26%, 1.18 32%, 1.11 41%, 0.98 52%, 0.95 59%, 0.98 69%, 1.01 79%, 1);
+  }
 }
 
 @media (prefers-color-scheme: light) {
@@ -246,6 +263,7 @@ button[aria-disabled="true"] {
   justify-content: center;
   gap: 0.25rem;
   min-height: 2.125rem;
+  min-width: 2rem;
   max-width: 100%;
   padding: 0.25rem 0.875rem;
   border-radius: var(--radius-pill);
@@ -255,7 +273,8 @@ button[aria-disabled="true"] {
   text-align: center;
   white-space: normal;
   overflow-wrap: anywhere;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition: background-color 120ms ease, opacity 120ms ease,
+    transform var(--button-duration, var(--dur-release)) var(--button-easing, var(--ease-settle));
 }
 
 .btn--on-water {
@@ -353,6 +372,32 @@ button[aria-disabled="true"] {
   background: var(--scrim-hover);
 }
 
+:is(.btn--on-water, .btn--resume, .actions-row > .btn) {
+  position: relative;
+}
+
+:is(.btn--on-water, .btn--resume, .actions-row > .btn)::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
+.btn-circle,
+.tool-btn,
+.chip {
+  transition: transform var(--button-duration, var(--dur-release)) var(--button-easing, var(--ease-settle));
+}
+
+:is(.btn:not(.btn--link), .btn-circle, .tool-btn, .chip):active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(var(--press-scale, 0.92));
+  --button-duration: var(--dur-press);
+  --button-easing: var(--ease-out);
+}
+
+:is(.btn--fill, .actions-row > .btn, .panel-footer > .btn) {
+  --press-scale: 0.98;
+}
+
 /* Segmented control */
 .segmented {
   display: flex;
@@ -399,12 +444,26 @@ button[aria-disabled="true"] {
   font-weight: 600;
 }
 
+.segmented__btn.is-active[data-arrival] {
+  animation: segment-arrive var(--dur-quick) var(--ease-settle);
+}
+
+@keyframes segment-arrive {
+  from { opacity: 0.55; transform: scale(0.9); }
+}
+
 .segmented__btn:hover:not(.is-active):not(:disabled, [aria-disabled="true"]) {
   background: var(--hover-soft);
 }
 
 /* Switch */
 .switch {
+  --knob-offset: 0rem;
+  --knob-start: 0.9375rem;
+  --knob-overshoot: -1.5px;
+  --knob-rebound: 1px;
+  --knob-anchor: left;
+  --track-previous: var(--switch-on);
   position: relative;
   width: 2.375rem;
   height: 1.4375rem;
@@ -416,13 +475,29 @@ button[aria-disabled="true"] {
   flex: none;
 }
 
+.switch::after {
+  content: "";
+  position: absolute;
+  inset: -3px -1px;
+}
+
 .switch::before {
   content: "";
   width: 2.375rem;
   height: 1.4375rem;
   border-radius: var(--radius-pill);
   background: var(--switch-off);
-  transition: background-color 140ms ease;
+  position: relative;
+  z-index: 1;
+}
+
+.switch.is-on {
+  --knob-offset: 0.9375rem;
+  --knob-start: 0rem;
+  --knob-overshoot: calc(0.9375rem + 1.5px);
+  --knob-rebound: calc(0.9375rem - 1px);
+  --knob-anchor: right;
+  --track-previous: var(--switch-off);
 }
 
 .switch.is-on::before {
@@ -431,18 +506,56 @@ button[aria-disabled="true"] {
 
 .switch__knob {
   position: absolute;
+  z-index: 2;
   left: 2px;
   width: 1.1875rem;
   height: 1.1875rem;
   border-radius: var(--radius-pill);
   background: #ffffff;
-  transform: translateX(0);
-  transition: transform 140ms ease;
+  transform: translateX(var(--knob-offset));
+  transform-origin: var(--knob-anchor) center;
+  transition: transform var(--dur-release) var(--ease-settle);
   pointer-events: none;
 }
 
-.switch.is-on .switch__knob {
-  transform: translateX(0.9375rem);
+.switch:active:not(:disabled, [aria-disabled="true"]) .switch__knob {
+  transform: translateX(var(--knob-offset)) scale(1.25, 0.88);
+  transition: transform var(--dur-press) var(--ease-out);
+}
+
+.switch[data-slide] .switch__knob {
+  animation: switch-slide var(--dur-move) var(--ease-out);
+}
+
+@keyframes switch-slide {
+  from {
+    transform: var(--knob-from, translateX(var(--knob-start)));
+    animation-timing-function: var(--ease-in-out);
+  }
+  38% { transform: translateX(var(--knob-overshoot)); }
+  64% { transform: translateX(var(--knob-rebound)); }
+}
+
+@media (forced-colors: none) {
+  .switch[data-slide]::before {
+    animation: switch-track-in var(--dur-quick) var(--ease-in-out);
+  }
+
+  .switch[data-slide]::after {
+    border: solid transparent;
+    border-width: calc((2rem - 1.4375rem) / 2 + 3px) 1px;
+    border-radius: calc(0.71875rem + 1px) / calc(1rem + 3px);
+    background: var(--track-previous) padding-box;
+    animation: switch-track-out var(--dur-quick) step-end forwards;
+  }
+}
+
+@keyframes switch-track-in {
+  from { opacity: 0; }
+}
+
+@keyframes switch-track-out {
+  to { opacity: 0; }
 }
 
 /* Field box matching build_nivel.py */
@@ -464,6 +577,7 @@ button[aria-disabled="true"] {
 
 .field__input {
   flex: 1 1 auto;
+  min-height: 2rem;
   min-width: 0;
   border: 0;
   background: transparent;
@@ -503,6 +617,7 @@ button[aria-disabled="true"] {
   align-items: center;
   justify-content: center;
   min-height: 2.25rem;
+  min-width: 2rem;
   padding: 0 0.5rem;
   border-radius: var(--radius-control);
   background: var(--bg-el);
@@ -707,7 +822,9 @@ button[aria-disabled="true"] {
   *::before,
   *::after {
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
   }
 }
