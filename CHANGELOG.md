@@ -13,6 +13,7 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 ### Changed
 
 - The reminder to change position is now a reminder to stretch. Your choice and interval stay as they were.
+- Times are always in 24 hours. The fields for waking, sleeping and editing an entry no longer ask for AM or PM. You can type `7`, `730` or `7:30`, or use the arrow keys.
 
 ### Fixed
 
