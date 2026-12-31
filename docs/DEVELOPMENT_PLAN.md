@@ -1,6 +1,30 @@
 # Development plan
 
-Status: approved on 2026-12-30.
+Status: approved on 2026-12-30. The tables below are the plan as approved, with what happened added under **State**.
+
+## State
+
+| Phase | State |
+|---|---|
+| 0 to 3 | Done, in 0.1.0 |
+| 4 History | Done, in 0.1.0. No result is recorded for the encryption review, and screen readers are still to be tested |
+| 5 Release | Installers done, in 0.1.0. Tests on real machines are open |
+| 6 Breaks | Added after the plan. Done, in 0.3.0 |
+| 7 Everyday use | Added after the plan. Written, for 0.5.0: weekends, reminders that wait, entries on past days, custom quick glass, longer choice of pauses, check for new versions |
+
+Still open, because the repository has no result for it:
+
+- **S1:** reminders on the Intel Mac. **S2:** GNOME and KDE.
+- **S3:** Do Not Disturb. Buttons and blocked notifications were tested on Windows.
+- **S4:** monitors with different scales. The widget opened in about 0.4 s on Windows.
+- **S5:** real sleep with a reminder open, hibernate, Modern Standby, and any suspend on macOS or Linux.
+- **5.2:** the SignPath request. Ad hoc signing, hashes and the opening steps are done.
+- **5.3:** macOS, Linux desktops, ARM and 32-bit Windows.
+- **5.4:** a list of third-party licences. The rest is done.
+
+**S6** ended with a capture of 1 h 41 min instead of 24 h: nothing from Wavy, and WebView2's hosts listed. That was before the update check. Results are in [ACCEPTANCE_CRITERIA.md](ACCEPTANCE_CRITERIA.md#evidence).
+
+## Phases
 
 Sizes are relative (S, M, L). They compare tasks and are not time estimates.
 
@@ -109,4 +133,4 @@ Known limits: no progress bar inside native menus; no reliable "dismissed" signa
 | Frontend | Type check, component states in both languages, axe | Layout, keyboard, contrast, 200% text |
 | Real system | Written script per system, on installed builds | Tray, reminders, autostart, suspend, logoff |
 
-CI runs every layer except the last on each pull request. The last needs a person, and its result is recorded per system and version.
+CI runs these on each pull request, except axe, contrast and 200% text, which are checked by hand, and the last layer, which needs a person. Results are recorded per system and version.

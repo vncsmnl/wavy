@@ -117,6 +117,30 @@ fn a_pause_between_the_reservation_and_the_show_wins() {
 }
 
 #[test]
+fn erase_invalidates_a_preview_still_reading() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    let path = rig.dir.path().join("old.json");
+    rig.engine.export(crate::ExportFormat::Json, &path).unwrap();
+    let (started, reading) = channel();
+    let (resume, paused) = channel();
+    std::thread::scope(|scope| {
+        let engine = &rig.engine;
+        let preview = scope.spawn(move || {
+            engine.preview_with_reader(|| {
+                started.send(()).unwrap();
+                paused.recv_timeout(PATIENCE).unwrap();
+                crate::backup::read_file(&path)
+            })
+        });
+        reading.recv_timeout(PATIENCE).unwrap();
+        rig.engine.erase_all().unwrap();
+        resume.send(()).unwrap();
+        assert_eq!(preview.join().unwrap().err(), Some(ErrorCode::Cancelled));
+        assert!(lock(&rig.engine.pending_import).pending.is_none());
+    });
+}
+
+#[test]
 fn no_import_can_be_prepared_while_erasing() {
     let rig = Rig::ready("2026-12-30 07:00");
     let state = lock(&rig.engine.state);

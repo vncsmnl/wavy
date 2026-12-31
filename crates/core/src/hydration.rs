@@ -109,7 +109,7 @@ pub fn mode(profile: &Profile, goal_ml: Option<u32>) -> Mode {
     }
 }
 
-/// Recomputes estimate inputs and checks the goal against the waking window.
+/// Recomputes estimate inputs and checks the goal against the waking windows.
 pub fn resolve_goal(
     profile: &Profile,
     preferences: &Preferences,
@@ -142,7 +142,8 @@ pub fn resolve_goal(
         .pure_ml
         .filter(|ml| (1..=MAX_GOAL_ML).contains(ml))
         .ok_or(ErrorCode::InvalidInput)?;
-    if pure * 60 >= MAX_ML_PER_HOUR * schedule::waking_min(preferences) {
+    // The same goal applies every day, so the shortest day decides.
+    if schedule::waking_min(preferences).any(|minutes| pure * 60 >= MAX_ML_PER_HOUR * minutes) {
         return Err(ErrorCode::UnsafeGoal);
     }
     Ok(goal)
@@ -174,7 +175,7 @@ pub fn validate_profile(profile: &Profile) -> Result<(), ErrorCode> {
 }
 
 pub fn validate_preferences(preferences: &Preferences) -> Result<(), ErrorCode> {
-    if !(120..=1320).contains(&schedule::waking_min(preferences))
+    if !schedule::waking_min(preferences).all(|minutes| (120..=1320).contains(&minutes))
         || !matches!(preferences.snooze_min, 10 | 15 | 20 | 30)
         || !(1..=4).contains(&preferences.initial_level)
     {

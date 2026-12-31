@@ -1,3 +1,4 @@
+import { pauseEditor } from "../shared/pause";
 import type { ErrorCode, Locale, PauseFor, Snapshot } from "../shared/contract";
 import {
   announce,
@@ -9,8 +10,9 @@ import {
 } from "../shared/dom";
 import { createUnitField } from "../shared/fields";
 import { createIcon, type IconName } from "../shared/icons";
-import { errorText, formatNumber, formatTime, msg, t } from "../shared/i18n";
+import { errorText, formatNumber, formatWhen, msg, t, tWhen } from "../shared/i18n";
 import { Swell } from "./swell";
+import { Tone } from "./tone";
 import { secondaryVolumes, type DrawerMode, type WidgetController } from "./state";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -47,7 +49,12 @@ export class WidgetView {
   private readonly drawerEl: HTMLDivElement;
   private readonly controller: WidgetController;
   private readonly announcedBreakIds = new Set<string>();
-  private eyesTimer: { id: string; deadline: number; interval: ReturnType<typeof setInterval> } | null = null;
+  private eyesTimer: {
+    id: string;
+    deadline: number;
+    interval: ReturnType<typeof setInterval>;
+    tone: Tone | null;
+  } | null = null;
   private lastAnnouncedKey = "";
   private customAmountDraft = "300";
   private customValidationError: string | null = null;
@@ -264,33 +271,38 @@ export class WidgetView {
         t(locale, "ui.widget.paused"),
       );
     } else if (hold === "goalMet") {
+      // A silent weekend may come first. A time alone means the next one is tomorrow.
+      const when = nextMs === null ? "" : formatWhen(locale, nextMs, snapshot);
       statusNode = this.buildStatus(
         "check",
-        t(locale, "ui.widget.tomorrow"),
+        when.includes(" ") ? when : t(locale, "ui.widget.tomorrow"),
         "widget-status",
-        t(locale, "ui.widget.goalMetAria"),
+        nextMs === null
+          ? t(locale, "ui.widget.goalMetOnlyAria")
+          : tWhen(locale, "ui.widget.goalMetAria", nextMs, snapshot),
       );
-    } else if (hold === "asleep" && nextMs !== null) {
-      const timeStr = formatTime(locale, nextMs);
+    } else if ((hold === "asleep" || hold === "dayOff") && nextMs !== null) {
       statusNode = this.buildStatus(
         "clock",
-        timeStr,
+        formatWhen(locale, nextMs, snapshot),
         "widget-status",
-        t(locale, "ui.widget.asleepAria", { time: timeStr }),
+        tWhen(locale, `ui.widget.${hold}Aria`, nextMs, snapshot),
       );
     } else if (!openBreak && snapshot.waterDueNow) {
       const label = t(locale, "ui.widget.waterDue");
       statusNode = this.buildStatus("clock", label, `widget-status${scrimClass}`, label);
     } else if (mode === "active" && nextMs !== null) {
-      const timeStr = formatTime(locale, nextMs);
       const isIgnored = ignored > 0;
       statusNode = this.buildStatus(
         "clock",
-        timeStr,
+        formatWhen(locale, nextMs, snapshot),
         isIgnored ? `widget-status widget-status--ignored${scrimClass}` : "widget-status",
-        t(locale, isIgnored ? "ui.widget.ignoredStatusLabel" : "ui.widget.nextReminderAria", {
-          time: timeStr,
-        }),
+        tWhen(
+          locale,
+          isIgnored ? "ui.widget.ignoredStatusLabel" : "ui.widget.nextReminderAria",
+          nextMs,
+          snapshot,
+        ),
       );
     }
 
@@ -318,7 +330,7 @@ export class WidgetView {
     } else if (hold === "paused") {
       messageText =
         paused && paused.untilMs !== null
-          ? t(locale, "ui.widget.pausedUntil", { time: formatTime(locale, paused.untilMs) })
+          ? tWhen(locale, "ui.widget.pausedUntil", paused.untilMs, snapshot)
           : t(locale, "ui.widget.pausedForever");
     }
 
@@ -336,13 +348,16 @@ export class WidgetView {
       this.announceOnce(`undone:${pureMl}`, t(locale, "ui.widget.undone"));
       ui.statusNotice = null;
     } else if (ui.statusNotice === "snoozed") {
-      this.announceOnce(`snoozed:${nextMs ?? 0}`, t(locale, "ui.widget.snoozed", { min: snapshot.snoozeMin }));
+      this.lastAnnouncedKey = "";
+      announce(t(locale, "ui.widget.snoozed", { min: snapshot.snoozeMin }));
       ui.statusNotice = null;
     } else if (ui.statusNotice === "paused") {
-      this.announceOnce(`paused:${paused?.untilMs ?? "forever"}`, t(locale, "ui.widget.pausedStatus"));
+      this.lastAnnouncedKey = "";
+      announce(t(locale, "ui.widget.pausedStatus"));
       ui.statusNotice = null;
     } else if (ui.statusNotice === "resumed") {
-      this.announceOnce(`resumed:${nextMs ?? 0}`, t(locale, "ui.widget.resumedStatus"));
+      this.lastAnnouncedKey = "";
+      announce(t(locale, "ui.widget.resumedStatus"));
       ui.statusNotice = null;
     }
 
@@ -649,7 +664,8 @@ export class WidgetView {
 
     this.drawerEl.hidden = false;
     const customKey = `${locale}:${ui.customKind}`;
-    if (ui.drawer === "custom" && !drawerChanged && this.lastCustomKey === customKey) {
+    if (!drawerChanged && ((ui.drawer === "custom" && this.lastCustomKey === customKey) ||
+        (ui.drawer === "pause" && this.lastCustomKey === locale))) {
       // Keep the custom input mounted across background snapshot updates.
       for (const btn of this.drawerEl.querySelectorAll("button")) {
         if (ui.pending) btn.setAttribute("aria-disabled", "true");
@@ -675,7 +691,7 @@ export class WidgetView {
       this.renderCustomDrawer(snapshot, drawerChanged);
       if (!drawerChanged) restoreFocus(this.root, savedFocus);
     } else if (ui.drawer === "pause") {
-      this.lastCustomKey = "";
+      this.lastCustomKey = locale;
       this.renderPauseDrawer(snapshot);
       if (drawerChanged) {
         this.drawerEl.querySelector<HTMLElement>("button")?.focus();
@@ -696,6 +712,7 @@ export class WidgetView {
   private stopEyesTimer(): void {
     if (!this.eyesTimer) return;
     clearInterval(this.eyesTimer.interval);
+    this.eyesTimer.tone?.cancel();
     this.eyesTimer = null;
   }
 
@@ -708,8 +725,11 @@ export class WidgetView {
     this.eyesTimer = {
       id,
       deadline: Date.now() + 20_000,
+      tone: this.lastSnapshot.breakSound ? new Tone() : null,
       interval: setInterval(() => {
         if (this.eyesTimer && Date.now() >= this.eyesTimer.deadline && !this.controller.ui.pending) {
+          // Eyes that look away cannot see the end. Someone who presses Done early needs no signal.
+          if (this.lastSnapshot?.breakSound) this.eyesTimer.tone?.play();
           this.finishEyesTimer(id);
         } else {
           this.updateEyesButton();
@@ -758,11 +778,12 @@ export class WidgetView {
   }
 
   private renderMenuDrawer(snapshot: Snapshot, showQuick: boolean): void {
-    const { locale, quickMl, snoozeMin, mode, hold } = snapshot;
+    const { locale, quickMl, snoozeMin, mode, paused, nextMs, openNoticeId, nextBreak, openBreak } = snapshot;
     const { ui } = this.controller;
     const presets = secondaryVolumes(quickMl);
     if (showQuick) presets.unshift(quickMl);
-    const canPauseOrSnooze = mode === "active";
+    const canSnooze = mode === "active" && (nextMs !== null || openNoticeId !== null);
+    const canPause = mode === "active" || nextBreak !== null || openBreak !== null || paused !== null;
 
     const volGrid = el("div", { className: "volume-grid" });
     for (const ml of presets) {
@@ -796,7 +817,7 @@ export class WidgetView {
       }),
     );
 
-    const isPaused = hold === "paused";
+    const isPaused = paused !== null;
     const toolGrid = el("div", { className: "tool-grid" }, [
       el(
         "button",
@@ -806,7 +827,7 @@ export class WidgetView {
             type: "button",
             "data-focus-key": "snooze",
             "aria-label": t(locale, "ui.widget.snoozeAria", { min: snoozeMin }),
-            disabled: (!canPauseOrSnooze && !ui.pending) || undefined,
+            disabled: (!canSnooze && !ui.pending) || undefined,
             "aria-disabled": ui.pending ? "true" : undefined,
           },
           on: { click: () => void this.controller.snooze() },
@@ -820,7 +841,7 @@ export class WidgetView {
           attrs: {
             type: "button",
             "data-focus-key": "open-pause",
-            disabled: (!canPauseOrSnooze && !ui.pending) || undefined,
+            disabled: (!canPause && !ui.pending) || undefined,
             "aria-disabled": ui.pending ? "true" : undefined,
           },
           on: {
@@ -951,6 +972,7 @@ export class WidgetView {
     const { locale } = snapshot;
     const { ui } = this.controller;
     const options: { duration: PauseFor; label: string }[] = [
+      { duration: "30m", label: t(locale, "ui.settings.pause30m") },
       { duration: "1h", label: t(locale, "ui.widget.pause1h") },
       { duration: "2h", label: t(locale, "ui.widget.pause2h") },
       { duration: "tomorrow", label: t(locale, "ui.widget.pauseTomorrow") },
@@ -969,9 +991,17 @@ export class WidgetView {
       );
     }
 
+    const editor = pauseEditor(locale, (deadline) => void this.controller.pause(deadline));
+    grid.append(el("button", {
+      className: "chip",
+      text: t(locale, "ui.settings.until"),
+      attrs: { type: "button", "data-focus-key": "pause-until" },
+      on: { click: editor.show },
+    }));
     this.drawerEl.append(
       el("h2", { className: "drawer-title", text: t(locale, "ui.widget.pauseTitle") }),
       grid,
+      editor.form,
     );
   }
 }

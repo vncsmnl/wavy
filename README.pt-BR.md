@@ -30,14 +30,14 @@
 
 ## O que dá para fazer
 
-- **Receber lembretes no seu horário.** Diga ao Wavy quando você acorda e dorme. Adie ou pause quando estiver sem tempo.
-- **Registrar um copo com um clique.** Use o botão do lembrete ou da janelinha. Clicou sem querer? É só desfazer.
-- **Ver como você está indo.** A água sobe conforme você bebe, e o histórico mostra a semana e o mês.
+- **Receber lembretes no seu horário.** Diga ao Wavy quando você acorda e dorme. O fim de semana pode ter um horário só dele, ou ficar sem lembretes. Sem tempo agora? Adie o lembrete, ou pause todos por 30 minutos, por mais tempo ou até a hora que você escolher.
+- **Registrar um copo com um clique.** Use o botão do lembrete ou da janelinha. Clicou sem querer? É só desfazer. Você escolhe o tamanho do seu copo de sempre, e os Ajustes mostram de quanto em quanto tempo, mais ou menos, o Wavy vai lembrar você.
+- **Ver como você está indo.** A água sobe conforme você bebe, e o histórico mostra a semana e o mês. Esqueceu de registrar um copo? Dá para adicionar depois, no dia de hoje ou em um dia que já passou.
 
   <img width="380" src="docs/images/history.pt-BR.png" alt="O histórico: sete dias como copos enchendo e as bebidas de hoje">
 
-- **Fazer pausas curtas, se quiser.** Ligue lembretes para descansar os olhos, se alongar ou se mexer um pouco. Cada um começa desligado e pode mandar uma notificação ou só dar vida ao ponto do ícone: ele pinga, olha para os lados, se estica ou rola.
-- **Trabalhar sem apito o dia todo.** As pausas esperam você parar de digitar. Se você sair da frente do computador, isso já conta como pausa. Água e pausas, juntas, ficam em até duas notificações por hora, fora um aviso de água que você adiar.
+- **Fazer pausas curtas, se quiser.** Ligue lembretes para descansar os olhos, se alongar ou se mexer um pouco. Cada um começa desligado e pode mandar uma notificação ou só dar vida ao ponto do ícone: ele pinga, olha para os lados, se estica ou rola. A pausa para os olhos tem uma contagem de 20 segundos, que pode terminar com um som suave para você saber a hora de voltar.
+- **Trabalhar sem apito o dia todo.** Os lembretes esperam você parar de digitar, mas só por alguns minutos. Se você sair da frente do computador, o da água espera a sua volta, e o tempo fora já conta como pausa. Água e pausas, juntas, ficam em até duas notificações por hora, fora um aviso de água que você adiar.
 - **Claro ou escuro.** O Wavy segue o seu computador, ou você escolhe nos Ajustes.
 - **Ter uma meta que faz sentido.** Responda a poucas perguntas para receber uma sugestão ou escolha a sua própria meta.
 
@@ -74,13 +74,15 @@ Abra a [página de versões](https://github.com/vncsmnl/wavy/releases/latest) e,
 
 O [guia de instalação](docs/INSTALL.md), em inglês, tem mais detalhes.
 
-Depois de configurar, procure o ícone do Wavy perto do relógio no Windows ou na barra de menus no Mac. No Linux, escolha **Abrir o Wavy** no menu do ícone. Se não aparecer ícone, abra o Wavy de novo pela lista de aplicativos.
+Quando você termina a configuração, a janelinha do Wavy se abre uma vez para se apresentar. Depois disso, procure o ícone do Wavy perto do relógio no Windows ou na barra de menus no Mac. No Linux, escolha **Abrir o Wavy** no menu do ícone. Se não aparecer ícone, abra o Wavy de novo pela lista de aplicativos.
 
 ## Perguntas
 
 **É grátis?** Sim, tudo.
 
-**Preciso de conta ou internet?** Não. O Wavy funciona sem internet.
+**Preciso de conta ou internet?** Não. Os lembretes e os registros funcionam sem internet.
+
+**Como fico sabendo de uma versão nova?** Uma vez por dia, o Wavy pergunta ao GitHub, o site onde ele é publicado, e avisa você se houver novidade. Ele não envia nada sobre você, mas o GitHub vê o seu endereço IP, como qualquer site. Nada é instalado sozinho: você decide se quer baixar. Se preferir, desligue **Buscar atualizações** nos Ajustes.
 
 **Quem vê os meus dados?** Ninguém. Eles ficam no seu computador, e você pode exportar ou apagar tudo nos Ajustes. No Windows, a interface usa o Microsoft Edge WebView2, um componente do sistema com política de privacidade própria da Microsoft.
 

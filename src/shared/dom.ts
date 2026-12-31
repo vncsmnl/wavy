@@ -1,4 +1,5 @@
 import type { Day } from "./contract";
+import { parseTimeInput } from "./i18n";
 
 type AttrValue = string | number | boolean | null | undefined;
 export type Child = Node | string | null | undefined | false;
@@ -252,6 +253,7 @@ export function combineDayAndTime(day: Day, timeStr: string): number | null {
 export interface SavedFocus {
   id: string | null;
   focusKey: string | null;
+  timeDraft?: string;
   selStart: number | null;
   selEnd: number | null;
 }
@@ -274,7 +276,10 @@ export function captureFocus(root: HTMLElement): SavedFocus | null {
       selEnd = null;
     }
   }
-  return { id, focusKey, selStart, selEnd };
+  // Keep unfinished typing separate from the valid time used on blur.
+  const timeDraft = isInput && active.matches(".row-expand .time-input") && parseTimeInput(active.value) === null
+    ? active.value : undefined;
+  return { id, focusKey, selStart, selEnd, timeDraft };
 }
 
 export function restoreFocus(root: HTMLElement, saved: SavedFocus | null): void {
@@ -290,6 +295,7 @@ export function restoreFocus(root: HTMLElement, saved: SavedFocus | null): void 
   target.focus();
   if (target instanceof HTMLInputElement && saved.selStart !== null && saved.selEnd !== null) {
     try {
+      if (saved.timeDraft !== undefined) target.value = saved.timeDraft;
       target.setSelectionRange(saved.selStart, saved.selEnd);
     } catch {
       // number/time inputs do not support setSelectionRange.

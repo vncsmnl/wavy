@@ -6,10 +6,14 @@ mod logging;
 mod platform;
 mod reminders;
 mod tray;
+mod updates;
 mod windows;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool,
+    Ordering::{AcqRel, Acquire, Relaxed},
+};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::async_runtime::spawn_blocking;
@@ -56,6 +60,8 @@ pub fn run() {
             commands::edit_entry,
             commands::delete_entry,
             commands::get_settings,
+            commands::check_updates,
+            commands::open_update,
             commands::save_preferences,
             commands::set_autostart,
             commands::evaluate_profile,
@@ -71,6 +77,7 @@ pub fn run() {
             commands::backup_now,
             commands::preview_import,
             commands::apply_import,
+            commands::discard_import,
             commands::erase_all,
             commands::open_panel,
             commands::resize_widget,
@@ -172,6 +179,7 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
         Err(_) => tracing::error!("the tray icon could not be created"),
     }
     *lock(&app.state::<Shell>().scheduler) = Some(Scheduler::start(engine));
+    updates::start(app.clone());
     tracing::info!(version = %app.package_info().version, "started");
 
     if !started_by_system() || app.state::<Opened>().0.load(Relaxed) {
@@ -202,17 +210,34 @@ fn started_by_system() -> bool {
         || (cfg!(target_os = "macos") && autostart::is_enabled())
 }
 
-/// Runs after every commit, on the thread that made it.
+/// Returns whether onboarding was just completed.
+fn finish_onboarding(done: &AtomicBool, windows: &Windows, onboarded: bool) -> bool {
+    // First, so whoever finds `done` set also finds the widget ready to open.
+    if onboarded && !done.load(Acquire) {
+        windows.onboarded();
+    }
+    !done.swap(onboarded, AcqRel) && onboarded
+}
+
+fn note_onboarded(app: &AppHandle, shell: &Shell, snapshot: &Snapshot) {
+    // Only here, never at start: repeating it would undo a choice made in the system's settings.
+    // A development build must not register itself.
+    if finish_onboarding(
+        &shell.onboarded,
+        &app.state::<Windows>(),
+        snapshot.onboarded,
+    ) && !cfg!(debug_assertions)
+    {
+        autostart::set(true);
+    }
+}
+
+/// Runs after every commit. While one snapshot is being delivered, its thread delivers the next too.
 fn publish(app: &AppHandle, snapshot: &Snapshot) {
     let Some(shell) = app.try_state::<Shell>() else {
         return;
     };
-    let was_onboarded = shell.onboarded.swap(snapshot.onboarded, Relaxed);
-    // Only here, never at start: repeating it would undo a choice made in the system's settings.
-    // A development build must not register itself.
-    if snapshot.onboarded && !was_onboarded && !cfg!(debug_assertions) {
-        autostart::set(true);
-    }
+    note_onboarded(app, &shell, snapshot);
     let old_locale = std::mem::replace(&mut *lock(&shell.locale), snapshot.locale);
     if old_locale != snapshot.locale {
         windows::retitle_panel(app, snapshot.locale);
@@ -350,10 +375,39 @@ fn test_snapshot() -> Snapshot {
         water_due_now: false,
         next_break: None,
         open_break: None,
+        interval_min: None,
         quick_ml: 250,
         snooze_min: 10,
+        break_sound: false,
         onboarded: true,
+        available_update: None,
         locale: Locale::PtBr,
         theme: wavy_core::Theme::System,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A command missing from either list compiles, and then every call to it is refused.
+    #[test]
+    fn every_command_is_declared_and_allowed() {
+        let source = include_str!("lib.rs");
+        let (_, list) = source.split_once("generate_handler![").unwrap();
+        let (list, _) = list.split_once(']').unwrap();
+        let build = include_str!("../build.rs");
+        let allowed = concat!(
+            include_str!("../capabilities/panel.json"),
+            include_str!("../capabilities/widget.json")
+        );
+        let names: Vec<_> = list
+            .split(',')
+            .filter_map(|item| item.trim().strip_prefix("commands::"))
+            .collect();
+        assert!(names.len() > 20);
+        for name in names {
+            assert!(build.contains(&format!("\"{name}\"")), "{name} in build.rs");
+            let permission = format!("\"allow-{}\"", name.replace('_', "-"));
+            assert!(allowed.contains(&permission), "{name} in capabilities");
+        }
     }
 }

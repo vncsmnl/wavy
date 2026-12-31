@@ -13,6 +13,7 @@ use rusqlite::{
     named_params, params,
 };
 use rusqlite_migration::{M, Migrations};
+use serde::de::DeserializeOwned;
 use wavy_core::{
     Entry, ErrorCode, Goal, Kind, Ms, Notice, NoticeKind, NoticeResponse, NoticeStatus,
     Preferences, Profile,
@@ -24,6 +25,8 @@ pub const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/001_initial.sql")),
     M::up(include_str!("../migrations/002_theme.sql")),
     M::up(include_str!("../migrations/003_breaks.sql")),
+    M::up(include_str!("../migrations/004_weekend.sql")),
+    M::up(include_str!("../migrations/005_updates.sql")),
 ];
 
 /// Pause and onboarding live beside the preferences the user edits.
@@ -222,6 +225,13 @@ fn parse_opt<T: FromStr>(row: &Row, column: &str) -> rusqlite::Result<Option<T>>
         .transpose()
 }
 
+/// A column added later is null until the user changes it.
+fn json_or_default<T: DeserializeOwned + Default>(row: &Row, column: &str) -> rusqlite::Result<T> {
+    row.get::<_, Option<String>>(column)?
+        .map_or_else(|| Ok(T::default()), |json| serde_json::from_str(&json))
+        .map_err(|_| bad_text())
+}
+
 fn bad_text() -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(ErrorCode::Storage))
 }
@@ -354,19 +364,9 @@ pub fn preferences(conn: &Connection) -> Result<(Preferences, Flags)> {
             theme: parse(row, "theme")?,
             water_alert: parse(row, "water_alert")?,
             break_sound: row.get("break_sound")?,
-            breaks: row
-                .get::<_, Option<String>>("breaks")?
-                .map(|json| {
-                    serde_json::from_str(&json).map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            0,
-                            rusqlite::types::Type::Text,
-                            Box::new(error),
-                        )
-                    })
-                })
-                .transpose()?
-                .unwrap_or_default(),
+            breaks: json_or_default(row, "breaks")?,
+            check_updates: row.get("check_updates")?,
+            weekend: json_or_default(row, "weekend")?,
         };
         let flags = Flags {
             paused_until_ms: row.get("paused_until_ms")?,
@@ -382,7 +382,8 @@ pub fn save_preferences(conn: &Connection, preferences: &Preferences) -> Result<
     run(
         conn,
         "UPDATE preferences SET wake_min = ?1, sleep_min = ?2, quick_ml = ?3, snooze_min = ?4,
-         initial_level = ?5, sound = ?6, language = ?7, theme = ?8, breaks = ?9, water_alert = ?10, break_sound = ?11",
+         initial_level = ?5, sound = ?6, language = ?7, theme = ?8, breaks = ?9, water_alert = ?10, break_sound = ?11,
+         weekend = ?12, check_updates = ?13",
         params![
             preferences.wake_min,
             preferences.sleep_min,
@@ -395,6 +396,8 @@ pub fn save_preferences(conn: &Connection, preferences: &Preferences) -> Result<
             serde_json::to_string(&preferences.breaks).map_err(|_| ErrorCode::Internal)?,
             preferences.water_alert.as_str(),
             preferences.break_sound,
+            serde_json::to_string(&preferences.weekend).map_err(|_| ErrorCode::Internal)?,
+            preferences.check_updates,
         ],
     )
     .map(drop)
@@ -447,6 +450,16 @@ pub fn insert_goal(conn: &Connection, goal: &Goal) -> Result<()> {
             goal.drinks_ml,
             goal.created_ms,
         ],
+    )
+    .map(drop)
+}
+
+/// Moves the goals that start after `day` to that day.
+pub fn bring_goals_forward(conn: &Connection, day: Date) -> Result<()> {
+    run(
+        conn,
+        "UPDATE goal SET effective_day = ?1 WHERE effective_day > ?1",
+        [day.to_string()],
     )
     .map(drop)
 }
@@ -693,6 +706,17 @@ pub fn last_normal_slot(conn: &Connection, until: Ms) -> Result<Option<Timestamp
          ORDER BY attempted_ms DESC LIMIT 1",
         [until],
         |row| parse(row, "slot"),
+    )
+}
+
+/// Planned slot and real time of each reminder, tests excluded.
+pub fn slots_and_attempts(conn: &Connection, after: Ms, until: Ms) -> Result<Vec<(Timestamp, Ms)>> {
+    all(
+        conn,
+        "SELECT slot, attempted_ms FROM notice
+         WHERE kind <> 'test' AND attempted_ms > ?1 AND attempted_ms <= ?2",
+        [after, until],
+        |row| Ok((parse(row, "slot")?, row.get("attempted_ms")?)),
     )
 }
 

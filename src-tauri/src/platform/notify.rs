@@ -1,11 +1,12 @@
 //! Native notifications. Reports refusals, so the caller can fall back.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 #[cfg(not(windows))]
 use std::time::Duration;
 
 #[cfg(any(windows, target_os = "linux"))]
-use std::{collections::HashMap, sync::Mutex};
+use std::sync::Mutex;
 
 #[cfg(target_os = "linux")]
 use std::sync::PoisonError;
@@ -65,12 +66,13 @@ pub struct Notifications {
     #[cfg_attr(not(windows), allow(dead_code))]
     app_id: String,
     on_answer: OnAnswer,
-    /// The server's number of each notification, to close a reminder that no longer applies. Only
-    /// `dismiss` removes one: a server may keep a notification on screen after a button press.
+    /// The server's number of each notification, to close a reminder that no longer applies.
+    /// Kept after an action answer because a server may leave the notification on screen until
+    /// `dismiss`; removed when the notification closes or its wait ends without an answer.
     #[cfg(target_os = "linux")]
-    shown: Mutex<HashMap<String, u32>>,
+    shown: Arc<Mutex<HashMap<String, u32>>>,
     #[cfg(windows)]
-    break_toasts: Mutex<HashMap<String, windows::UI::Notifications::ToastNotification>>,
+    toasts: Mutex<HashMap<String, windows::UI::Notifications::ToastNotification>>,
 }
 
 impl Notifications {
@@ -79,9 +81,9 @@ impl Notifications {
             app_id,
             on_answer,
             #[cfg(target_os = "linux")]
-            shown: Mutex::default(),
+            shown: Arc::default(),
             #[cfg(windows)]
-            break_toasts: Mutex::default(),
+            toasts: Mutex::default(),
         };
         #[cfg(windows)]
         notifications.clear_breaks();
@@ -91,6 +93,9 @@ impl Notifications {
 
 /// The action and the label of each button.
 fn buttons(message: &Message) -> Vec<(String, &str)> {
+    if message.id.starts_with("update:") {
+        return vec![("release".into(), &message.main_label)];
+    }
     // The volume travels with the button, because the quick volume may change before the press.
     let action = match message.main_action {
         wavy_engine::ReminderAction::Log(ml) => format!("{LOG}{ml}"),
@@ -106,7 +111,7 @@ fn buttons(message: &Message) -> Vec<(String, &str)> {
 /// `None` as the action is a click on the notification itself.
 fn answer(action: Option<&str>) -> Option<Answer> {
     match action {
-        None => Some(Answer::Open),
+        None | Some("release") => Some(Answer::Open),
         Some("done") => Some(Answer::Done),
         Some(SNOOZE) => Some(Answer::Snooze),
         Some(action) => {
@@ -125,6 +130,15 @@ fn answer_to(response: &NotificationResponse) -> Option<Answer> {
     }
 }
 
+/// Removes a Linux notification id once its wait ends without an answer, unless a newer entry
+/// replaced the same key. Answered notifications stay for `dismiss` to close them.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn forget_shown(shown: &mut HashMap<String, u32>, id: &str, number: u32, answered: bool) {
+    if !answered && shown.get(id) == Some(&number) {
+        shown.remove(id);
+    }
+}
+
 #[cfg(not(windows))]
 fn add_buttons(notification: &mut Notification, message: &Message) {
     for (action, label) in buttons(message) {
@@ -136,7 +150,6 @@ fn add_buttons(notification: &mut Notification, message: &Message) {
 mod toast {
     use std::fmt::Write;
     use std::sync::PoisonError;
-    use tauri_winrt_notification::{Duration, Sound, Toast};
 
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
@@ -145,6 +158,7 @@ mod toast {
     };
     use windows::core::{HSTRING, IInspectable, Interface, h};
 
+    const WATER_GROUP: &HSTRING = h!("wavywater");
     const BREAK_GROUP: &HSTRING = h!("wavybreak");
 
     use super::{Message, Notifications, Permission, Refused, answer, buttons};
@@ -156,35 +170,16 @@ mod toast {
             if self.permission() == Permission::Denied {
                 return Err(Refused);
             }
-            if let Some(tag) = break_tag(&message.id) {
-                return self.show_break(message, &tag).map_err(|_| Refused);
-            }
-            let id = message.id.clone();
-            let on_answer = self.on_answer.clone();
-            let mut toast = Toast::new(self.toast_id())
-                .title("Wavy")
-                .text1(&message.body)
-                // `None` makes the toast silent.
-                .sound(message.sound.then_some(Sound::Default))
-                .duration(Duration::Long)
-                .on_activated(move |action| {
-                    if let Some(answer) = answer(action.as_deref()) {
-                        on_answer(&id, answer);
-                    }
-                    Ok(())
-                });
-            for (action, label) in buttons(message) {
-                toast = toast.add_button(label, &action);
-            }
-            toast.show().map_err(|_| Refused)
+            self.show_toast(message).map_err(|_| Refused)
         }
 
-        fn show_break(&self, message: &Message, tag: &HSTRING) -> windows::core::Result<()> {
+        fn show_toast(&self, message: &Message) -> windows::core::Result<()> {
+            let (group, tag) = toast_key(&message.id);
             let xml = XmlDocument::new()?;
-            xml.LoadXml(&HSTRING::from(break_xml(message)))?;
+            xml.LoadXml(&HSTRING::from(toast_xml(message)))?;
             let toast = ToastNotification::CreateToastNotification(&xml)?;
-            toast.SetTag(tag)?;
-            toast.SetGroup(BREAK_GROUP)?;
+            toast.SetTag(&tag)?;
+            toast.SetGroup(group)?;
             let id = message.id.clone();
             let callback = self.on_answer.clone();
             toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
@@ -204,7 +199,7 @@ mod toast {
             let app_id = HSTRING::from(self.toast_id());
             let notifier = ToastNotificationManager::CreateToastNotifierWithId(&app_id)?;
             notifier.Show(&toast)?;
-            self.break_toasts
+            self.toasts
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(message.id.clone(), toast);
@@ -212,12 +207,10 @@ mod toast {
         }
 
         pub fn dismiss(&self, id: &str) {
-            let Some(tag) = break_tag(id) else {
-                return;
-            };
+            let (group, tag) = toast_key(id);
             let app_id = HSTRING::from(self.toast_id());
             let toast = self
-                .break_toasts
+                .toasts
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(id);
@@ -227,7 +220,7 @@ mod toast {
                 let _ = notifier.Hide(&toast);
             }
             if let Ok(history) = ToastNotificationManager::History() {
-                let _ = history.RemoveGroupedTagWithId(&tag, BREAK_GROUP, &app_id);
+                let _ = history.RemoveGroupedTagWithId(&tag, group, &app_id);
             }
         }
 
@@ -260,21 +253,24 @@ mod toast {
         /// drops toasts from unknown ones. Development builds borrow the id of PowerShell.
         fn toast_id(&self) -> &str {
             if cfg!(debug_assertions) {
-                Toast::POWERSHELL_APP_ID
+                r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
             } else {
                 &self.app_id
             }
         }
     }
 
-    fn break_tag(id: &str) -> Option<HSTRING> {
-        let tag: String = id
-            .strip_prefix("break:")?
+    fn toast_key(id: &str) -> (&'static HSTRING, HSTRING) {
+        let (group, uuid) = match id.strip_prefix("break:") {
+            Some(uuid) => (BREAK_GROUP, uuid),
+            None => (WATER_GROUP, id),
+        };
+        let tag: String = uuid
             .chars()
             .filter(|character| character.is_ascii_alphanumeric())
             .take(16)
             .collect();
-        Some(HSTRING::from(tag))
+        (group, HSTRING::from(tag))
     }
 
     fn xml_escape(value: &str) -> String {
@@ -285,7 +281,7 @@ mod toast {
             .replace('"', "&quot;")
     }
 
-    fn break_xml(message: &Message) -> String {
+    fn toast_xml(message: &Message) -> String {
         let mut xml = format!(
             r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>Wavy</text><text>{}</text></binding></visual><actions>"#,
             xml_escape(&message.body),
@@ -305,6 +301,48 @@ mod toast {
             r#"</actions><audio silent="true"/></toast>"#
         });
         xml
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn water_and_breaks_have_separate_history_keys() {
+            let id = "01234567-89ab-4cde-8012-3456789abcde";
+            let (group, tag) = toast_key(id);
+            assert_eq!(group, WATER_GROUP);
+            assert_eq!(&tag, h!("0123456789ab4cde"));
+            assert_ne!(group, BREAK_GROUP);
+            assert_eq!(toast_key(&format!("break:{id}")), (BREAK_GROUP, tag));
+        }
+
+        #[test]
+        fn water_xml_preserves_actions_and_sound() {
+            let mut message = Message {
+                id: "water".into(),
+                body: "Drink <water> & rest".into(),
+                main_label: "Log & go".into(),
+                main_action: wavy_engine::ReminderAction::Log(350),
+                snooze_label: Some("Later".into()),
+                sound: true,
+            };
+            assert_eq!(
+                toast_xml(&message),
+                concat!(
+                    r#"<toast duration="long"><visual><binding template="ToastGeneric">"#,
+                    "<text>Wavy</text><text>Drink &lt;water&gt; &amp; rest</text>",
+                    "</binding></visual><actions>",
+                    r#"<action content="Log &amp; go" arguments="log:350"/>"#,
+                    r#"<action content="Later" arguments="snooze"/></actions></toast>"#,
+                )
+            );
+            message.sound = false;
+            message.snooze_label = None;
+            let xml = toast_xml(&message);
+            assert!(xml.ends_with(r#"</actions><audio silent="true"/></toast>"#));
+            assert!(!xml.contains("snooze"));
+        }
     }
 }
 
@@ -417,27 +455,31 @@ mod desktop {
             let handle = within(CALL_LIMIT, notification.show_async())
                 .and_then(Result::ok)
                 .ok_or(Refused)?;
-            self.lock_shown().insert(message.id.clone(), handle.id());
-            if has_buttons {
-                self.wait(message.id.clone(), handle);
-            }
+            lock_shown(&self.shown).insert(message.id.clone(), handle.id());
+            // Always wait so `shown` drops closed or expired ids even on servers without actions.
+            self.wait(message.id.clone(), handle, has_buttons);
             Ok(())
         }
 
-        fn wait(&self, id: String, handle: NotificationHandle) {
+        fn wait(&self, id: String, handle: NotificationHandle, has_buttons: bool) {
+            let number = handle.id();
             let on_answer = self.on_answer.clone();
+            let shown = self.shown.clone();
             std::thread::spawn(move || {
+                let mut answered = false;
                 let wait = handle.wait_for_action_async(|response: &NotificationResponse| {
-                    if let Some(answer) = answer_to(response) {
+                    if has_buttons && let Some(answer) = answer_to(response) {
+                        answered = true;
                         on_answer(&id, answer);
                     }
                 });
                 within(ANSWER_LIMIT, wait);
+                forget_shown(&mut lock_shown(&shown), &id, number, answered);
             });
         }
 
         pub fn dismiss(&self, id: &str) {
-            let number = self.lock_shown().remove(id);
+            let number = lock_shown(&self.shown).remove(id);
             if let Some(number) = number {
                 within(CALL_LIMIT, ask("CloseNotification", &(number,)));
             }
@@ -454,10 +496,10 @@ mod desktop {
         pub fn request_permission(&self) -> Permission {
             self.permission()
         }
+    }
 
-        fn lock_shown(&self) -> MutexGuard<'_, HashMap<String, u32>> {
-            self.shown.lock().unwrap_or_else(PoisonError::into_inner)
-        }
+    fn lock_shown(shown: &Mutex<HashMap<String, u32>>) -> MutexGuard<'_, HashMap<String, u32>> {
+        shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What the notification server can do. `None` without a server.
@@ -521,5 +563,27 @@ mod tests {
         // One that cannot be snoozed again.
         message.snooze_label = None;
         assert_eq!(answers(&message), [Some(Answer::Log(350))]);
+    }
+
+    #[test]
+    fn closed_notification_is_forgotten_without_touching_newer_or_answered_entries() {
+        let mut shown = HashMap::from([("a".to_owned(), 10), ("b".to_owned(), 20)]);
+
+        // An answered notification stays in `shown` so `dismiss` can still close it.
+        forget_shown(&mut shown, "a", 10, true);
+        assert_eq!(shown.get("a"), Some(&10));
+
+        // Closing an older notification for the same key does not remove the newer entry.
+        forget_shown(&mut shown, "a", 9, false);
+        assert_eq!(shown.get("a"), Some(&10));
+
+        // Closing the matching notification without an answer removes it.
+        forget_shown(&mut shown, "a", 10, false);
+        assert!(!shown.contains_key("a"));
+        assert_eq!(shown.get("b"), Some(&20));
+
+        // Closing after `dismiss` already removed the key is a no-op.
+        forget_shown(&mut shown, "a", 10, false);
+        assert_eq!(shown.get("b"), Some(&20));
     }
 }

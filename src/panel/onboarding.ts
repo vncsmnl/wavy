@@ -83,6 +83,13 @@ export function screeningFromBoxes(checked: readonly boolean[]): "yes" | null {
   return checked.some(Boolean) ? "yes" : null;
 }
 
+/** Locale key of the line that says where Wavy is once this window closes. */
+export function homeKey(tray: boolean, userAgent = navigator.userAgent): string {
+  if (!tray) return "ui.onboarding.home.menu";
+  if (userAgent.includes("Windows")) return "ui.onboarding.home.windows";
+  return userAgent.includes("Macintosh") ? "ui.onboarding.home.mac" : "ui.onboarding.home.tray";
+}
+
 export class OnboardingFlow {
   step: OnboardingStep = "health";
   // Local UI flags only; never persisted or transmitted.
@@ -221,6 +228,8 @@ export class OnboardingFlow {
     const profileSnap = { ...this.profile };
     this.pending = true;
     this.errorCode = null;
+    // Clear the old estimate now: a failure must not leave it beside the new amount.
+    this.evaluation = null;
     this.evalKey = null;
     try {
       const ev = await this.deps.evaluateProfile(profileSnap, reqFood, reqDrinks);
@@ -364,6 +373,7 @@ export class OnboardingFlow {
     if (!this.evaluation || this.evaluation.pureMl === null || this.evalKey !== targetKey) {
       this.pending = true;
       this.errorCode = null;
+      this.evaluation = null;
       try {
         const ev = await this.deps.evaluateProfile(this.profile, valid.foodMl, valid.drinksMl);
         if (!this.alive()) return false;
@@ -576,7 +586,13 @@ export class OnboardingView {
           this.wakeDraft = wake;
           this.sleepDraft = sleep;
         },
-        onCommit: (w, s) => this.runFlow(this.flow.saveWakeSleep(w, s), true),
+        onCommit: (w, s) => {
+          this.runFlow(this.flow.saveWakeSleep(w, s).then(() => {
+            if (!this.flow.errorCode) return;
+            this.wakeDraft = formatMinutes(this.flow.preferences.wakeMin);
+            this.sleepDraft = formatMinutes(this.flow.preferences.sleepMin);
+          }), true);
+        },
       }),
     );
   }
@@ -1019,7 +1035,7 @@ export class OnboardingView {
       el("h1", { className: "panel-title-lg", text: t(loc, "ui.onboarding.estimateTitle") }),
       el("div", { className: "gap-16" }),
       el("div", { className: "goal-display" }, [
-        el("span", { className: "goal-display__num", text: formatNumber(loc, pureMl) }),
+        el("span", { className: "goal-display__num", text: pureMl > 0 ? formatNumber(loc, pureMl) : "—" }),
         el("span", { className: "goal-display__unit", text: t(loc, "ui.onboarding.mlPerDay") }),
       ]),
       el("div", { className: "gap-6" }),
@@ -1042,10 +1058,24 @@ export class OnboardingView {
     footer.append(
       el("button", {
         className: "btn btn--primary btn--fill",
-        text: t(loc, "ui.onboarding.useGoalMl", { ml: formatNumber(loc, pureMl) }),
+        text: pureMl > 0
+          ? t(loc, "ui.onboarding.useGoalMl", { ml: formatNumber(loc, pureMl) })
+          : t(loc, "ui.onboarding.useGoal"),
         attrs: { type: "button", "data-focus-key": "onb-use-estimate", disabled: this.flow.pending || pureMl <= 0 || undefined },
         on: { click: () => this.runFlow(this.flow.finishCalculated()) },
       }),
+    );
+    if (!ev && !this.flow.pending) {
+      footer.append(
+        el("button", {
+          className: "btn btn--secondary btn--fill",
+          text: t(loc, "ui.common.retry"),
+          attrs: { type: "button", "data-focus-key": "onb-retry-estimate" },
+          on: { click: () => void this.retryEstimate() },
+        }),
+      );
+    }
+    footer.append(
       el("button", {
         className: "btn btn--link btn--fill",
         text: t(loc, "ui.onboarding.chooseOther"),
@@ -1061,6 +1091,17 @@ export class OnboardingView {
         },
       }),
     );
+  }
+
+  private async retryEstimate(): Promise<void> {
+    const refresh = this.flow.refreshEstimate();
+    this.runFlow(refresh);
+    await refresh;
+    // The button goes away while the estimate loads and would take the focus with it.
+    if (!this.isAlive() || document.activeElement !== document.body) return;
+    this.container
+      .querySelector<HTMLElement>('[data-focus-key="onb-retry-estimate"], [data-focus-key="onb-use-estimate"]:enabled')
+      ?.focus();
   }
 
   private renderManual(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
@@ -1150,6 +1191,8 @@ export class OnboardingView {
       el("h1", { className: "panel-title-lg", text: t(loc, "ui.breaks.onboarding") }),
       el("p", { className: "panel-sub", text: t(loc, "ui.breaks.onboardingNote") }),
       rows,
+      el("div", { className: "gap-16" }),
+      el("p", { className: "note", text: t(loc, homeKey(this.flow.tray)) }),
       el("div", { className: "panel-spacer" }),
     );
     this.renderBreakStepFooter(footer, loc, () => this.flow.backFromBreaks(),

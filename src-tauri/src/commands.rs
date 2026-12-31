@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use wavy_core::{
     BreakKind, BreakResponse, EntryEdit, ErrorCode, Evaluation, GoalInput, History, ImportPreview,
-    NewEntry, Notice, PauseFor, Preferences, Profile, Settings, Snapshot,
+    NewEntry, Notice, PauseRequest, Preferences, Profile, Settings, Snapshot,
 };
 use wavy_engine::{Engine, ExportFormat, Result};
 
@@ -53,6 +53,26 @@ async fn engine<T: Send + 'static>(
     work: impl FnOnce(&Engine) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     blocking(app, move |_, shell| work(&shell.engine)).await
+}
+
+#[tauri::command]
+pub async fn check_updates(app: AppHandle) -> Result<Option<String>> {
+    blocking(app, |_, shell| {
+        shell.engine.check_updates(true, crate::updates::fetch)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn open_update(app: AppHandle) -> Result<()> {
+    engine(app, |engine| {
+        let version = engine
+            .snapshot()?
+            .available_update
+            .ok_or(ErrorCode::Unsupported)?;
+        crate::updates::open(&version)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -114,7 +134,13 @@ pub async fn evaluate_profile(
 
 #[tauri::command]
 pub async fn save_profile(app: AppHandle, profile: Profile, goal: GoalInput) -> Result<Snapshot> {
-    engine(app, |engine| engine.save_profile(profile, goal)).await
+    blocking(app, |app, shell| {
+        let snapshot = shell.engine.save_profile(profile, goal)?;
+        // Another thread may still be delivering it, and onboarding closes its window next.
+        crate::note_onboarded(app, shell, &snapshot);
+        Ok(snapshot)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -128,8 +154,8 @@ pub async fn snooze(app: AppHandle, notice_id: Option<String>) -> Result<Snapsho
 }
 
 #[tauri::command]
-pub async fn pause(app: AppHandle, duration: PauseFor) -> Result<Snapshot> {
-    engine(app, move |engine| engine.pause(duration)).await
+pub async fn pause(app: AppHandle, duration: PauseRequest) -> Result<Snapshot> {
+    engine(app, move |engine| engine.set_pause(duration)).await
 }
 
 #[tauri::command]
@@ -192,6 +218,15 @@ pub async fn preview_import(window: WebviewWindow) -> Result<ImportPreview> {
                 .blocking_pick_file(),
         )?;
         shell.engine.preview_import(&path)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn discard_import(app: AppHandle, token: String) -> Result<()> {
+    engine(app, move |engine| {
+        engine.discard_import(&token);
+        Ok(())
     })
     .await
 }

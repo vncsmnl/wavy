@@ -45,11 +45,21 @@ text_enum!(Theme { System = "system", Light = "light", Dark = "dark" });
 text_enum!(Mode { Active = "active", NoGoal = "noGoal", Passive = "passive" });
 text_enum!(
     /// Why no reminder will be sent right now.
-    Hold { GoalMet = "goalMet", Paused = "paused", Asleep = "asleep", TooFast = "tooFast" }
+    Hold {
+        GoalMet = "goalMet", Paused = "paused", Asleep = "asleep", DayOff = "dayOff",
+        TooFast = "tooFast",
+    }
 );
 text_enum!(PauseFor {
-    OneHour = "1h", TwoHours = "2h", Tomorrow = "tomorrow", Forever = "forever", Off = "off",
+    HalfHour = "30m", OneHour = "1h", TwoHours = "2h", Tomorrow = "tomorrow", Forever = "forever", Off = "off",
 });
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum PauseRequest {
+    Preset(PauseFor),
+    Until { until_ms: Ms },
+}
+
 text_enum!(EvaluationStatus {
     Complete = "complete", Partial = "partial", Insufficient = "insufficient", Blocked = "blocked",
 });
@@ -89,9 +99,12 @@ pub struct Snapshot {
     pub water_due_now: bool,
     pub next_break: Option<NextBreak>,
     pub open_break: Option<OpenBreak>,
+    pub interval_min: Option<u32>,
     pub quick_ml: u32,
     pub snooze_min: u32,
+    pub break_sound: bool,
     pub onboarded: bool,
+    pub available_update: Option<String>,
     pub locale: Locale,
     pub theme: Theme,
 }
@@ -166,12 +179,27 @@ impl Default for Profile {
     }
 }
 
+/// Waking hours on Saturday and Sunday.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Weekend {
+    /// The same hours as weekdays.
+    #[default]
+    Same,
+    #[serde(rename_all = "camelCase")]
+    Own { wake_min: u32, sleep_min: u32 },
+    /// No reminders. The diary still works.
+    Off,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
     /// Minutes after local midnight.
     pub wake_min: u32,
     pub sleep_min: u32,
+    pub weekend: Weekend,
+    pub check_updates: bool,
     pub quick_ml: u32,
     pub snooze_min: u32,
     pub initial_level: u8,
@@ -188,6 +216,8 @@ impl Default for Preferences {
         Self {
             wake_min: 7 * 60,
             sleep_min: 23 * 60,
+            weekend: Weekend::Same,
+            check_updates: true,
             quick_ml: 250,
             snooze_min: 10,
             initial_level: 3,

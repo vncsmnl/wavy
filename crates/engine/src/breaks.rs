@@ -10,11 +10,11 @@ use crate::work::{JITTER_MS, MINUTE_MS, Work};
 use crate::{Reminder, ReminderAction, Result};
 
 const AWAY: Duration = Duration::from_secs(180);
-const SPACING: Ms = 10 * MINUTE_MS;
+pub(crate) const SPACING: Ms = 10 * MINUTE_MS;
 const COMBINE: Ms = 5 * MINUTE_MS;
 const HOUR: Ms = 60 * MINUTE_MS;
 const BACKOFF: Ms = 2 * HOUR;
-const INPUT_GAP: Duration = Duration::from_secs(5);
+pub(crate) const INPUT_GAP: Duration = Duration::from_secs(5);
 const EXPIRE: Ms = 2 * MINUTE_MS;
 
 #[derive(Clone, Copy)]
@@ -43,10 +43,13 @@ pub(crate) struct Breaks {
     last_message: [Option<String>; 3],
     active: Option<Open>,
     test: Option<Open>,
-    away: bool,
+    pub(crate) away: bool,
+    pub(crate) water_wait: Option<crate::work::WaterWait>,
     sent: [Option<Sent>; 2],
+    // Releases share the budget but never delay water or extend break cooldowns.
+    pub(crate) releases: [Option<Ms>; 2],
     unanswered: u8,
-    idle: Option<Duration>,
+    pub(crate) idle: Option<Duration>,
     pub(crate) input_wait: bool,
     pub(crate) water_due: bool,
     pub(crate) last_test: Option<Ms>,
@@ -58,6 +61,12 @@ impl Breaks {
         self.water_due = false;
         close(&mut self.active, dismissed);
         close(&mut self.test, dismissed);
+    }
+
+    /// For another diary: nothing from the old one may stay open or count against it.
+    pub(crate) fn reset(&mut self, dismissed: &mut Vec<String>) {
+        self.interrupt(dismissed);
+        *self = Self::default();
     }
 
     pub(crate) fn next(&self, now: Ms) -> Option<NextBreak> {
@@ -136,6 +145,9 @@ impl Breaks {
     }
 
     pub(crate) fn rewind(&mut self, now: Ms) {
+        for at in self.releases.iter_mut().flatten() {
+            *at = (*at).min(now);
+        }
         for sent in self.sent.iter_mut().flatten() {
             sent.at = sent.at.min(now);
         }
@@ -159,12 +171,14 @@ fn close(open: &mut Option<Open>, dismissed: &mut Vec<String>) {
 }
 
 impl Work<'_> {
-    pub(crate) fn refresh_breaks(&mut self, sampled: Option<Option<Duration>>) -> Result<()> {
+    pub(crate) fn sample_presence(&mut self, sampled: Option<Option<Duration>>) {
         if let Some(idle) = sampled {
             self.breaks.away = idle.is_some_and(|idle| idle >= AWAY);
             self.breaks.idle = idle;
         }
+    }
 
+    pub(crate) fn refresh_breaks(&mut self) -> Result<()> {
         let (preferences, flags) = storage::preferences(self.conn)?;
         let enabled = flags.onboarded
             && !flags.paused_forever
@@ -301,29 +315,25 @@ impl Work<'_> {
         let now = self.now_ms;
         if self
             .breaks
-            .protected_until(now)
+            .backoff_until(now)
             .is_some_and(|until| now < until)
-            || self
-                .breaks
-                .backoff_until(now)
-                .is_some_and(|until| now < until)
             || storage::open_notice(self.conn)?.is_some()
         {
             return Ok(false);
         }
+        self.notification_budget(preferences)
+    }
+
+    pub(crate) fn notification_budget(&self, preferences: &Preferences) -> Result<bool> {
+        let now = self.now_ms;
         let water = storage::sent_water(self.conn, now - HOUR, now + SPACING)?;
-        if water.iter().any(|&at| at > now - SPACING) {
-            return Ok(false);
-        }
-        let count_at = |at: Ms| {
-            water
-                .iter()
-                .copied()
-                .chain(self.breaks.sent.iter().flatten().map(|sent| sent.at))
-                .filter(|&sent| sent > at - HOUR)
-                .count()
-        };
-        if count_at(now) >= 2 {
+        let recent = water
+            .iter()
+            .copied()
+            .chain(self.breaks.sent.iter().flatten().map(|sent| sent.at))
+            .chain(self.breaks.releases.iter().flatten().copied());
+        let count_at = |at: Ms| recent.clone().filter(|&sent| sent > at - HOUR).count();
+        if recent.clone().any(|sent| sent > now - SPACING) || count_at(now) >= 2 {
             return Ok(false);
         }
         if let Some(next) = self
@@ -336,7 +346,12 @@ impl Work<'_> {
             }
             if next < now + HOUR
                 && let Some((_, goal_ml)) = self.reminder_goal()?
-                && next + i64::from(schedule::interval_min(preferences, goal_ml)) * MINUTE_MS
+                && next
+                    + i64::from(schedule::interval_at(
+                        &self.zoned(next)?,
+                        preferences,
+                        goal_ml,
+                    )) * MINUTE_MS
                     < now + HOUR
             {
                 return Ok(false);

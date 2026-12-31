@@ -7,6 +7,7 @@ mod scheduler;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod work;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -22,6 +23,7 @@ use wavy_core::{ErrorCode, Locale, Ms, Snapshot};
 
 pub use operations::ExportFormat;
 pub use scheduler::Scheduler;
+pub use updates::version_number;
 
 use storage::Everything;
 use work::Work;
@@ -122,8 +124,10 @@ pub struct Engine {
     on_change: OnChange,
     state: Mutex<State>,
     outbox: Mutex<Outbox>,
-    pending_import: Mutex<Option<PendingImport>>,
+    pending_import: Mutex<Imports>,
     waker: Mutex<Option<Sender<()>>>,
+    /// The update check whose notice the system refused. Kept in memory: a restart may try again.
+    refused_check: Mutex<Option<Ms>>,
 }
 
 struct State {
@@ -143,6 +147,12 @@ struct Outbox {
     newest: u64,
     waiting: Option<Snapshot>,
     delivering: bool,
+}
+
+#[derive(Default)]
+struct Imports {
+    generation: u64,
+    pending: Option<PendingImport>,
 }
 
 struct PendingImport {
@@ -193,6 +203,7 @@ impl State {
         &mut self,
         clock: &dyn Clock,
         languages: &[String],
+        presence: &dyn Presence,
         sampled: Option<Option<Duration>>,
         action: impl FnOnce(&mut Work) -> Result<T>,
     ) -> Result<Done<T>> {
@@ -202,10 +213,13 @@ impl State {
         let transaction = storage::begin(self.conn.as_mut().ok_or(ErrorCode::Storage)?)?;
         let mut work = Work::load(&transaction, now, languages)?;
         work.breaks = self.breaks.clone();
-        work.catch_up(self.seen.as_ref())?;
-        work.refresh_breaks(sampled)?;
+        work.sample_presence(sampled);
+        work.catch_up(self.seen.as_ref(), || {
+            sampled.unwrap_or_else(|| presence.idle())
+        })?;
+        work.refresh_breaks()?;
         let value = action(&mut work)?;
-        work.refresh_breaks(None)?;
+        work.refresh_breaks()?;
         let snapshot = work.snapshot()?;
         let breaks = std::mem::take(&mut work.breaks);
         let now_ms = work.now_ms;
@@ -242,9 +256,13 @@ impl Engine {
         sampled: Option<Option<Duration>>,
         action: impl FnOnce(&mut Work) -> Result<T>,
     ) -> Result<(T, Snapshot)> {
-        let done =
-            self.state()?
-                .run(&*self.clock, &self.config.system_languages, sampled, action)?;
+        let done = self.state()?.run(
+            &*self.clock,
+            &self.config.system_languages,
+            &*self.presence,
+            sampled,
+            action,
+        )?;
         Ok(self.after(caller, done))
     }
 

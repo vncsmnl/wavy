@@ -91,6 +91,29 @@ describe("time field", () => {
     return { input, changes, type, press, leave };
   }
 
+  it.each([
+    ["130", "01:30"], ["230", "02:30"], ["030", "00:30"], ["100", "01:00"],
+    ["1300", "13:00"], ["0730", "07:30"], ["730", "07:30"], ["7", "07:00"],
+  ])("accepts %s on blur", async (typed, expected) => {
+    const { input, changes, type, leave } = field("09:00");
+    type(typed);
+    if (/^[012]\d{2}$/.test(typed)) expect(input.value).toBe(typed);
+    await leave();
+    expect(changes).toEqual([expected]);
+  });
+
+  it.each(["pointercancel", "blur", "pointermove"])("finishes a canceled press on %s", async (event) => {
+    const { input, changes, type, leave } = field("09:00");
+    type("730");
+    window.dispatchEvent(new Event("pointerdown"));
+    await leave();
+    expect(input.value).toBe("07:30");
+    expect(changes).toEqual([]);
+    window.dispatchEvent(new MouseEvent(event, { buttons: 0 }));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(changes).toEqual(["07:30"]);
+  });
+
   it("never asks for AM or PM and adds the colon while typing", async () => {
     const { input, changes, type, leave } = field("07:00");
     expect(input.type).toBe("text");

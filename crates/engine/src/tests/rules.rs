@@ -35,6 +35,20 @@ fn logging_adds_edits_and_deletes() {
 }
 
 #[test]
+fn adding_yesterdays_water_keeps_the_open_reminder_and_tone() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    rig.run_until("2026-12-30 16:01");
+    let before = rig.snapshot();
+    assert!(before.open_notice_id.is_some());
+    assert_eq!(before.level, 4);
+    let past = entry(Kind::Water, 250, Some(ms("2026-12-29 12:00")));
+    let after = rig.engine.add_entry(past).unwrap();
+    assert_eq!(after.open_notice_id, before.open_notice_id);
+    assert_eq!((after.level, after.ignored), (before.level, before.ignored));
+    assert_eq!(after.pure_ml, before.pure_ml);
+}
+
+#[test]
 fn past_entries_change_totals_only() {
     let rig = Rig::ready("2026-12-30 07:00");
     rig.run_until("2026-12-30 08:01");
@@ -316,12 +330,13 @@ fn a_new_starting_level_applies_today() {
 
 #[test]
 fn a_goal_that_became_unsafe_before_its_day_never_reminds() {
-    let rig = Rig::ready("2026-12-31 07:00");
-    rig.engine.save_goal(manual(9000)).unwrap();
-    // The clock is corrected to a day when another goal is in force, and the day gets shorter.
-    rig.jump("2026-12-30 07:00");
-    rig.engine.save_goal(manual(2000)).unwrap();
+    let rig = Rig::ready("2026-12-30 07:00");
     rig.engine.save_preferences(hours(7 * 60, 11 * 60)).unwrap();
+    // Wavy no longer leaves such a goal behind, but earlier versions did.
+    rig.sql(
+        "INSERT INTO goal (id, effective_day, method, pure_ml, created_ms)
+         VALUES ('later', '2026-12-31', 'manual', 9000, 1)",
+    );
     rig.jump("2026-12-31 07:00");
     assert_eq!(rig.next(), None);
     rig.run_until("2026-12-31 07:20");

@@ -30,14 +30,14 @@
 
 ## What you can do
 
-- **Get reminders on your schedule.** Tell Wavy when you wake and sleep. Snooze or pause it when you're busy.
-- **Log a glass in one click.** Press the button on the reminder or in the small window. Undo it if you tapped by mistake.
-- **See how you're doing.** The water rises as you drink, and the history shows your week and month.
+- **Get reminders on your schedule.** Tell Wavy when you wake and sleep. Weekends can have their own hours, or no reminders at all. When you're busy, snooze a reminder, or pause for 30 minutes, longer, or until a time you choose.
+- **Log a glass in one click.** Press the button on the reminder or in the small window. Undo it if you tapped by mistake. You choose the size of your usual glass, and Settings shows about how often Wavy will remind you.
+- **See how you're doing.** The water rises as you drink, and the history shows your week and month. Forgot to log a glass? Add it to today or to a past day.
 
   <img width="380" src="docs/images/history.png" alt="The history: seven days as filling glasses, and today's drinks">
 
-- **Take short breaks, if you want them.** Turn on reminders to rest your eyes, stretch or move a little. Each one is off until you choose it, and can send a notification or just wake up the dot on the icon: it drips, looks around, stretches or rolls.
-- **Work without constant pinging.** Break reminders wait for a pause in your typing. If you step away, that counts as a break. Water and breaks together send at most two notifications in an hour, plus any water reminder you snoozed.
+- **Take short breaks, if you want them.** Turn on reminders to rest your eyes, stretch or move a little. Each one is off until you choose it, and can send a notification or just wake up the dot on the icon: it drips, looks around, stretches or rolls. The eye break has a 20-second countdown, and it can end with a soft tone so you know when to look back.
+- **Work without constant pinging.** Reminders wait a few minutes for a pause in your typing. If you step away, water waits until you're back, and the time away counts as a break. Water and breaks together send at most two notifications in an hour, plus any water reminder you snoozed.
 - **Light or dark.** Wavy follows your computer, or you choose in Settings.
 - **Get a goal that makes sense.** Answer a few short questions for a suggestion, or set your own goal.
 
@@ -67,15 +67,22 @@ Open the [Releases page](https://github.com/vncsmnl/wavy/releases/latest) and, u
 | Debian or Ubuntu | `amd64.deb`, or `arm64.deb` for ARM |
 | Fedora | `x86_64.rpm`, or `aarch64.rpm` for ARM |
 
-**Windows and Mac show a warning the first time you open Wavy.** That happens because Wavy has no paid certificate. The [installation guide](docs/INSTALL.md) shows what to click.
+**Windows and Mac show a warning the first time you open Wavy.** That happens because Wavy has no paid certificate.
 
-After setup, look for the Wavy icon near the clock on Windows, or in the menu bar on a Mac. On Linux, choose **Open Wavy** from the icon menu. If you see no icon there, open Wavy again from your apps.
+- **Windows:** click **More info**, then **Run anyway**.
+- **Mac:** close the message, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+The [installation guide](docs/INSTALL.md) has more details.
+
+When you finish setup, Wavy's small window opens once to say hello. After that, look for the Wavy icon near the clock on Windows, or in the menu bar on a Mac. On Linux, choose **Open Wavy** from the icon menu. If you see no icon there, open Wavy again from your apps.
 
 ## Questions
 
 **Is it free?** Yes, all of it.
 
-**Do I need an account or the internet?** No. Wavy works offline.
+**Do I need an account or the internet?** No. Reminders and logging work offline.
+
+**How do I know there's a new version?** Once a day, Wavy asks GitHub, the site where it is published, and tells you if there is one. It sends nothing about you, but GitHub sees your IP address, as any website does. Nothing is installed by itself: you decide whether to download it. To stop this, turn off **Check for updates** in Settings.
 
 **Who sees my data?** Nobody. It stays on your computer, and you can export or erase it in Settings. On Windows, the interface uses Microsoft Edge WebView2, a system component with Microsoft's own privacy policy.
 

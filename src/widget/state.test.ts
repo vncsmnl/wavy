@@ -20,8 +20,11 @@ function makeSnap(pureMl: number): Snapshot {
     waterDueNow: false,
     nextBreak: null,
     openBreak: null,
+    intervalMin: 120,
     quickMl: 250,
     snoozeMin: 10,
+    breakSound: false,
+    availableUpdate: null,
     onboarded: true,
     locale: "en",
     theme: "system",
@@ -61,6 +64,14 @@ afterEach(() => {
 });
 
 describe("WidgetController", () => {
+  it("closes the pause drawer after a chosen deadline succeeds", async () => {
+    const { controller } = makeHarness();
+    controller.setDrawer("pause");
+    await controller.pause({ untilMs: Date.now() + 60_000 });
+    expect(controller.ui.drawer).toBe("closed");
+    expect(controller.ui.statusNotice).toBe("paused");
+  });
+
   it("prevents double-click logging while an entry is pending", async () => {
     let resolveAdd!: (snap: Snapshot) => void;
     const { controller, addEntry } = makeHarness({

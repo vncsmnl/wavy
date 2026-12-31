@@ -31,8 +31,11 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     waterDueNow: false,
     nextBreak: null,
     openBreak: null,
+    intervalMin: 120,
     quickMl: 250,
     snoozeMin: 10,
+    breakSound: false,
+    availableUpdate: null,
     onboarded: true,
     locale: "en",
     theme: "system",
@@ -91,6 +94,48 @@ it("starts dragging only on single left presses on non-interactive parts of the 
   expect(press(face, 2)).toBe(false);
   expect(press(app.querySelector(".widget-drawer")!)).toBe(false);
   expect(startDragging).toHaveBeenCalledTimes(2);
+});
+
+describe("a silent weekend", () => {
+  const monday = new Date(2027, 0, 4, 8, 0).getTime();
+  function draw(overrides: Partial<Snapshot>): HTMLElement {
+    const app = document.getElementById("app")!;
+    const controller = new WidgetController(new SnapshotStore(), {
+      addEntry: vi.fn(),
+      deleteEntry: vi.fn(),
+      answerBreak: vi.fn(),
+      snooze: vi.fn(),
+      pause: vi.fn(),
+      openPanel: vi.fn(),
+      closeWindow: vi.fn(),
+    });
+    new WidgetView(app, controller).render(
+      makeSnapshot({ day: "2027-01-02", openNoticeId: null, nextMs: monday, ...overrides }),
+    );
+    return app;
+  }
+
+  it("says when reminders are back and still logs with one press", () => {
+    const app = draw({ hold: "dayOff", messageId: "widget.dayOff.1" });
+    expect(app.querySelector(".widget-status")!.textContent).toContain("Mon 08:00");
+    expect(app.innerHTML).toContain("No reminders at the weekend. Next one on Monday at 08:00");
+    expect(app.textContent).toContain("I don't work weekends.");
+    expect(app.querySelector('[data-focus-key="primary-action"]')!.getAttribute("aria-label"))
+      .toBe("Log 250 ml of water");
+  });
+
+  it("does not promise tomorrow when the goal is met before it", () => {
+    expect(draw({ hold: "goalMet" }).querySelector(".widget-status")!.textContent).toContain("Mon 08:00");
+    vi.useFakeTimers({ now: new Date(2027, 0, 3, 20, 0) });
+    const sunday = draw({ hold: "goalMet", day: "2027-01-03" });
+    vi.useRealTimers();
+    expect([...sunday.querySelectorAll(".widget-status")].at(-1)!.textContent).toContain("Tomorrow");
+  });
+
+  it("names the day a pause ends", () => {
+    const app = draw({ hold: "paused", paused: { untilMs: monday } });
+    expect(app.textContent).toContain("Quiet until Mon 08:00.");
+  });
 });
 
 describe("Audit regressions — widget (Findings 7, 8)", () => {
@@ -176,6 +221,9 @@ describe("Audit regressions — widget (Findings 7, 8)", () => {
     await store.start();
 
     controller.setDrawer("pause");
+    expect(app.querySelector('[data-focus-key="pause-30m"]')?.textContent).toBe("30 minutes");
+    app.querySelector<HTMLButtonElement>('[data-focus-key="pause-until"]')!.click();
+    expect(document.activeElement).toBe(app.querySelector("#pause-time"));
     const pause = () => app.querySelector<HTMLButtonElement>('[data-focus-key="pause-1h"]')!;
     pause().focus();
     pause().click();

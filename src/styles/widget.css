@@ -387,7 +387,7 @@
 .pour {
   position: absolute;
   inset: 0;
-  color: light-dark(#12628e, #70cfff);
+  color: var(--pour);
   pointer-events: none;
 }
 

@@ -2,7 +2,7 @@
 
 Status: approved on 2026-12-30.
 
-Wavy is a small tray app that reminds you to drink water, with attitude. It can also remind you to rest your eyes, stretch and move, when you ask for it. It runs on Windows, macOS and Linux, works offline, and keeps everything on your computer. It is open source under the MIT license.
+Wavy is a small tray app that reminds you to drink water, with attitude. It can also remind you to rest your eyes, stretch and move, when you ask for it. It runs on Windows, macOS and Linux, works offline and keeps your records on your computer. After setup it checks GitHub for releases daily by default. Settings lets you turn checks off or check manually. GitHub sees your IP address. It is open source under the MIT license.
 
 ## Goals
 
@@ -13,21 +13,22 @@ Wavy is a small tray app that reminds you to drink water, with attitude. It can 
 
 ## Not goals
 
-Accounts, sync, telemetry, remote backend, social features, challenges, medical advice, automatic updates, ounces, weather lookup, a permanent dashboard.
+Accounts, sync, telemetry, remote backend, social features, challenges, medical advice, automatic downloads or installation of updates, ounces, weather lookup, a permanent dashboard.
 
 It must not look like a health app, look like a little game, take much of the user's time, or hide its personality.
 
 ## Surfaces
 
-The design file is [`design/wavy-nivel.figcraft`](design/wavy-nivel.figcraft). Rendered screens are in [`design/png/`](design/png/).
+The design file is [`design/wavy-nivel.figcraft`](design/wavy-nivel.figcraft). Rendered screens are in [`design/png/`](design/png/). They show an earlier design, before breaks, weekends and the update check.
 
 | Surface | What it is | Opens from |
 |---|---|---|
-| Widget | 330 × 150 tile that fills with water. Shows amount, goal, next reminder, one short line and one main action | Left click on the tray icon (Windows, macOS); "Open Wavy" in the menu; second launch |
-| Expanded widget | Same tile plus other volumes, custom volume, other drink, snooze, pause, history, settings | "More" button |
-| Tray menu | Native menu with the same actions in text | Right click; on Linux, the click the desktop provides |
+| Widget | 330 × 150 tile that fills with water. Shows amount, goal, next reminder, one short line and one main action | Left click on the tray icon (Windows, macOS); "Open Wavy" in the menu; second launch; once by itself when onboarding closes |
+| Expanded widget | Same tile plus other volumes, custom volume, other drink, snooze, pause (also until a chosen time), history, settings | "More" button |
+| Tray menu | Native menu with the main actions in text, and a line when a new version is available | Right click; on Linux, the click the desktop provides |
 | Water reminder | Native notification with "Log 250 ml" and "Snooze 10 min" where the system supports buttons | Scheduler, or "Test reminder" |
 | Break reminder | Native notification with "Done" and "Snooze", or only the moving dot of the tray icon and a line in the widget | Scheduler, or "Try it" in Settings |
+| New version | One silent native notification per version, with "View release" | Daily check |
 | Panel window | Onboarding, History or Settings. One window, created on demand and destroyed on close | Widget or menu |
 
 The widget looks the same on every system: compact, one accent of water. It is light or dark as the system is, and Settings can fix either one. Notifications and the right-click menu stay native. macOS uses the system font. Windows and Linux ship Inter (OFL), because SF Pro cannot be redistributed.
@@ -38,9 +39,11 @@ The widget looks the same on every system: compact, one accent of water. It is l
 Health ─┬─ None of these ─► Profile ─┬─ enough data ─► Estimate ─► confirm or type another
         │                            └─ missing or not moderate ─► Manual goal
         └─ any box, or "Not sure" ─► Diary only (optional professional note)
+
+Every path ─► Breaks (all off, optional) ─► done
 ```
 
-The last step asks the system for notification permission (Phase 3) and turns on autostart. The diary-only path skips the permission.
+Wavy asks the system for notification permission once a goal is set. The diary-only path asks only when a break is chosen. Finishing turns on autostart. The last page, about breaks, also says where Wavy lives, and the widget opens once when the panel closes. Restoring a backup or editing the profile later does not open it.
 
 ### Widget states
 
@@ -49,12 +52,15 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | Normal | Next reminder | + quick volume | Water height = pure water ÷ goal |
 | Reminders unanswered | Next reminder, orange | + quick volume | Text also changes; colour is never the only signal |
 | Just logged | Next reminder | Undo, for 10 s | Then returns to normal |
-| Goal met | Check, "Tomorrow" | More | Water stops at 100%. No praise for drinking beyond it |
+| Water due (Quiet) | "Water due" | + quick volume | Water reminders set to Quiet |
+| Reminder held | Empty | + quick volume | The person is away or typing |
+| Goal met | Check, "Tomorrow", or the day when it is later | More | Water stops at 100%. No praise for drinking beyond it |
 | Paused | "Paused" | Resume | Water turns gray |
 | Asleep | Wake time | More | Logging still works |
+| Day off | Day and time of the next reminder | + quick volume | Weekend with reminders off |
 | No goal | Empty | Set goal | Amount only, no reminders |
 | Passive (health) | Empty | + quick volume | Amount only: no fill, percent, streak or reminders |
-| Break waiting | Unchanged | Done, or a 20 s countdown for the eyes | Snooze stays beside it. A water notification waiting for an answer comes first |
+| Break waiting | Unchanged | Done, or a 20 s countdown for the eyes, which ends with a soft tone when break sound is on | Snooze stays beside it. A water notification waiting for an answer comes first |
 | Save failed | "Not saved" | Retry | Neutral text. The amount on screen never includes the unsaved entry |
 
 ## Functional requirements
@@ -80,12 +86,18 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | F17 | Break reminders for eyes, stretching and movement. Each is off by default and has its own interval | 6 |
 | F18 | Every goal, water included, can be off, quiet or notify | 6 |
 | F19 | Few interruptions: wait for a pause in typing, count time away as a break, combine breaks, send at most two notifications an hour, and slow down when breaks are ignored | 6 |
+| F20 | Weekends with the same hours as weekdays, their own hours, or no reminders. Set in Settings, not in onboarding | 7 |
+| F21 | Water reminders wait while the person is away, and for up to five minutes while they type | 7 |
+| F22 | Add an entry to today or to a past day in History | 7 |
+| F23 | Custom quick volume, with the approximate interval shown in Settings | 7 |
+| F24 | Pause for 30 minutes or until a chosen time | 7 |
+| F25 | Tell people about a new version. Daily check on by default, can be turned off, manual check in Settings. Nothing is installed automatically | 7 |
 
 A basic "delete everything" ships with Phase 1, because the app stores personal data from its first build.
 
 ## Defaults
 
-Wake 07:00, sleep 23:00, every day. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Break reminders: off, with 30 min for eyes, 45 min for stretching and 60 min for movement once turned on, and no sound. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
+Wake 07:00, sleep 23:00, every day. The weekend can have its own hours or no reminders. Quick volume 250 ml. Snooze 10 min. Tone 3. Sound on. Activity moderate, as the brief sets. Heat has no default: it stays unknown until the user answers the heat and exercise question, and no estimate appears before that. Break reminders: off, with 30 min for eyes, 45 min for stretching and 60 min for movement once turned on, and no sound. Daily check for a new version: on. Start with the system: on, set once at the end of onboarding, and the user can turn it off.
 
 Snooze choices are 10, 15, 20 and 30 min. The 10-minute floor matches the cooldown.
 
@@ -103,10 +115,12 @@ Target is WCAG 2.2 AA: full keyboard use, visible focus, live region after loggi
 
 ## Privacy statement
 
-> Wavy does not collect, receive or send your data. Everything stays on this computer.
+> Your data stays on this computer. Wavy doesn't collect or send it.
 > On Windows, the interface uses Microsoft Edge WebView2, a system component with Microsoft's own privacy policy.
+>
+> Once a day, Wavy asks GitHub for the latest version. It sends no personal data. GitHub sees your IP address, as on any website.
 
-The second line is necessary: WebView2 has required diagnostic data an app cannot turn off ([Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)).
+The first two lines are under **Your data**, the last one beside **Check for updates**. The WebView2 line is necessary: WebView2 has required diagnostic data an app cannot turn off ([Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)).
 
 ## Decisions approved on 2026-12-30
 

@@ -322,9 +322,12 @@ fn widget_lines_follow_state_and_rotate_on_regular_logs() {
         water_due_now: false,
         next_break: None,
         open_break: None,
+        interval_min: None,
         quick_ml: 250,
         snooze_min: 10,
+        break_sound: false,
         onboarded: true,
+        available_update: None,
         locale: Locale::En,
         theme: Theme::System,
     };
@@ -339,6 +342,7 @@ fn widget_lines_follow_state_and_rotate_on_regular_logs() {
         (Mode::Active, Some(Hold::GoalMet), 1, 1600, "goalMet"),
         (Mode::Active, Some(Hold::Paused), 1, 500, "paused"),
         (Mode::Active, Some(Hold::Asleep), 0, 500, "asleep"),
+        (Mode::Active, Some(Hold::DayOff), 0, 500, "dayOff"),
         (Mode::Active, Some(Hold::TooFast), 0, 500, "tooFast"),
         (Mode::NoGoal, None, 1, 0, "noGoal"),
         (Mode::Passive, None, 1, 0, "passive"),
@@ -563,10 +567,10 @@ fn history_skips_goalless_days_and_uses_finished_days_for_average() {
     assert!(!days[0].met);
     assert!(!days[2].met);
     assert!(days[3].met);
-    assert_eq!(streak(&days), 2);
+    assert_eq!(streak(&days, &Preferences::default()), 2);
     assert_eq!(average_ml(&days), Some(130));
     days.push(day_stats(day, 0, 0, Some(1200)));
-    assert_eq!(streak(&days), 0);
+    assert_eq!(streak(&days, &Preferences::default()), 0);
     assert_eq!(average_ml(&days), Some(300));
     assert_eq!(average_ml(&days[..1]), None);
 }
@@ -676,9 +680,9 @@ fn history_caps_average_and_counts_a_goal_met_today() {
         })
         .collect();
     assert_eq!(average_ml(&days), Some(500));
-    assert_eq!(streak(&days), 8);
+    assert_eq!(streak(&days, &Preferences::default()), 8);
     assert_eq!(average_ml(&[]), None);
-    assert_eq!(streak(&[]), 0);
+    assert_eq!(streak(&[], &Preferences::default()), 0);
 }
 
 #[test]
@@ -725,4 +729,220 @@ fn midnight_fold_uses_the_first_bedtime_on_the_previous_shift() {
         due.to_zoned_datetime(now.time_zone().clone()).date(),
         now.date().tomorrow().unwrap()
     );
+}
+
+fn weekend(wake_min: u32, sleep_min: u32) -> Weekend {
+    Weekend::Own {
+        wake_min,
+        sleep_min,
+    }
+}
+
+fn utc(text: &str) -> ZonedDateTime {
+    zoned(&format!("{text}+00:00[UTC]"))
+}
+
+/// 2027-01-01 is a Friday.
+#[test]
+fn a_window_belongs_to_the_day_it_starts_on() {
+    let late = Preferences {
+        wake_min: 20 * 60,
+        sleep_min: 2 * 60,
+        ..Preferences::default()
+    };
+    let off = Preferences {
+        weekend: Weekend::Off,
+        ..late.clone()
+    };
+    let own = Preferences {
+        weekend: weekend(20 * 60, 2 * 60),
+        ..Preferences::default()
+    };
+    // 22:00 to 14:00 on weekdays still runs on Saturday when its own hours start at 08:00.
+    let overlapping = Preferences {
+        wake_min: 22 * 60,
+        sleep_min: 14 * 60,
+        weekend: weekend(8 * 60, 23 * 60),
+        ..Preferences::default()
+    };
+    for (preferences, time, awake, day_off, wake) in [
+        (&off, "2027-01-01T19:59", false, false, "2027-01-01T20:00"),
+        (&off, "2027-01-02T01:59", true, false, "2027-01-04T20:00"),
+        (&off, "2027-01-02T02:00", false, true, "2027-01-04T20:00"),
+        (&off, "2027-01-03T21:00", false, true, "2027-01-04T20:00"),
+        (&off, "2027-01-04T00:00", false, false, "2027-01-04T20:00"),
+        (&own, "2027-01-02T00:30", false, false, "2027-01-02T20:00"),
+        (&own, "2027-01-04T01:59", true, false, "2027-01-04T07:00"),
+        (&own, "2027-01-04T02:00", false, false, "2027-01-04T07:00"),
+        (
+            &overlapping,
+            "2027-01-02T07:00",
+            true,
+            false,
+            "2027-01-02T08:00",
+        ),
+        (
+            &overlapping,
+            "2027-01-02T14:00",
+            true,
+            false,
+            "2027-01-03T08:00",
+        ),
+        (
+            &overlapping,
+            "2027-01-02T23:00",
+            false,
+            false,
+            "2027-01-03T08:00",
+        ),
+    ] {
+        let now = utc(time);
+        assert_eq!(is_awake(&now, preferences), awake, "{time}");
+        assert_eq!(is_day_off(&now, preferences), day_off, "{time}");
+        assert_eq!(
+            next_wake(&now, preferences),
+            utc(wake).timestamp(),
+            "{time}"
+        );
+    }
+    // The evening before a silent weekend is already part of it.
+    let usual = Preferences {
+        weekend: Weekend::Off,
+        ..Preferences::default()
+    };
+    assert!(!is_day_off(&utc("2027-01-01T06:59"), &usual));
+    assert!(!is_day_off(&utc("2027-01-01T22:59"), &usual));
+    assert!(is_day_off(&utc("2027-01-01T23:00"), &usual));
+}
+
+#[test]
+fn points_and_intervals_follow_the_day_of_the_window() {
+    let short = Preferences {
+        weekend: weekend(10 * 60, 14 * 60),
+        ..Preferences::default()
+    };
+    let off = Preferences {
+        weekend: Weekend::Off,
+        ..Preferences::default()
+    };
+    for (preferences, time, interval, next) in [
+        (&short, "2027-01-01T21:00", 120, "2027-01-01T22:00"),
+        (&short, "2027-01-01T23:30", 30, "2027-01-02T10:15"),
+        (&short, "2027-01-02T10:15", 30, "2027-01-02T10:45"),
+        (&short, "2027-01-03T14:00", 120, "2027-01-04T08:00"),
+        (&off, "2027-01-01T22:00", 120, "2027-01-04T08:00"),
+        (&off, "2027-01-03T12:00", 120, "2027-01-04T08:00"),
+    ] {
+        let now = utc(time);
+        assert_eq!(interval_at(&now, preferences, 2000), interval, "{time}");
+        assert_eq!(
+            next_point(&now, preferences, 2000, None),
+            Some(utc(next).timestamp()),
+            "{time}"
+        );
+    }
+}
+
+/// Both clock changes in New York are on a Sunday.
+#[test]
+fn weekend_hours_cross_clock_changes() {
+    let at = |text: &str| zoned(&format!("{text}[America/New_York]"));
+    let with = |weekend| Preferences {
+        weekend,
+        ..Preferences::default()
+    };
+    // 02:30 does not exist on 2026-03-08, neither as a wake time nor as a bedtime.
+    let wake_in_gap = with(weekend(150, 390));
+    let first = at("2026-03-08T03:00-04:00");
+    let before = at("2026-03-08T01:50-05:00");
+    assert_eq!(next_wake(&before, &wake_in_gap), first.timestamp());
+    assert!(is_awake(&first, &wake_in_gap));
+    let sleep_in_gap = with(weekend(22 * 60, 150));
+    assert!(is_awake(&before, &sleep_in_gap));
+    assert!(!is_awake(&first, &sleep_in_gap));
+
+    // 01:30 happens twice on 2026-11-01, and the first one counts.
+    let repeated = with(weekend(90, 330));
+    assert!(!is_awake(&at("2026-11-01T01:29-04:00"), &repeated));
+    assert!(is_awake(&at("2026-11-01T01:05-05:00"), &repeated));
+
+    let off = with(Weekend::Off);
+    for (friday, monday) in [
+        ("2026-03-06T23:30-05:00", "2026-03-09T07:00-04:00"),
+        ("2026-10-30T23:30-04:00", "2026-11-02T07:00-05:00"),
+    ] {
+        assert_eq!(next_wake(&at(friday), &off), at(monday).timestamp());
+    }
+}
+
+#[test]
+fn a_goal_must_be_safe_on_both_kinds_of_day() {
+    let check = |weekend, pure_ml| {
+        let preferences = Preferences {
+            weekend,
+            ..Preferences::default()
+        };
+        resolve_goal(&adult(), &preferences, &GoalInput::Manual { pure_ml })
+    };
+    let four_hours = weekend(600, 840);
+    assert!(check(four_hours, 2799).is_ok());
+    assert_eq!(check(four_hours, 2800), Err(ErrorCode::UnsafeGoal));
+    assert!(check(Weekend::Off, 2800).is_ok());
+    assert_eq!(check(Weekend::Off, 9_999).err(), None);
+    // Long weekends do not make a short weekday safe.
+    let preferences = Preferences {
+        wake_min: 600,
+        sleep_min: 840,
+        weekend: weekend(420, 1380),
+        ..Preferences::default()
+    };
+    let input = GoalInput::Manual { pure_ml: 2800 };
+    assert_eq!(
+        resolve_goal(&adult(), &preferences, &input),
+        Err(ErrorCode::UnsafeGoal)
+    );
+    for (wake_min, sleep_min, valid) in [
+        (0, 119, false),
+        (0, 120, true),
+        (0, 1321, false),
+        (60, 60, false),
+        (0, 1440, false),
+    ] {
+        let preferences = Preferences {
+            weekend: weekend(wake_min, sleep_min),
+            ..Preferences::default()
+        };
+        assert_eq!(validate_preferences(&preferences).is_ok(), valid);
+    }
+}
+
+#[test]
+fn a_silent_day_never_breaks_a_streak_and_counts_when_met() {
+    // Thursday to Saturday.
+    let days = |friday, saturday, other| {
+        [(31, 500, 0), (32, friday, 0), (33, saturday, other)].map(|(day, pure, other)| {
+            let first: jiff::civil::Date = "2026-12-01".parse().unwrap();
+            let day = first.saturating_add(jiff::Span::new().days(day - 1));
+            day_stats(day, pure, other, Some(500))
+        })
+    };
+    let off = Preferences {
+        weekend: Weekend::Off,
+        ..Preferences::default()
+    };
+    let sunday = day_stats("2027-01-03".parse().unwrap(), 0, 0, Some(500));
+    for (friday, saturday, other, silent, usual) in [
+        (500, 0, 0, 2, 0),
+        (500, 250, 0, 2, 0),
+        (500, 0, 250, 2, 0),
+        (500, 500, 0, 3, 3),
+        (0, 0, 0, 0, 0),
+    ] {
+        let mut days = days(friday, saturday, other).to_vec();
+        days.push(sunday.clone());
+        assert_eq!(streak(&days, &off), silent);
+        assert_eq!(streak(&days, &Preferences::default()), usual);
+    }
+    // A silent today does not hide an unmet Friday.
+    assert_eq!(streak(&days(0, 0, 0), &off), 0);
 }

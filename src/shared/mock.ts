@@ -102,7 +102,7 @@ function localMs(day: Day, hour: number, minute: number): number {
 }
 
 function roundHalfUp50(value: number): number {
-  return Math.max(50, Math.floor((value + 25) / 50) * 50);
+  return Math.floor((value + 25) / 50) * 50;
 }
 
 function wakingMinutes(prefs: Preferences): number {
@@ -133,7 +133,12 @@ function evaluateMock(
   if (profile.screening === null) {
     return { status: "insufficient", reason: "notAsked", totalMl: null, foodMl: null, drinksMl: null, pureMl: null, intervalMin: null };
   }
-  if (profile.age === null || profile.sex === null || profile.heat === "unknown") {
+  if (
+    profile.age === null ||
+    profile.sex === null ||
+    profile.heat === "unknown" ||
+    profile.activity === "unknown"
+  ) {
     return { status: "insufficient", reason: "missingData", totalMl: null, foodMl: null, drinksMl: null, pureMl: null, intervalMin: null };
   }
   if (profile.activity !== "moderate" || profile.heat !== "moderate") {
@@ -146,10 +151,10 @@ function evaluateMock(
     return { status: "insufficient", reason: "missingDrinks", totalMl, foodMl: resolvedFood, drinksMl: null, pureMl: null, intervalMin: null };
   }
   const raw = totalMl - resolvedFood - drinksMl;
-  if (raw <= 0) {
+  const pureMl = raw > 0 ? roundHalfUp50(raw) : 0;
+  if (pureMl <= 0) {
     return { status: "insufficient", reason: "nothingLeft", totalMl, foodMl: resolvedFood, drinksMl, pureMl: null, intervalMin: null };
   }
-  const pureMl = roundHalfUp50(raw);
   const status = profile.weightG !== null && profile.heightMm !== null ? "complete" : "partial";
   return {
     status,
@@ -366,6 +371,12 @@ function buildInitialState(): MockState {
       state.messageId = "widget.asleep.1";
       state.openNoticeId = null;
       break;
+    case "dayoff":
+      // 2026-12-30 is a Wednesday; the scene only needs a next reminder some days away.
+      state.preferences.weekend = { mode: "off" };
+      state.nextMs = localMs(addDays(day, 5), 8, 0);
+      state.openNoticeId = null;
+      break;
     case "zero":
       state.entries = [];
       state.notices = [];
@@ -450,11 +461,13 @@ function buildSnapshot(): Snapshot {
   if (state.paused) hold = "paused";
   else if (mode === "active" && goalMl !== null && pureMl >= goalMl) hold = "goalMet";
   else if (state.scene === "asleep") hold = "asleep";
+  else if (state.scene === "dayoff") hold = "dayOff";
 
   let messageId = state.messageId;
   if (hold === "paused") messageId = "widget.paused.1";
   else if (hold === "goalMet") messageId = "widget.goalMet.1";
   else if (hold === "asleep") messageId = "widget.asleep.1";
+  else if (hold === "dayOff") messageId = "widget.dayOff.1";
   else if (mode === "passive") messageId = "widget.passive.1";
   else if (mode === "noGoal") messageId = "widget.noGoal.1";
   else if (pureMl === 0) messageId = "widget.zero.1";
@@ -477,9 +490,12 @@ function buildSnapshot(): Snapshot {
     nextBreak: state.onboarded && !state.paused && state.scene !== "asleep" ? (state.snoozedBreak ?? nextBreak) : null,
     openBreak: state.openBreak,
     waterDueNow: false,
+    intervalMin: goalMl && state.scene !== "dayoff" ? computeInterval(goalMl, state.preferences) : null,
     quickMl: state.preferences.quickMl,
     snoozeMin: state.preferences.snoozeMin,
+    breakSound: state.preferences.breakSound,
     onboarded: state.onboarded,
+    availableUpdate: null,
     locale: state.locale,
     theme: state.preferences.theme,
   };
@@ -610,6 +626,8 @@ function buildFullSettings(): FullSettings {
 }
 
 function pauseUntilFor(duration: PauseFor): { untilMs: number | null } | null {
+  if (typeof duration === "object") return duration;
+  if (duration === "30m") return { untilMs: state.nowMs + 1_800_000 };
   if (duration === "off") return null;
   if (duration === "forever") return { untilMs: null };
   if (duration === "1h") return { untilMs: state.nowMs + 3_600_000 };
@@ -684,6 +702,8 @@ export async function mockCall<K extends keyof Commands>(
       return publish() as CommandResult<K>;
     }
 
+    case "check_updates": throw new Error("offline");
+    case "open_update": return undefined as CommandResult<K>;
     case "get_settings":
       return buildFullSettings() as CommandResult<K>;
 
@@ -786,21 +806,28 @@ export async function mockCall<K extends keyof Commands>(
       return null as CommandResult<K>;
 
     case "preview_import": {
-      state.importToken = "mock-token";
+      state.importToken = crypto.randomUUID();
       return {
         token: state.importToken,
-        schemaVersion: 3,
+        schemaVersion: 4,
         entries: state.entries.length,
       } as CommandResult<K>;
     }
 
+    case "discard_import": {
+      if (state.importToken === (args as CommandArgs<"discard_import">).token) state.importToken = null;
+      return null as CommandResult<K>;
+    }
+
     case "apply_import": {
+      if (state.importToken !== (args as CommandArgs<"apply_import">).token) throw "notFound";
       state.importToken = null;
       state.paused = { untilMs: null };
       return publish() as CommandResult<K>;
     }
 
     case "erase_all": {
+      state.importToken = null;
       state.entries = [];
       state.notices = [];
       state.goal = null;

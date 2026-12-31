@@ -25,14 +25,18 @@ Also required for the MVP:
 |---|---|---|
 | 15 | Next reminder after an entry | 120-min grid: entry at 14:03 → 16:00; at 17:10 → 20:00 |
 | 16 | Language | pt-BR and pt-PT → Portuguese; en, de, fr → English. No missing key |
-| 17 | Privacy | 24 h capture shows no connection from Wavy's process. WebView2 connections are listed |
+| 17 | Privacy | 24 h capture covers Wavy and its child processes. Only the optional GitHub release check is allowed after setup, once a day or on request. List WebView2 connections separately |
 | 18 | Accessibility | Log, undo, snooze, pause and change goal by keyboard and with a screen reader. AA contrast. Usable at 200% text |
 | 19 | Footprint | Windows: idle under 30 MB with no window, widget under 1 s. Linux loads WebKitGTK at start, so its idle memory is higher |
 | 20 | Delete everything | Database, side files, logs, own backups and autostart are gone. The dialog says exported files remain |
 
 Phase 4 adds: JSON round trip without loss, newer schema refused, restore interrupted at every step keeps the old data, CSV opens without running formulas, averages and streaks match hand-checked cases.
 
+Version 0.5.0 adds: weekends with their own hours or silence; one held water reminder after time away or typing, and the next at least half an interval after it; an entry on a past day updates that day, the average and the streak, and never the tone or an open reminder; a chosen pause ends on time; the check for a new version stays off when turned off and never repeats a notice.
+
 ## Evidence
+
+The network results below predate the optional update check.
 
 Version 0.1.0, 2026-12-30. **Auto**: automated tests with a fake clock and a fake notifier, run on Windows 11 and Debian 12. **Live**: the real app. Linux means Debian 12 in a container with a virtual X11 screen, not a desktop. Row 14 comes from GitHub Actions. macOS has only run the automated tests there.
 
@@ -76,5 +80,7 @@ Builds after 0.3.0, on Windows 11 Pro 26200 and in Windows Sandbox (Windows 11 E
 | 18 | The four contrast themes, applied with the windows open. Widget at 100%, 130% and 200% text size | Speech of NVDA and Narrator |
 | Breaks | Done and Snooze on the notification, the return after a snooze with no second Snooze, removal after 2 minutes, a notice left by an earlier run, and Quiet with no notification | |
 | Appearance | A change of the system theme with the widget and Settings open, a choice against the system, a restart, and no flash of the other colours | |
+
+No run by hand is recorded here for the released 0.4.0 or for 0.5.0.
 
 The remaining checks are in [MANUAL_TESTS.md](MANUAL_TESTS.md) and in the [issues labelled testing](https://github.com/vncsmnl/wavy/issues?q=label%3Atesting).

@@ -15,6 +15,7 @@ use wavy_core::hydration::{
 use wavy_core::{
     Activity, Alert, BreakPreferences, Entry, ErrorCode, Goal, Heat, Kind, Language, Method, Ms,
     Notice, NoticeKind, NoticeResponse, NoticeStatus, Preferences, Profile, Screening, Sex, Theme,
+    Weekend,
 };
 
 use crate::Result;
@@ -23,8 +24,8 @@ use crate::storage::{EntryRow, Everything, Flags, NoticeRow};
 
 pub const BACKUP_PREFIX: &str = "wavy-";
 const FORMAT: &str = "wavy";
-const SCHEMA_VERSION: u32 = 3;
-const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
+const SCHEMA_VERSION: u32 = 4;
+pub const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
 /// Another computer's clock may be a little ahead of this one.
 const FUTURE_TOLERANCE_MS: Ms = 24 * 60 * 60 * 1000;
 
@@ -89,6 +90,9 @@ struct PreferencesFile {
     breaks: Option<BreakPreferences>,
     water_alert: Option<Alert>,
     break_sound: Option<bool>,
+    /// Since schema 4.
+    weekend: Option<Weekend>,
+    check_updates: Option<bool>,
     paused_until_ms: Option<Ms>,
     paused_forever: bool,
     onboarded: bool,
@@ -178,6 +182,8 @@ impl Envelope {
                 breaks: Some(preferences.breaks),
                 water_alert: Some(preferences.water_alert),
                 break_sound: Some(preferences.break_sound),
+                weekend: Some(preferences.weekend),
+                check_updates: Some(preferences.check_updates),
                 paused_until_ms: flags.paused_until_ms,
                 paused_forever: flags.paused_forever,
                 onboarded: flags.onboarded,
@@ -265,6 +271,8 @@ impl Envelope {
                         breaks: file.breaks.unwrap_or_default(),
                         water_alert: file.water_alert.unwrap_or(Alert::Notify),
                         break_sound: file.break_sound.unwrap_or_default(),
+                        check_updates: file.check_updates.unwrap_or(true),
+                        weekend: file.weekend.unwrap_or_default(),
                     };
                     let flags = Flags {
                         paused_until_ms: file.paused_until_ms,
@@ -337,8 +345,18 @@ impl Envelope {
 
 // ---------------------------------------------------------------- export
 
-pub fn to_json(data: Everything, now: Timestamp) -> Result<Vec<u8>> {
-    serde_json::to_vec_pretty(&Envelope::new(data, now)).map_err(|_| ErrorCode::Internal)
+pub fn to_json(data: Everything, now: Timestamp, limit: u64) -> Result<Vec<u8>> {
+    let envelope = Envelope::new(data, now);
+    let pretty = serde_json::to_vec_pretty(&envelope).map_err(|_| ErrorCode::Internal)?;
+    if pretty.len() as u64 <= limit {
+        return Ok(pretty);
+    }
+    drop(pretty);
+    let compact = serde_json::to_vec(&envelope).map_err(|_| ErrorCode::Internal)?;
+    if compact.len() as u64 > limit {
+        return Err(ErrorCode::ExportTooLarge);
+    }
+    Ok(compact)
 }
 
 pub fn to_csv(entries: &[EntryRow]) -> Vec<u8> {
@@ -443,6 +461,12 @@ pub fn from_json(bytes: &[u8], now: &ZonedDateTime) -> Result<(u32, Everything)>
             || preferences.water_alert.is_none()
             || preferences.break_sound.is_none()
         {
+            return Err(ErrorCode::InvalidBackup);
+        }
+        if header.schema_version < 4 {
+            preferences.weekend = None;
+            preferences.check_updates = None;
+        } else if preferences.weekend.is_none() || preferences.check_updates.is_none() {
             return Err(ErrorCode::InvalidBackup);
         }
     }
@@ -571,6 +595,29 @@ fn plain(text: &str) -> bool {
 
 // ---------------------------------------------------------------- erase
 
+/// Whether `storage::backup` wrote a file with this name: `wavy-20261231-164000-<uuid>.db`, with
+/// `.tmp` while it was being written. An export may be in the same folder and also starts with
+/// `wavy-`, and the user was told that it stays.
+fn is_backup(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(BACKUP_PREFIX) else {
+        return false;
+    };
+    let rest = rest.strip_suffix(".tmp").unwrap_or(rest);
+    let Some((stamp, id)) = rest
+        .strip_suffix(".db")
+        .and_then(|rest| rest.split_at_checked("20261231-164000-".len()))
+    else {
+        return false;
+    };
+    stamp.bytes().enumerate().all(|(at, byte)| {
+        if matches!(at, 8 | 15) {
+            byte == b'-'
+        } else {
+            byte.is_ascii_digit()
+        }
+    }) && uuid::Uuid::try_parse(id).is_ok()
+}
+
 /// Deletes the database files and Wavy's own backups. Anything else in the folder stays.
 /// The database goes first: if it cannot be removed, its backups are still worth keeping.
 pub fn remove_files(database: &Path, backups: &Path) -> Result<()> {
@@ -587,11 +634,7 @@ pub fn remove_files(database: &Path, backups: &Path) -> Result<()> {
         Err(error) => return Err(io(&error)),
     };
     for item in own {
-        if item
-            .file_name()
-            .to_string_lossy()
-            .starts_with(BACKUP_PREFIX)
-        {
+        if is_backup(&item.file_name().to_string_lossy()) {
             remove(&item.path())?;
         }
     }

@@ -4,10 +4,11 @@ export type Ms = number;
 export type Day = string;
 export type Kind = "water" | "other";
 export type Mode = "active" | "noGoal" | "passive";
-export type Hold = "goalMet" | "paused" | "asleep" | "tooFast";
+export type Hold = "goalMet" | "paused" | "asleep" | "dayOff" | "tooFast";
 export type Level = 1 | 2 | 3 | 4;
 export type Locale = "en" | "pt-BR";
-export type PauseFor = "1h" | "2h" | "tomorrow" | "forever" | "off";
+export type PausePreset = "30m" | "1h" | "2h" | "tomorrow" | "forever" | "off";
+export type PauseFor = PausePreset | { untilMs: Ms };
 export type Panel = "onboarding" | "history" | "settings";
 export type PermissionState = "granted" | "denied" | "unknown" | "unsupported";
 
@@ -52,9 +53,12 @@ export interface Snapshot {
   waterDueNow: boolean;
   nextBreak: NextBreak | null;
   openBreak: OpenBreak | null;
+  intervalMin: number | null;
   quickMl: number;
   snoozeMin: number;
+  breakSound: boolean;
   onboarded: boolean;
+  availableUpdate: string | null;
   locale: Locale;
   theme: Preferences["theme"];
 }
@@ -92,10 +96,18 @@ export interface Profile {
   professionalMl: number | null;
 }
 
+/** Waking hours on Saturday and Sunday. */
+export type Weekend =
+  | { mode: "same" }
+  | { mode: "own"; wakeMin: number; sleepMin: number }
+  | { mode: "off" };
+
 export interface Preferences {
   /** Minutes after midnight. */
   wakeMin: number;
   sleepMin: number;
+  weekend: Weekend;
+  checkUpdates: boolean;
   quickMl: number;
   snoozeMin: number;
   initialLevel: Level;
@@ -192,7 +204,7 @@ export interface ImportPreview {
 
 export type ErrorCode =
   | "invalidInput" | "notFound" | "healthBlocked" | "unsafeGoal" | "permissionDenied"
-  | "unsupported" | "storage" | "invalidBackup" | "newerSchema" | "cancelled" | "internal";
+  | "unsupported" | "storage" | "invalidBackup" | "exportTooLarge" | "newerSchema" | "cancelled" | "internal";
 
 /** Every command: argument object and result. A rejected call rejects with an ErrorCode string. */
 export interface Commands {
@@ -200,6 +212,8 @@ export interface Commands {
   add_entry: [{ entry: NewEntry }, Snapshot];
   edit_entry: [{ edit: EntryEdit }, Snapshot];
   delete_entry: [{ id: string }, Snapshot];
+  check_updates: [Record<string, never>, string | null];
+  open_update: [Record<string, never>, void];
   get_settings: [Record<string, never>, FullSettings];
   save_preferences: [{ preferences: Preferences }, Snapshot];
   set_autostart: [{ enabled: boolean }, boolean];
@@ -216,6 +230,7 @@ export interface Commands {
   export_data: [{ format: "json" | "csv" }, number];
   backup_now: [Record<string, never>, null];
   preview_import: [Record<string, never>, ImportPreview];
+  discard_import: [{ token: string }, null];
   apply_import: [{ token: string }, Snapshot];
   erase_all: [{ confirmed: true }, Snapshot];
   open_panel: [{ panel: Panel }, null];

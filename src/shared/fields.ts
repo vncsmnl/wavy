@@ -274,6 +274,36 @@ export function createSelectRow<T extends string>(opts: SelectRowOptions<T>): HT
   ]);
 }
 
+// Share the press across redraws without retaining a removed field's focus listener.
+let press: AbortController | null = null;
+
+export function trackPress(input: HTMLInputElement): void {
+  input.addEventListener("focus", () => window.addEventListener("pointerdown", startPress, true));
+  input.addEventListener("blur", () => window.removeEventListener("pointerdown", startPress, true));
+}
+
+export function afterPress(commit: () => void): void {
+  if (press) press.signal.addEventListener("abort", () => setTimeout(commit), { once: true });
+  else commit();
+}
+
+function startPress(): void {
+  press?.abort();
+  press = new AbortController();
+  const options = { capture: true, signal: press.signal };
+  const release = (): void => {
+    press?.abort();
+    press = null;
+  };
+  window.addEventListener("pointerup", release, options);
+  window.addEventListener("pointercancel", release, options);
+  window.addEventListener("blur", release, { signal: press.signal });
+  // A release outside the window may have no pointerup here.
+  window.addEventListener("pointermove", (event) => {
+    if (!event.buttons) release();
+  }, options);
+}
+
 /**
  * A 24-hour time field. The native one follows the system and may ask for AM or PM. Its `change`
  * comes once per edit, with a complete time: an entry that is not a time gives the last one back.
@@ -294,11 +324,10 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   input.value = value;
   let saved = value;
 
-  const finish = (): void => {
+  const normalize = (): void => {
     input.value = readTyped(input.value) ?? saved;
     // The draft may still hold what was typed.
     input.dispatchEvent(new Event("input"));
-    save();
   };
   const save = (): void => {
     if (input.value === saved) return;
@@ -309,7 +338,7 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   input.addEventListener("input", () => {
     // Only at the end, so that a correction in the middle does not move the cursor.
     if (input.selectionStart !== input.value.length) return;
-    const digits = /^(?:([3-9])(\d{2})|(\d{2})(\d{1,2}))$/.exec(input.value);
+    const digits = /^(?:([3-9])(\d{2})|(\d{2})(\d{2}))$/.exec(input.value);
     if (digits) input.value = `${digits[1] ?? digits[3]}:${digits[2] ?? digits[4]}`;
   });
   // A complete time is saved while the field has the focus, which the redraw then keeps.
@@ -321,10 +350,22 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   input.addEventListener("change", (event) => {
     if (event.isTrusted) event.stopImmediatePropagation();
   });
-  // Saving redraws the screen, so the next control must have the focus first.
-  input.addEventListener("blur", () => setTimeout(finish));
+  trackPress(input);
+  input.addEventListener("blur", () => {
+    normalize();
+    // Let Tab move focus or the pressed button receive its click before a redraw.
+    const value = input.value;
+    const commit = (): void => {
+      if (input.value === value) save();
+    };
+    if (press) press.signal.addEventListener("abort", () => setTimeout(commit), { once: true });
+    else setTimeout(commit);
+  });
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") finish();
+    if (event.key === "Enter") {
+      normalize();
+      save();
+    }
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     const now = parseTimeInput(readTyped(input.value) ?? saved);
     if (now === null) return;
@@ -339,20 +380,23 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   return input;
 }
 
-export interface TimeRangeRowsOptions {
-  toggleKey: string;
-  rowLabel: string;
-  rangeText: string;
+export interface TimeRangeOptions {
   wakeId: string;
   sleepId: string;
   wakeLabel: string;
   sleepLabel: string;
   wakeValue: string;
   sleepValue: string;
-  open: boolean;
-  onToggle: () => void;
   onDraftChange?: (wake: string, sleep: string) => void;
   onCommit: (wakeMin: number, sleepMin: number) => void;
+}
+
+export interface TimeRangeRowsOptions extends TimeRangeOptions {
+  toggleKey: string;
+  rowLabel: string;
+  rangeText: string;
+  open: boolean;
+  onToggle: () => void;
 }
 
 export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
@@ -363,8 +407,10 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
     expanded: opts.open,
     onClick: opts.onToggle,
   });
-  if (!opts.open) return [toggleRow];
+  return opts.open ? [toggleRow, createTimeRangeFields(opts)] : [toggleRow];
+}
 
+export function createTimeRangeFields(opts: TimeRangeOptions): HTMLDivElement {
   const wakeInput = createTimeInput(opts.wakeId, opts.wakeValue);
   const sleepInput = createTimeInput(opts.sleepId, opts.sleepValue);
 
@@ -377,7 +423,7 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
     notifyDraft();
     const w = parseTimeInput(wakeInput.value);
     const s = parseTimeInput(sleepInput.value);
-    if (w !== null && s !== null && w !== s) {
+    if (w !== null && s !== null) {
       opts.onCommit(w, s);
     }
   };
@@ -386,7 +432,7 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
   wakeInput.addEventListener("change", commit);
   sleepInput.addEventListener("change", commit);
 
-  const expand = el("div", { className: "row-expand" }, [
+  return el("div", { className: "row-expand" }, [
     el("div", { className: "row-expand__item" }, [
       el("label", { className: "row-expand__label", text: opts.wakeLabel, attrs: { for: opts.wakeId } }),
       wakeInput,
@@ -396,7 +442,6 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
       sleepInput,
     ]),
   ]);
-  return [toggleRow, expand];
 }
 
 export interface DeductionRowsOptions {
