@@ -2,6 +2,8 @@ import { preferences as defaultPreferences } from "../shared/fixtures";
 import { describe, expect, it, vi } from "vitest";
 import type { Preferences, Snapshot } from "../shared/contract";
 import base from "../styles/base.css?raw";
+import panel from "../styles/panel.css?raw";
+import widget from "../styles/widget.css?raw";
 
 const mockCall = vi.fn();
 
@@ -49,6 +51,19 @@ let preferences: Preferences = {
 };
 
 describe("appearance", () => {
+  it("keeps animated water digits out of the accessibility tree and gives them a contrast backplate", () => {
+    expect(widget).toMatch(/\.widget-amount\[data-digits\]::before\s*\{[^}]*content: attr\(data-digits\) \/ "";/);
+    const contrast = widget.slice(widget.lastIndexOf("@media (forced-colors: active)"));
+    expect(contrast).toMatch(/\.widget-amount\[data-digits\]::before\s*\{\s*color: CanvasText;\s*background: Canvas;/);
+  });
+
+  it("distinguishes an unselected today from below-goal and selected dates in forced colors", () => {
+    const contrast = panel.slice(panel.lastIndexOf("@media (forced-colors: active)"), panel.indexOf(".reminder-body"));
+    expect(contrast).toMatch(/\.cal-day\.is-today:not\(\.is-selected\)\s*\{\s*border: 2px dashed CanvasText;/);
+    expect(contrast).toMatch(/\.cal-day\.is-today\.is-met:not\(\.is-selected\)\s*\{\s*border-color: HighlightText;/);
+    expect(contrast).toMatch(/\.cal-day\.is-today\.is-selected\s*\{\s*border-style: double;/);
+  });
+
   it("saves the choice, keeps the focus on it and tells the stylesheet", async () => {
     mockCall.mockImplementation(async (name: string, args?: { preferences: Preferences }) => {
       if (name === "save_preferences") {
