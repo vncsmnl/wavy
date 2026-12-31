@@ -4,6 +4,8 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
 ### Added
 
 - Reminders to rest your eyes, change position and move. All three are off until you turn them on in **Settings → Reminders**, each with its own interval.
@@ -15,8 +17,9 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ### Changed
 
-- New icon: a wave with a dot. In the tray, the wave fills as you drink and the dot appears when a reminder is waiting.
-- Backups now include the break settings. Older versions of Wavy cannot restore them.
+- New logo: a body of water carrying a dot, in light blue. In the tray, deeper water rises inside it as you drink, and the dot appears when a reminder is waiting.
+- Backups now include the break settings. Wavy 0.2.0 and 0.1.0 cannot restore a backup made by this version.
+- The Windows installer asks the system to refresh the icons it keeps, so an update does not leave the old one behind.
 
 ### Fixed
 
@@ -26,6 +29,8 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 ### Known limits
 
 - On KDE with Wayland, Wavy cannot tell whether you are typing or away, so breaks arrive when due.
+- Break reminders have not been tested by hand on macOS or on Linux desktops. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list what to check.
+- The installers have no paid certificate, so Windows and macOS show a warning the first time.
 
 ## [0.2.0] - 2026-12-30
 
@@ -62,6 +67,7 @@ The first version.
 - The installers have no paid certificate, so Windows and macOS show a warning the first time.
 - Wavy has not been tested by hand on macOS, on Linux desktops or on ARM computers. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list what to check.
 
-[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.2.0...main
+[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.3.0...main
+[0.3.0]: https://github.com/vncsmnl/wavy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/vncsmnl/wavy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/vncsmnl/wavy/releases/tag/v0.1.0
