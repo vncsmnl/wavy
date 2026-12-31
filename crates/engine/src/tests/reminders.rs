@@ -610,3 +610,17 @@ fn a_clock_set_back_keeps_the_distance_between_reminders() {
     rig.engine.tick().unwrap();
     assert_eq!(rig.notifier.count(), 1);
 }
+
+#[test]
+fn a_snooze_returns_on_time_even_as_the_third_in_an_hour() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    // 2000 ml in four hours: a reminder every 30 minutes.
+    rig.engine.save_preferences(hours(7 * 60, 11 * 60)).unwrap();
+    rig.run_until("2026-12-30 07:45");
+    assert_eq!(rig.notifier.count(), 2);
+    let promised = rig.engine.snooze(None).unwrap().next_ms;
+    assert_eq!(promised, Some(ms("2026-12-30 07:55")));
+    rig.run_until("2026-12-30 07:55");
+    assert_eq!(rig.notifier.count(), 3);
+    assert!(!rig.notifier.last().can_snooze);
+}

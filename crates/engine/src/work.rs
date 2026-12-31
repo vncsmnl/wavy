@@ -385,7 +385,13 @@ impl<'a> Work<'a> {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| ErrorCode::Internal)?;
         Ok(self.hold()?.is_none()
-            && schedule::may_attempt(self.now.timestamp(), &attempts)
+        // The user asked for a snooze and was told its time, so only the last attempt counts.
+        let counted = if self.schedule.due_kind == NoticeKind::Snooze {
+            attempts.iter().max().map_or(&[][..], std::slice::from_ref)
+        } else {
+            &attempts
+        };
+            && schedule::may_attempt(self.now.timestamp(), counted)
             && storage::open_notice(self.conn)?.is_none())
     }
 
