@@ -134,3 +134,74 @@ fn corrected_clock_allows_a_new_check_after_refusal() {
     assert!(e.claim_update().unwrap().is_some());
     assert_eq!(e.begin_check(false).unwrap(), None);
 }
+
+#[test]
+fn successive_releases_share_spacing() {
+    let rig = Rig::ready("2026-12-30 09:00");
+    let e = &rig.engine;
+    offer_update(e);
+    assert!(e.claim_update().unwrap().is_some());
+    rig.run_until("2026-12-30 09:01");
+    let now = e.begin_check(true).unwrap().unwrap();
+    e.finish_check(now, true, Some("99.1.0")).unwrap();
+    assert_eq!(e.claim_update().unwrap(), None);
+    rig.run_until("2026-12-30 09:10");
+    assert!(e.claim_update().unwrap().is_some());
+}
+
+#[test]
+fn held_water_blocks_a_release() {
+    let rig = Rig::ready("2026-12-30 07:59");
+    *lock(&rig.idle) = Some(Duration::from_secs(180));
+    rig.run_until("2026-12-30 08:00");
+    assert_eq!(rig.snapshot().next_ms, None);
+    offer_update(&rig.engine);
+    assert_eq!(rig.engine.claim_update().unwrap(), None);
+}
+
+#[test]
+fn two_breaks_leave_no_room_for_a_release() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    let mut prefs = Preferences::default();
+    prefs.breaks.eyes.alert = wavy_core::Alert::Notify;
+    prefs.water_alert = wavy_core::Alert::Off;
+    rig.engine.save_preferences(prefs).unwrap();
+    rig.run_until("2026-12-30 08:11");
+    offer_update(&rig.engine);
+    assert_eq!(rig.engine.claim_update().unwrap(), None);
+    rig.run_until("2026-12-30 08:30");
+    assert!(rig.engine.claim_update().unwrap().is_some());
+}
+
+#[test]
+fn release_reserves_room_for_planned_water() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    let mut prefs = Preferences::default();
+    prefs.breaks.eyes.alert = wavy_core::Alert::Notify;
+    rig.engine.save_preferences(prefs).unwrap();
+    rig.run_until("2026-12-30 07:41");
+    offer_update(&rig.engine);
+    assert_eq!(rig.engine.claim_update().unwrap(), None);
+    rig.run_until("2026-12-30 08:00");
+    assert!(rig.snapshot().open_notice_id.is_some());
+}
+
+#[test]
+fn only_a_shown_release_counts_against_later_breaks() {
+    for refused in [true, false] {
+        let rig = Rig::ready("2026-12-30 07:00");
+        let mut prefs = Preferences::default();
+        prefs.breaks.eyes.alert = wavy_core::Alert::Notify;
+        prefs.water_alert = wavy_core::Alert::Off;
+        let e = &rig.engine;
+        e.save_preferences(prefs).unwrap();
+        rig.run_until("2026-12-30 07:41");
+        offer_update(e);
+        let (_, v, prev) = e.claim_update().unwrap().unwrap();
+        if refused {
+            e.retry_update(&v, prev.as_deref()).unwrap();
+        }
+        rig.run_until("2026-12-30 08:00");
+        assert_eq!(rig.snapshot().open_break.is_some(), refused);
+    }
+}

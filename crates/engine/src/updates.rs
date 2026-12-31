@@ -120,14 +120,15 @@ impl Engine {
                 || s.water_due_now
                 || s.next_ms.is_some_and(|at| at < now + SPACING)
                 || s.next_break.is_some_and(|b| b.at_ms < now + SPACING)
-                || w.breaks.protected_until(now).is_some_and(|at| at > now)
-                || !storage::sent_water(w.conn, now - SPACING, now + SPACING)?.is_empty()
+                || w.breaks.water_wait.is_some()
+                || !w.notification_budget(&prefs)?
             {
                 return Ok(None);
             }
             w.conn
                 .execute("UPDATE updates SET notified = ?1", [&version])
                 .map_err(|_| ErrorCode::Internal)?;
+            w.breaks.releases = [Some(now), w.breaks.releases[0]];
             Ok(Some((s.locale, version, previous)))
         })
         .map(|r| r.0)
@@ -140,12 +141,16 @@ impl Engine {
                 .conn
                 .query_row("SELECT checked_ms FROM updates", [], |row| row.get(0))
                 .map_err(|_| ErrorCode::Internal)?;
-            w.conn
+            let changed = w
+                .conn
                 .execute(
                     "UPDATE updates SET notified = ?1 WHERE notified = ?2",
                     (previous, version),
                 )
                 .map_err(|_| ErrorCode::Internal)?;
+            if changed == 1 {
+                w.breaks.releases = [w.breaks.releases[1], None];
+            }
             Ok(())
         })?;
         Ok(())

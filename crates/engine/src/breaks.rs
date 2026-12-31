@@ -46,6 +46,8 @@ pub(crate) struct Breaks {
     pub(crate) away: bool,
     pub(crate) water_wait: Option<crate::work::WaterWait>,
     sent: [Option<Sent>; 2],
+    // Releases share the budget but never delay water or extend break cooldowns.
+    pub(crate) releases: [Option<Ms>; 2],
     unanswered: u8,
     pub(crate) idle: Option<Duration>,
     pub(crate) input_wait: bool,
@@ -143,6 +145,9 @@ impl Breaks {
     }
 
     pub(crate) fn rewind(&mut self, now: Ms) {
+        for at in self.releases.iter_mut().flatten() {
+            *at = (*at).min(now);
+        }
         for sent in self.sent.iter_mut().flatten() {
             sent.at = sent.at.min(now);
         }
@@ -310,29 +315,25 @@ impl Work<'_> {
         let now = self.now_ms;
         if self
             .breaks
-            .protected_until(now)
+            .backoff_until(now)
             .is_some_and(|until| now < until)
-            || self
-                .breaks
-                .backoff_until(now)
-                .is_some_and(|until| now < until)
             || storage::open_notice(self.conn)?.is_some()
         {
             return Ok(false);
         }
+        self.notification_budget(preferences)
+    }
+
+    pub(crate) fn notification_budget(&self, preferences: &Preferences) -> Result<bool> {
+        let now = self.now_ms;
         let water = storage::sent_water(self.conn, now - HOUR, now + SPACING)?;
-        if water.iter().any(|&at| at > now - SPACING) {
-            return Ok(false);
-        }
-        let count_at = |at: Ms| {
-            water
-                .iter()
-                .copied()
-                .chain(self.breaks.sent.iter().flatten().map(|sent| sent.at))
-                .filter(|&sent| sent > at - HOUR)
-                .count()
-        };
-        if count_at(now) >= 2 {
+        let recent = water
+            .iter()
+            .copied()
+            .chain(self.breaks.sent.iter().flatten().map(|sent| sent.at))
+            .chain(self.breaks.releases.iter().flatten().copied());
+        let count_at = |at: Ms| recent.clone().filter(|&sent| sent > at - HOUR).count();
+        if recent.clone().any(|sent| sent > now - SPACING) || count_at(now) >= 2 {
             return Ok(false);
         }
         if let Some(next) = self
