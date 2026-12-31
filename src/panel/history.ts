@@ -418,6 +418,7 @@ export class HistoryView {
               click: () => {
                 this.userSwitchedTab = true;
                 this.render();
+                this.container.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
               },
             },
           }),
