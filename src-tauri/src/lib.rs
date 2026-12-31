@@ -6,6 +6,7 @@ mod logging;
 mod platform;
 mod reminders;
 mod tray;
+mod updates;
 mod windows;
 
 use std::path::{Path, PathBuf};
@@ -56,6 +57,8 @@ pub fn run() {
             commands::edit_entry,
             commands::delete_entry,
             commands::get_settings,
+            commands::check_updates,
+            commands::open_update,
             commands::save_preferences,
             commands::set_autostart,
             commands::evaluate_profile,
@@ -173,6 +176,7 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
         Err(_) => tracing::error!("the tray icon could not be created"),
     }
     *lock(&app.state::<Shell>().scheduler) = Some(Scheduler::start(engine));
+    updates::start(app.clone());
     tracing::info!(version = %app.package_info().version, "started");
 
     if !started_by_system() || app.state::<Opened>().0.load(Relaxed) {
@@ -359,6 +363,7 @@ fn test_snapshot() -> Snapshot {
         snooze_min: 10,
         break_sound: false,
         onboarded: true,
+        available_update: None,
         locale: Locale::PtBr,
         theme: wavy_core::Theme::System,
     }

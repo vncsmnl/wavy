@@ -327,6 +327,7 @@ fn widget_lines_follow_state_and_rotate_on_regular_logs() {
         snooze_min: 10,
         break_sound: false,
         onboarded: true,
+        available_update: None,
         locale: Locale::En,
         theme: Theme::System,
     };

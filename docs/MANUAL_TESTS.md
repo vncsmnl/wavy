@@ -36,6 +36,10 @@ Before you start, set **Wake and sleep** so that now is inside the window. Remin
 | 23 | Set Quick glass to Custom, enter 330 ml and check the interval | The widget, tray and next water notification show and log 330 ml |
 | 24 | Pause for 30 minutes from the tray, then choose a past time in Settings or the widget | The chosen time shows tomorrow. Both reminders stay quiet and resume without a backlog |
 | 25 | On a Saturday or Sunday, Settings → Weekends → **No reminders** | The widget and the menu say that it is the weekend and name the day of the next reminder. Nothing arrives, and logging still works |
+| 26 | Capture traffic from a packaged build and its children through setup, restart and wake | No check before setup ends. One HTTPS GET to the GitHub latest release API after three minutes, then at most once every 24 h. Fixed Wavy user agent, no cookies or personal fields |
+| 27 | Turn checks off. Choose Check now online and offline | No background checks. Settings shows the installed version and reports current, available or unable to check. Offline failures produce no notification |
+| 28 | Use an older build during pause, sleep, a silent weekend or near a reminder. Resume and restart | One silent notice in a free slot. No repeat. The notice, button, tray and Settings open the matching GitHub release in the browser. No automatic download |
+| 29 | Repeat in both languages at 200% text with keyboard only | All controls have visible focus and readable labels |
 
 Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or more. The shortest interval is 30 minutes and the first reminder comes half an interval after waking.
 

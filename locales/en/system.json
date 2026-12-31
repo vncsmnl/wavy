@@ -1,4 +1,6 @@
 {
+  "menu.update": "Version {version} available…",
+  "notification.release": "View release",
   "notification.done": "Done",
   "menu.amount": "{amount} ml",
   "menu.amountOfGoal": "{amount} of {goal} ml",

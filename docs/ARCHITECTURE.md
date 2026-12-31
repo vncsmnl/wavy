@@ -105,7 +105,7 @@ Left out on purpose: the updater, HTTP, shell and SQL plugins; the official noti
 
 ## Security and privacy
 
-- No network code. CSP allows only the app itself and Tauri IPC. Fonts and images are bundled.
+- After setup, Rust can check the latest GitHub release once per day or on request. It runs system curl with personal configuration disabled, a fixed Wavy user agent, HTTPS only, no redirects, an eight-second timeout and a 256 KiB limit. Debug builds and tests do not connect. Release links use only the fixed repository and a validated numeric tag. CSP allows only the app itself and Tauri IPC. Fonts and images are bundled.
 - Each window gets only the commands it needs. No shell and no file access from the webview.
 - Logs are local, in English, with technical codes only: no volume, weight, health answer or path.
 - `cargo-deny` checks licences and advisories in CI. Exceptions carry a reason and a review date.

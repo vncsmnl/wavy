@@ -1,4 +1,10 @@
 {
+  "ui.settings.updates": "Check for updates",
+  "ui.settings.updatesHint": "Once a day, Wavy asks GitHub for the latest version. It sends no personal data. GitHub sees your IP address, as on any website.",
+  "ui.settings.checkNow": "Check now",
+  "ui.settings.current": "Up to date",
+  "ui.settings.failedCheck": "Could not check",
+  "ui.settings.available": "Version {version} available…",
   "ui.app.onboardingTitle": "Wavy — Setup",
   "ui.app.historyTitle": "Wavy — History",
   "ui.app.settingsTitle": "Wavy — Settings",

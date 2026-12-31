@@ -58,6 +58,7 @@ export interface Snapshot {
   snoozeMin: number;
   breakSound: boolean;
   onboarded: boolean;
+  availableUpdate: string | null;
   locale: Locale;
   theme: Preferences["theme"];
 }
@@ -106,6 +107,7 @@ export interface Preferences {
   wakeMin: number;
   sleepMin: number;
   weekend: Weekend;
+  checkUpdates: boolean;
   quickMl: number;
   snoozeMin: number;
   initialLevel: Level;
@@ -210,6 +212,8 @@ export interface Commands {
   add_entry: [{ entry: NewEntry }, Snapshot];
   edit_entry: [{ edit: EntryEdit }, Snapshot];
   delete_entry: [{ id: string }, Snapshot];
+  check_updates: [Record<string, never>, string | null];
+  open_update: [Record<string, never>, void];
   get_settings: [Record<string, never>, FullSettings];
   save_preferences: [{ preferences: Preferences }, Snapshot];
   set_autostart: [{ enabled: boolean }, boolean];

@@ -1,4 +1,10 @@
 {
+  "ui.settings.updates": "Buscar atualizações",
+  "ui.settings.updatesHint": "Uma vez por dia, o Wavy consulta a versão mais recente no GitHub. Nenhum dado pessoal é enviado. O GitHub vê seu endereço IP, como qualquer site.",
+  "ui.settings.checkNow": "Verificar agora",
+  "ui.settings.current": "Você já usa a versão mais recente",
+  "ui.settings.failedCheck": "Não foi possível verificar",
+  "ui.settings.available": "Versão {version} disponível…",
   "ui.app.onboardingTitle": "Wavy — Primeira vez",
   "ui.app.historyTitle": "Wavy — Histórico",
   "ui.app.settingsTitle": "Wavy — Ajustes",

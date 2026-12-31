@@ -52,6 +52,7 @@ fn typescript_fixtures_match() {
         snooze_min: 10,
         break_sound: false,
         onboarded: true,
+        available_update: None,
         locale: Locale::En,
         theme: Theme::System,
     };
@@ -141,7 +142,7 @@ fn typescript_fixtures_match() {
         }
     );
     let profile_json = json!({"age":35,"sex":"f","weightG":60000,"heightMm":1650,"activity":"moderate","heat":"moderate","screening":"no","professionalMl":null});
-    let preferences_json = json!({"wakeMin":420,"sleepMin":1380,"weekend":{"mode":"same"},"quickMl":250,"snoozeMin":10,"initialLevel":3,"sound":true,"language":"system","theme":"system","waterAlert":"notify","breakSound":false,"breaks":{"eyes":{"alert":"off","everyMin":30},"posture":{"alert":"off","everyMin":45},"move":{"alert":"off","everyMin":60}}});
+    let preferences_json = json!({"wakeMin":420,"sleepMin":1380,"checkUpdates":true,"weekend":{"mode":"same"},"quickMl":250,"snoozeMin":10,"initialLevel":3,"sound":true,"language":"system","theme":"system","waterAlert":"notify","breakSound":false,"breaks":{"eyes":{"alert":"off","everyMin":30},"posture":{"alert":"off","everyMin":45},"move":{"alert":"off","everyMin":60}}});
     assert_eq!(read_input::<Profile>(&profile_json), profile);
     assert_eq!(read_input::<Preferences>(&preferences_json), preferences);
     let goal_inputs = [

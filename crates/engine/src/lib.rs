@@ -7,6 +7,7 @@ mod scheduler;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod work;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -22,6 +23,7 @@ use wavy_core::{ErrorCode, Locale, Ms, Snapshot};
 
 pub use operations::ExportFormat;
 pub use scheduler::Scheduler;
+pub use updates::version_number;
 
 use storage::Everything;
 use work::Work;

@@ -26,6 +26,7 @@ pub const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/002_theme.sql")),
     M::up(include_str!("../migrations/003_breaks.sql")),
     M::up(include_str!("../migrations/004_weekend.sql")),
+    M::up(include_str!("../migrations/005_updates.sql")),
 ];
 
 /// Pause and onboarding live beside the preferences the user edits.
@@ -364,6 +365,7 @@ pub fn preferences(conn: &Connection) -> Result<(Preferences, Flags)> {
             water_alert: parse(row, "water_alert")?,
             break_sound: row.get("break_sound")?,
             breaks: json_or_default(row, "breaks")?,
+            check_updates: row.get("check_updates")?,
             weekend: json_or_default(row, "weekend")?,
         };
         let flags = Flags {
@@ -381,7 +383,7 @@ pub fn save_preferences(conn: &Connection, preferences: &Preferences) -> Result<
         conn,
         "UPDATE preferences SET wake_min = ?1, sleep_min = ?2, quick_ml = ?3, snooze_min = ?4,
          initial_level = ?5, sound = ?6, language = ?7, theme = ?8, breaks = ?9, water_alert = ?10, break_sound = ?11,
-         weekend = ?12",
+         weekend = ?12, check_updates = ?13",
         params![
             preferences.wake_min,
             preferences.sleep_min,
@@ -395,6 +397,7 @@ pub fn save_preferences(conn: &Connection, preferences: &Preferences) -> Result<
             preferences.water_alert.as_str(),
             preferences.break_sound,
             serde_json::to_string(&preferences.weekend).map_err(|_| ErrorCode::Internal)?,
+            preferences.check_updates,
         ],
     )
     .map(drop)

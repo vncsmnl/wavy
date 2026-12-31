@@ -2,7 +2,7 @@
 
 Status: approved on 2026-12-30.
 
-Wavy is a small tray app that reminds you to drink water, with attitude. It can also remind you to rest your eyes, stretch and move, when you ask for it. It runs on Windows, macOS and Linux, works offline, and keeps everything on your computer. It is open source under the MIT license.
+Wavy is a small tray app that reminds you to drink water, with attitude. It can also remind you to rest your eyes, stretch and move, when you ask for it. It runs on Windows, macOS and Linux, works offline and keeps your records on your computer. After setup it checks GitHub for releases daily by default. Settings lets you turn checks off or check manually. GitHub sees your IP address. It is open source under the MIT license.
 
 ## Goals
 
@@ -13,7 +13,7 @@ Wavy is a small tray app that reminds you to drink water, with attitude. It can 
 
 ## Not goals
 
-Accounts, sync, telemetry, remote backend, social features, challenges, medical advice, automatic updates, ounces, weather lookup, a permanent dashboard.
+Accounts, sync, telemetry, remote backend, social features, challenges, medical advice, automatic downloads or installation of updates, ounces, weather lookup, a permanent dashboard.
 
 It must not look like a health app, look like a little game, take much of the user's time, or hide its personality.
 

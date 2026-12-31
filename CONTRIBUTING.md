@@ -7,7 +7,7 @@
 
 Changes to goals, limits or health screening need a published source and a change to [the science document](docs/SCIENTIFIC_REFERENCES.md) in the same pull request.
 
-Wavy accepts no telemetry, accounts or network access.
+Wavy accepts no telemetry or accounts. The only network request allowed is the optional GitHub release check in Rust.
 
 Useful help right now: tests on Apple Silicon, on KDE and GNOME, and a review of the health rules by a professional.
 

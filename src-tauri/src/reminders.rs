@@ -19,6 +19,10 @@ impl Reminders {
     pub fn new(app: &AppHandle) -> Self {
         let handle = app.clone();
         let on_answer = move |id: &str, answer: Answer| {
+            if let Some(version) = id.strip_prefix("update:") {
+                let _ = crate::updates::open(version);
+                return;
+            }
             let id = id.to_owned();
             match answer {
                 Answer::Log(ml) => {

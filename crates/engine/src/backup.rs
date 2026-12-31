@@ -92,6 +92,7 @@ struct PreferencesFile {
     break_sound: Option<bool>,
     /// Since schema 4.
     weekend: Option<Weekend>,
+    check_updates: Option<bool>,
     paused_until_ms: Option<Ms>,
     paused_forever: bool,
     onboarded: bool,
@@ -182,6 +183,7 @@ impl Envelope {
                 water_alert: Some(preferences.water_alert),
                 break_sound: Some(preferences.break_sound),
                 weekend: Some(preferences.weekend),
+                check_updates: Some(preferences.check_updates),
                 paused_until_ms: flags.paused_until_ms,
                 paused_forever: flags.paused_forever,
                 onboarded: flags.onboarded,
@@ -269,6 +271,7 @@ impl Envelope {
                         breaks: file.breaks.unwrap_or_default(),
                         water_alert: file.water_alert.unwrap_or(Alert::Notify),
                         break_sound: file.break_sound.unwrap_or_default(),
+                        check_updates: file.check_updates.unwrap_or(true),
                         weekend: file.weekend.unwrap_or_default(),
                     };
                     let flags = Flags {
@@ -462,7 +465,8 @@ pub fn from_json(bytes: &[u8], now: &ZonedDateTime) -> Result<(u32, Everything)>
         }
         if header.schema_version < 4 {
             preferences.weekend = None;
-        } else if preferences.weekend.is_none() {
+            preferences.check_updates = None;
+        } else if preferences.weekend.is_none() || preferences.check_updates.is_none() {
             return Err(ErrorCode::InvalidBackup);
         }
     }

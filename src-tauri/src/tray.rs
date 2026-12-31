@@ -56,6 +56,7 @@ struct Shown {
     paused: bool,
     locale: Locale,
     submenus: Submenus,
+    update: Option<MenuItem<Wry>>,
 }
 
 struct Submenus {
@@ -142,6 +143,7 @@ impl Tray {
             paused: false,
             locale,
             submenus,
+            update: None,
         };
         let icon = TrayIconBuilder::with_id("main")
             .icon_templated(shown.icon.image())
@@ -190,6 +192,25 @@ impl Tray {
         self.log.set_text(ml("menu.log", snapshot.quick_ml))?;
 
         let mut shown = lock(&self.shown);
+        match (&shown.update, &snapshot.available_update) {
+            (Some(item), Some(version)) => item.set_text(crate::updates::label(locale, version))?,
+            (None, Some(version)) => {
+                let item = MenuItem::with_id(
+                    self.menu.app_handle(),
+                    "update",
+                    crate::updates::label(locale, version),
+                    true,
+                    None::<&str>,
+                )?;
+                self.menu.insert(&item, 11)?;
+                shown.update = Some(item);
+            }
+            (Some(item), None) => {
+                self.menu.remove(item)?;
+                shown.update = None;
+            }
+            _ => {}
+        }
         if locale != shown.locale {
             let submenus = Submenus::new(self.menu.app_handle(), locale)?;
             self.menu.remove(&shown.submenus.log_other)?;
@@ -436,6 +457,9 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
         "resume" => act(app, |engine| engine.pause(PauseFor::Off)),
         "history" => windows::show_panel(app, Panel::History),
         "settings" => windows::show_panel(app, Panel::Settings),
+        "update" => {
+            tauri::async_runtime::spawn(crate::commands::open_update(app.clone()));
+        }
         "quit" => quit(app),
         _ => {
             if let Some(ml) = id.strip_prefix("log:").and_then(|ml| ml.parse().ok()) {

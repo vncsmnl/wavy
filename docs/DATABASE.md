@@ -17,7 +17,8 @@ Status: approved on 2026-12-30. SQLite through `rusqlite` 0.43 (`bundled`, `back
 | Table | Columns |
 |---|---|
 | `profile` (one row) | `id=1`, `age?`, `sex?` m/f, `weight_g?`, `height_mm?`, `activity` low/moderate/high/unknown, `heat` moderate/hot/cold/unknown, `screening?` yes/no/unsure (null = not asked yet), `professional_ml?`, `reviewed_ms` |
-| `preferences` (one row) | `id=1`, `wake_min`, `sleep_min`, `weekend?` JSON (null = same as weekdays), `quick_ml`, `snooze_min` 10–30, `initial_level` 1–4, `sound`, `language` system/pt-BR/en, `theme` system/light/dark, `paused_until_ms?`, `paused_forever`, `onboarded` |
+| `preferences` (one row) | `id=1`, `wake_min`, `sleep_min`, `weekend?` JSON (null = same as weekdays), `quick_ml`, `snooze_min` 10–30, `initial_level` 1–4, `sound`, `language` system/pt-BR/en, `theme` system/light/dark, `paused_until_ms?`, `paused_forever`, `onboarded`, `check_updates` |
+| `updates` (one local row) | `checked_ms?`, `available?`, `notified?`. Erase all resets these. They never enter JSON exports |
 | `goal` | `id`, `effective_day`, `method` manual/efsa2010-v1/off, `pure_ml?`, `total_ml?`, `food_ml?`, `drinks_ml?`, `created_ms` |
 | `entry` | `id`, `kind` water/other, `label?`, `ml` > 0, `occurred_ms`, `zone`, `offset_min`, `day`, `live`, `created_ms`, `updated_ms` |
 | `notice` | `id`, `slot` unique, `kind` normal/snooze/test, `goal_id?` → goal, `day`, `level`, `message_id`, `status` reserved/accepted/failed/unknown, `response?` logged/snoozed/ignored/cancelled, `attempted_ms`, `deadline_ms?`, `resolved_ms?` |
@@ -70,6 +71,7 @@ Numbered SQL files, embedded, forward only, each in one transaction. Wavy backs 
 - **CSV:** entries only. `id,day,occurred_at,zone,kind,label,ml`, UTF-8, ISO 8601, cells that start with `=`, `+`, `-` or `@` escaped.
 - **Import** replaces, it does not merge. Validate size, version, ranges and references first, show a count, confirm, back up the current data, then write in one transaction. Reminders come back paused. A failure leaves the old data untouched.
 - Older schema versions are upgraded in memory with tests. Newer ones are refused.
+- Migration 005 enables daily checks by default. Schema 4 also requires `checkUpdates` when preferences are present. Earlier schemas default to on.
 - Schema 4 adds `weekend` to the preferences, and requires it when they are present. Older files import with the same hours every day. Migration 004 adds the column, and nothing changes for existing users.
 - Schema 3 adds break settings, a separate break sound setting and the water alert mode. They are required when preferences are present. Schema 1 and 2 restore with all breaks off, break sound off and water notifications on. Migration 003 adds these settings to the preferences row. Break clocks, notices and backoff are kept in memory.
 - Schema 2 added `theme` to the preferences, and requires it when they are present. A schema 1 file imports with `system`.

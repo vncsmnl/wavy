@@ -2,6 +2,10 @@
 
 Status: approved on 2026-12-30.
 
+## Release notices
+
+After setup, a newer stable release can trigger one silent native notice per version. Wait through pauses, sleep, silent weekends and open reminders. Leave ten minutes around planned and recent water and break notifications. Retry if the system refuses delivery. Release notices never affect tone, ignored reminders or streaks.
+
 ## When reminders happen
 
 ```text

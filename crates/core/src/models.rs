@@ -104,6 +104,7 @@ pub struct Snapshot {
     pub snooze_min: u32,
     pub break_sound: bool,
     pub onboarded: bool,
+    pub available_update: Option<String>,
     pub locale: Locale,
     pub theme: Theme,
 }
@@ -198,6 +199,7 @@ pub struct Preferences {
     pub wake_min: u32,
     pub sleep_min: u32,
     pub weekend: Weekend,
+    pub check_updates: bool,
     pub quick_ml: u32,
     pub snooze_min: u32,
     pub initial_level: u8,
@@ -215,6 +217,7 @@ impl Default for Preferences {
             wake_min: 7 * 60,
             sleep_min: 23 * 60,
             weekend: Weekend::Same,
+            check_updates: true,
             quick_ml: 250,
             snooze_min: 10,
             initial_level: 3,
