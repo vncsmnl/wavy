@@ -6,7 +6,7 @@ use wavy_core::{
 };
 
 use crate::storage;
-use crate::work::{MINUTE_MS, Work};
+use crate::work::{JITTER_MS, MINUTE_MS, Work};
 use crate::{Reminder, ReminderAction, Result};
 
 const AWAY: Duration = Duration::from_secs(180);
@@ -72,16 +72,17 @@ impl Breaks {
     }
 
     fn candidates(&self, now: Ms) -> impl Iterator<Item = NextBreak> + '_ {
-        let backoff = self.backoff_until(now).unwrap_or(now);
+        // A blocked break keeps its past time. Following the clock would change every snapshot.
+        let backoff = self.backoff_until(now);
         BreakKind::PRIORITY.into_iter().filter_map(move |kind| {
             self.due[kind.index()].map(|due| NextBreak {
                 kind,
                 at_ms: if self.settings[kind.index()]
                     .is_some_and(|setting| setting.alert == Alert::Notify)
                 {
-                    due.at.max(backoff).max(now)
+                    backoff.map_or(due.at, |until| until.max(due.at))
                 } else {
-                    due.at.max(now)
+                    due.at
                 },
             })
         })
@@ -264,13 +265,17 @@ impl Work<'_> {
         }) else {
             return Ok(None);
         };
-        let combined = kind == BreakKind::Move && near(BreakKind::Eyes);
         let can_snooze = self.breaks.due[kind.index()].is_some_and(|due| !due.snoozed);
         let notify = preferences.breaks.get(kind).alert == Alert::Notify;
+        // A quiet break may go unseen, so it never stands in for one that notifies.
+        let covers =
+            |kind: BreakKind| notify || preferences.breaks.get(kind).alert != Alert::Notify;
+        let combined = kind == BreakKind::Move && near(BreakKind::Eyes) && covers(BreakKind::Eyes);
         for covered in BreakKind::PRIORITY {
             if covered == kind
-                || (kind == BreakKind::Move && covered == BreakKind::Posture)
-                || combined
+                || (kind == BreakKind::Move
+                    && covers(covered)
+                    && (combined || covered == BreakKind::Posture))
             {
                 self.breaks.restart(covered, now, &preferences);
             }
@@ -326,7 +331,7 @@ impl Work<'_> {
             .due_ms
             .filter(|_| preferences.water_alert == Alert::Notify)
         {
-            if next < now + SPACING || (next < now + HOUR && count_at(next) >= 1) {
+            if next < now + SPACING || (next < now + HOUR && count_at(next + JITTER_MS) >= 1) {
                 return Ok(false);
             }
             if next < now + HOUR

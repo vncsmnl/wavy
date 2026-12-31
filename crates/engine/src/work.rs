@@ -25,7 +25,7 @@ const GAP_MS: Ms = 90_000;
 const DRIFT_MS: Ms = 1_000;
 /// Threads wake a little late. Without this, a reminder shown 5 ms late would still count
 /// against the one planned exactly an hour after it.
-const JITTER_MS: Ms = 2_000;
+pub(crate) const JITTER_MS: Ms = 2_000;
 const MAX_WAIT_MS: Ms = 30_000;
 
 pub struct Work<'a> {

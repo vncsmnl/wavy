@@ -415,6 +415,66 @@ fn backoff_is_cleared_on_the_next_local_day() {
 }
 
 #[test]
+fn a_blocked_break_publishes_nothing_while_it_waits() {
+    let rig = rig("2026-12-30 07:00", false);
+    settings(&rig, Alert::Notify, Alert::Off, Alert::Off, Alert::Off);
+    *lock(&rig.idle) = Some(Duration::ZERO);
+    rig.run_until("2026-12-30 07:30");
+    let updates = lock(&rig.changes).len();
+    rig.run_until("2026-12-30 07:34");
+    assert_eq!(rig.notifier.count(), 0);
+    assert_eq!(lock(&rig.changes).len(), updates);
+}
+
+#[test]
+fn hourly_water_a_few_milliseconds_late_leaves_room_for_breaks() {
+    let count = |late: i32| {
+        let rig = Rig::empty(at("2026-12-30 07:00"));
+        rig.engine.save_profile(healthy(), manual(2000)).unwrap();
+        let mut prefs = rig.engine.settings().unwrap().preferences;
+        prefs.quick_ml = 125;
+        prefs.breaks.eyes.alert = Alert::Notify;
+        rig.engine.save_preferences(prefs).unwrap();
+        let start = rig.clock.now();
+        let mut breaks = 0;
+        for step in 1..=7 * 60 * 2 {
+            let shift = if step % 4 == 0 { late } else { 0 };
+            rig.clock.set(
+                start
+                    .checked_add(jiff::Span::new().seconds(step * 30).milliseconds(shift))
+                    .unwrap(),
+            );
+            let before = rig.notifier.count();
+            rig.engine.tick().unwrap();
+            if rig.notifier.count() > before && rig.notifier.last().action == ReminderAction::Done {
+                breaks += 1;
+                let id = rig.snapshot().open_break.unwrap().id;
+                rig.engine.answer_break(&id, BreakResponse::Done).unwrap();
+            }
+        }
+        breaks
+    };
+    let on_time = count(0);
+    assert!(on_time >= 4, "{on_time}");
+    assert!(count(5) >= on_time - 1);
+}
+
+#[test]
+fn a_quiet_movement_break_leaves_the_ones_that_notify_alone() {
+    let rig = rig("2026-12-30 07:00", false);
+    settings(&rig, Alert::Notify, Alert::Notify, Alert::Quiet, Alert::Off);
+    let mut prefs = rig.engine.settings().unwrap().preferences;
+    prefs.breaks.r#move.every_min = 30;
+    rig.engine.save_preferences(prefs).unwrap();
+    rig.run_until("2026-12-30 07:30:30");
+    assert_eq!(rig.notifier.count(), 1);
+    assert_eq!(rig.snapshot().open_break.unwrap().kind, BreakKind::Eyes);
+    rig.run_until("2026-12-30 07:45");
+    assert_eq!(rig.notifier.count(), 2);
+    assert_eq!(rig.snapshot().open_break.unwrap().kind, BreakKind::Posture);
+}
+
+#[test]
 fn notification_tests_skip_schedule_budget_and_use_break_sound() {
     let rig = rig("2026-12-30 07:00", false);
     let mut prefs = rig.engine.settings().unwrap().preferences;
