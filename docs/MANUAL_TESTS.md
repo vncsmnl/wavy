@@ -9,7 +9,7 @@ Before you start, set **Wake and sleep** so that now is inside the window. Remin
 | # | Do | Expect |
 |---|---|---|
 | 1 | Install and open Wavy | The setup window opens in the system language |
-| 2 | Finish setup with "None" and a goal | An icon appears in the tray. No widget or window stays open |
+| 2 | Finish setup with "None" and a goal | The last page says where Wavy lives. The setup window closes, an icon appears in the tray and the widget opens beside it, once. On Linux the desktop chooses where |
 | 3 | Left click the icon (menu → Open Wavy on Linux) | The widget opens beside the icon, fully on screen |
 | 3b | With the widget open, click the icon again, once fast and once slowly (Windows, macOS) | It closes and stays closed |
 | 4 | Log 250 ml, then Undo | The number rises, then returns |
@@ -27,6 +27,7 @@ Before you start, set **Wake and sleep** so that now is inside the window. Remin
 | 15 | With **Appearance** on System, change the system between light and dark while the panel is open, then while the widget is open | Each window follows at once, title bar included |
 | 16 | Set **Appearance** to the opposite of the system, restart Wavy, open the panel and the widget, then choose System again | The choice holds, with no flash of the other colours. System follows the system again |
 | 17 | Settings → Reminders. Set Eyes to **Quiet**, 20 min, and work for 20 minutes | No notification. The dot on the tray icon becomes an eye that looks around for about ten seconds and then holds still, and the widget offers a 20 s countdown |
+| 17b | Turn on **Sound on breaks**, start the countdown and look away. Then start another and press it again before the end, and start a third and close the widget | One short, soft tone at the end of the first. Silence for the other two |
 | 18 | Set Movement to **Notify** and press **Try it** | A notification with **Done** and **Snooze**. **Done** removes it and logs no water |
 | 19 | With a break almost due, keep typing past its time | It waits for a pause of about 5 s, and never more than 5 min |
 | 20 | Leave the keyboard and mouse alone for more than 3 minutes just before a break, then come back | No break is waiting. The interval starts again |

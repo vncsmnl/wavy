@@ -263,4 +263,91 @@ describe("Widget breaks", () => {
     h.push({ ...h.initial, hold: "goalMet", pureMl: 2000, nextMs: new Date(2026, 11, 31, 8, 0).getTime() });
     expect(h.root.querySelector(".widget-status .sr-only")?.textContent).toBe("Goal met. Next reminder tomorrow");
   });
+
+  describe("tone at the end of the eye countdown", () => {
+    const starts = vi.fn();
+    const close = vi.fn(async () => {});
+    let created = 0;
+    let state = "running";
+    let resume = async () => {};
+
+    class FakeAudio {
+      currentTime = 0;
+      destination = {};
+      state = state;
+      resume = resume;
+      close = close;
+      constructor() { created += 1; }
+      createGain() {
+        const gain = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+        return { gain, connect() {} };
+      }
+      createOscillator() {
+        return { frequency: { value: 0 }, connect() {}, start: starts, stop() {}, onended: null };
+      }
+    }
+
+    beforeEach(() => {
+      starts.mockClear();
+      close.mockClear();
+      created = 0;
+      state = "running";
+      resume = async () => {};
+      vi.stubGlobal("AudioContext", FakeAudio);
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("sounds once, and the answer does not cut it", async () => {
+      const h = await mount({ breakSound: true });
+      h.button("primary-action").click();
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(starts).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(starts).toHaveBeenCalledOnce();
+      expect(close).not.toHaveBeenCalled();
+      expect(h.answer).toHaveBeenCalledExactlyOnceWith(eyes.id, "done");
+    });
+
+    it("needs break sound", async () => {
+      const h = await mount();
+      h.button("primary-action").click();
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(h.answer).toHaveBeenCalledOnce();
+      expect(created).toBe(0);
+    });
+
+    it("follows break sound turned off during the countdown", async () => {
+      const h = await mount({ breakSound: true });
+      h.button("primary-action").click();
+      h.push({ ...h.initial, breakSound: false });
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(starts).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    it.each(["primary-action", "break-snooze", "replaced", "removed"])("stays silent when cut short by %s", async (how) => {
+      const h = await mount({ breakSound: true });
+      h.button("primary-action").click();
+      await vi.advanceTimersByTimeAsync(5_000);
+      if (how === "replaced") h.push({ ...h.initial, openBreak: move });
+      else if (how === "removed") h.push({ ...h.initial, openBreak: null });
+      else h.button(how).click();
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(starts).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    it.each(["missing", "suspended", "refused"])("still finishes the break when audio is %s", async (failure) => {
+      if (failure === "missing") vi.stubGlobal("AudioContext", undefined);
+      else state = "suspended";
+      if (failure === "refused") resume = async () => { throw new Error("refused"); };
+      const h = await mount({ breakSound: true });
+      h.button("primary-action").click();
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(starts).not.toHaveBeenCalled();
+      expect(h.answer).toHaveBeenCalledExactlyOnceWith(eyes.id, "done");
+      expect(h.root.querySelector('[role="alert"]')).toBeNull();
+    });
+  });
 });

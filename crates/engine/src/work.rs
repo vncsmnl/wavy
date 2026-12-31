@@ -606,6 +606,7 @@ impl<'a> Work<'a> {
             open_break: self.breaks.open(),
             quick_ml: preferences.quick_ml,
             snooze_min: preferences.snooze_min,
+            break_sound: preferences.break_sound,
             onboarded: flags.onboarded,
             locale: self.locale(&preferences),
             theme: preferences.theme,

@@ -79,6 +79,10 @@
   "ui.onboarding.professionalNoteFooter": "When in doubt, ask whoever looks after your health. You can update this answer in Settings.",
   "ui.onboarding.back": "Back",
   "ui.onboarding.start": "Get started",
+  "ui.onboarding.home.windows": "Wavy lives in the tray, maybe under the ^ arrow. It opens when you sign in, which you can change in Settings.",
+  "ui.onboarding.home.mac": "Wavy lives in the menu bar. It opens when you sign in, which you can change in Settings.",
+  "ui.onboarding.home.tray": "Wavy lives in the tray. It opens when you sign in, which you can change in Settings.",
+  "ui.onboarding.home.menu": "There’s no tray here, so look for Wavy in your app menu. It opens when you sign in, which you can change in Settings.",
 
   "ui.onboarding.profileTitle": "To make the estimate",
   "ui.onboarding.profileSub": "Skip anything you prefer not to answer.",

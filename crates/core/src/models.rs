@@ -91,6 +91,7 @@ pub struct Snapshot {
     pub open_break: Option<OpenBreak>,
     pub quick_ml: u32,
     pub snooze_min: u32,
+    pub break_sound: bool,
     pub onboarded: bool,
     pub locale: Locale,
     pub theme: Theme,

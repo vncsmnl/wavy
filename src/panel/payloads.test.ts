@@ -57,6 +57,7 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     openBreak: null,
     quickMl: 250,
     snoozeMin: 10,
+    breakSound: false,
     onboarded: false,
     locale: "en",
     theme: "system",
@@ -632,6 +633,38 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
 
     const saveCall = mockCall.mock.calls.find((c) => c[0] === "save_profile")?.[1];
     expect(saveCall.goal).toEqual({ method: "efsa2010-v1", foodMl: 600, drinksMl: 500 });
+  });
+
+  it.each([
+    ["off", true],
+    ["quiet", false],
+    ["notify", false],
+  ] as const)("offers break sound for the eye countdown when eyes are %s", async (alert, disabled) => {
+    const base = makeSettings();
+    const breaks = { ...base.preferences.breaks, eyes: { alert, everyMin: 30 } };
+    mockCall.mockImplementation(async (name: keyof Commands) =>
+      name === "get_settings" ? { ...base, preferences: { ...base.preferences, breaks } } : null);
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ onboarded: true }));
+    await store.start();
+    await new SettingsView(app, store).mount();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="nav-reminders"]')!.click();
+    expect(app.querySelector<HTMLButtonElement>('[data-focus-key="reminders-sound"]')!.getAttribute("aria-disabled")).toBe(disabled ? "true" : null);
+  });
+
+  it("says on the last onboarding step where Wavy lives and that it opens at sign-in", async () => {
+    mockCall.mockImplementation(async (name: keyof Commands) =>
+      name === "get_settings" ? makeSettings({ tray: false }) : null);
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new OnboardingView(app, store).mount();
+    clickButton(app, "Not sure");
+    clickButton(app, "Continue");
+    await flush();
+    const note = app.querySelector(".note")?.textContent;
+    expect(note).toContain("app menu");
+    expect(note).toContain("opens when you sign in");
   });
 
   it("hides Quit Wavy in Settings when tray is true", async () => {

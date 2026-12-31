@@ -33,6 +33,7 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     openBreak: null,
     quickMl: 250,
     snoozeMin: 10,
+    breakSound: false,
     onboarded: true,
     locale: "en",
     theme: "system",

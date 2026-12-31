@@ -819,7 +819,8 @@ export class SettingsView {
         t(loc, "ui.breaks.sound"),
         (next) => this.savePrefs({ ...preferences, breakSound: next }),
         "reminders-sound",
-        this.pending || !breakNotify,
+        // The eye countdown ends with a tone in Quiet too.
+        this.pending || !(breakNotify || preferences.breaks.eyes.alert === "quiet"),
       ),
     ]));
 

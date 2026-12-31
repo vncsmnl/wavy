@@ -479,6 +479,7 @@ function buildSnapshot(): Snapshot {
     waterDueNow: false,
     quickMl: state.preferences.quickMl,
     snoozeMin: state.preferences.snoozeMin,
+    breakSound: state.preferences.breakSound,
     onboarded: state.onboarded,
     locale: state.locale,
     theme: state.preferences.theme,
