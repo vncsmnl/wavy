@@ -6,8 +6,8 @@
 </h1>
 
 <p align="center">
-  Um app pequeno que lembra você de beber água enquanto trabalha.<br>
-  Se for ignorado, fica um pouco sarcástico.
+  Um app pequeno que lembra você de beber água e fazer pausas enquanto trabalha.<br>
+  Se você ignora a água, ele fica um pouco sarcástico.
 </p>
 
 <p align="center">
@@ -36,6 +36,8 @@
 
   <img width="380" src="docs/images/history.pt-BR.png" alt="O histórico: sete dias como copos enchendo e as bebidas de hoje">
 
+- **Fazer pausas curtas, se quiser.** Ligue lembretes para descansar os olhos, mudar de posição ou se mexer um pouco. Cada um começa desligado e pode mandar uma notificação ou só mostrar um ponto no ícone.
+- **Trabalhar sem apito o dia todo.** As pausas esperam você parar de digitar. Se você sair da frente do computador, isso já conta como pausa. Água e pausas, juntas, nunca passam de duas notificações por hora.
 - **Claro ou escuro.** O Wavy segue o seu computador, ou você escolhe nos Ajustes.
 - **Ter uma meta que faz sentido.** Responda a poucas perguntas para receber uma sugestão ou escolha a sua própria meta.
 
@@ -86,7 +88,7 @@ Depois de configurar, procure o ícone do Wavy perto do relógio no Windows ou n
 
 **Café conta?** Você pode registrar, mas só a água conta para a meta.
 
-**Isso é orientação médica?** Não. A meta sugerida é uma estimativa geral baseada em [referências publicadas](docs/SCIENTIFIC_REFERENCES.md). O Wavy não foi revisado por um profissional de saúde e não substitui um.
+**Isso é orientação médica?** Não. A meta sugerida é uma estimativa geral baseada em [referências publicadas](docs/SCIENTIFIC_REFERENCES.md). Os lembretes de pausa são para o seu conforto, e há poucas evidências sobre eles. Se não servirem para você, mude ou desligue. O Wavy não foi revisado por um profissional de saúde e não substitui um.
 
 **Deu problema. E agora?** [Conte para a gente](https://github.com/vncsmnl/wavy/issues/new/choose). Pode escrever em português.
 

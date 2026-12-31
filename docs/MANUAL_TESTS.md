@@ -25,6 +25,12 @@ Before you start, set **Wake and sleep** so that now is inside the window. Remin
 | 14 | Settings → Your data → Erase all data | Setup opens again. After quitting and logging in, Wavy does not start |
 | 15 | With **Appearance** on System, change the system between light and dark while the panel is open, then while the widget is open | Each window follows at once, title bar included |
 | 16 | Set **Appearance** to the opposite of the system, restart Wavy, open the panel and the widget, then choose System again | The choice holds, with no flash of the other colours. System follows the system again |
+| 17 | Settings → Reminders. Set Eyes to **Quiet**, 20 min, and work for 20 minutes | No notification. The tray icon shows a dot, and the widget offers a 20 s countdown |
+| 18 | Set Movement to **Notify** and press **Try it** | A notification with **Done** and **Snooze**. **Done** removes it and logs no water |
+| 19 | With a break almost due, keep typing past its time | It waits for a pause of about 5 s, and never more than 5 min |
+| 20 | Leave the keyboard and mouse alone for more than 3 minutes just before a break, then come back | No break is waiting. The interval starts again |
+| 21 | Leave a break notification unanswered | It is gone from the screen and the notification centre after 2 minutes |
+| 22 | Set all four goals to **Off** | No reminder of any kind. Logging still works |
 
 Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or more. The shortest interval is 30 minutes and the first reminder comes half an interval after waking.
 
@@ -33,12 +39,14 @@ Tip for 8: set **Wake** a few minutes before now and a goal of 10 glasses or mor
 - First open: **System Settings → Privacy & Security → Open Anyway**. Does it work without a paid certificate?
 - Does macOS ask for permission to notify? Does the reminder in step 5 arrive, or does the widget open in its place? Both are correct. Write down which one.
 - The menu bar icon follows light and dark mode. Wavy does not show in the Dock.
+- Steps 19 and 20 must work without a new permission prompt.
 - Step 16: the file dialogs of **Your data** have the chosen appearance too.
 - With **Open with the system** on, opening Wavy by hand shows only the icon.
 
 ## Linux
 
 - Write down the desktop and whether it is Wayland or X11.
+- Steps 19 and 20 on GNOME and on KDE. Known limit: on KDE with Wayland, Wavy cannot tell whether you are typing or away, so breaks arrive when due.
 - GNOME without the AppIndicator extension: step 10 must open the widget, and Settings must have a **Quit Wavy** row.
 - Steps 15 and 16 with a GTK theme whose name ends in `-dark`, such as Yaru-dark: **Light** must still give a light panel and widget.
 - Known limit, on a desktop without the settings portal: choosing **System** after Light or Dark gives the light appearance, even where the GTK settings prefer dark.
