@@ -1,4 +1,4 @@
-//! Draws the tray wave, reminder dot, and pause bars.
+//! Draws the tray icon: a body of water that fills up, the reminder dot, and pause bars.
 
 use std::sync::LazyLock;
 
@@ -10,6 +10,9 @@ pub const FRAMES: usize = 16;
 const SIZE: usize = 32;
 /// Each pixel averages this many samples per side, which smooths the edges.
 const SAMPLES: usize = 4;
+
+/// Pixels per unit of the logo drawing.
+const SCALE: f32 = 0.1475;
 
 const WATER: [u8; 3] = [0x28, 0x8b, 0xd5];
 const EMPTY_ALPHA: u32 = 115;
@@ -54,12 +57,8 @@ impl Icon {
             Self::Paused => 0,
         };
         let phase = (index % FRAMES) as f32 / FRAMES as f32;
-        let fill_edge = 1.0 + 30.0 * level as f32 / LEVELS as f32;
         let wave_alpha: [u32; SIZE * SAMPLES] = std::array::from_fn(|column| {
             let x = sample_position(column);
-            if x >= fill_edge || level == 0 {
-                return EMPTY_ALPHA;
-            }
             let ripple = (std::f32::consts::TAU * (x / 30.0 - phase)).cos();
             (232.0 + 23.0 * ripple).round() as u32
         });
@@ -69,11 +68,14 @@ impl Icon {
                 Self::Paused => (PAUSED, u32::from(pixel.pause) * 255),
                 Self::Water(_) | Self::Due(_) => {
                     let start = i % SIZE * SAMPLES;
-                    let wave = pixel
-                        .wave
+                    let wave = pixel.water[0]
                         .iter()
+                        .zip(&pixel.water[level as usize])
                         .zip(&wave_alpha[start..start + SAMPLES])
-                        .map(|(&coverage, &alpha)| u32::from(coverage) * alpha)
+                        .map(|((&body, &filled), &alpha)| {
+                            let filled = if level == 0 { 0 } else { filled };
+                            u32::from(body - filled) * EMPTY_ALPHA + u32::from(filled) * alpha
+                        })
                         .sum::<u32>();
                     let dot = if matches!(self, Self::Due(_)) {
                         u32::from(pixel.dot) * 255
@@ -93,19 +95,32 @@ impl Icon {
 
 #[derive(Default)]
 struct Coverage {
-    wave: [u8; SAMPLES],
+    /// Per column: the whole body at index 0, then the part under water at each level.
+    water: [[u8; SAMPLES]; LEVELS as usize + 1],
     dot: u8,
     pause: u8,
 }
 
-/// The silhouette is shared by all frames. Only each column's opacity changes.
+/// The shape is shared by all frames. Only each column's opacity changes.
 static MASK: LazyLock<[Coverage; SIZE * SIZE]> = LazyLock::new(|| {
-    // Two cubics from the approved nudge shape, widened for small tray sizes.
+    // The upper edge of docs/assets/icon.svg, in its own units. A circle closes it below.
     let curves = [
-        [(4.5, 22.5), (7.5, 10.0), (12.5, 10.0), (16.0, 18.5)],
-        [(16.0, 18.5), (20.0, 28.5), (23.5, 29.0), (27.5, 16.5)],
+        [(28.0, 132.0), (28.0, 102.0), (50.0, 83.0), (78.0, 83.0)],
+        [(78.0, 83.0), (122.0, 83.0), (124.0, 142.0), (168.0, 142.0)],
+        [
+            (168.0, 142.0),
+            (184.0, 142.0),
+            (196.0, 133.0),
+            (205.0, 118.0),
+        ],
+        [
+            (205.0, 118.0),
+            (212.0, 106.0),
+            (226.0, 110.0),
+            (227.7, 124.0),
+        ],
     ];
-    let centers: Vec<_> = curves
+    let edge: Vec<(f32, f32)> = curves
         .into_iter()
         .flat_map(|[a, b, c, d]| {
             (0..=48).map(move |step| {
@@ -118,18 +133,34 @@ static MASK: LazyLock<[Coverage; SIZE * SIZE]> = LazyLock::new(|| {
             })
         })
         .collect();
+    let surface = |x: f32| {
+        edge.iter()
+            .find(|point| point.0 >= x)
+            .map_or(132.0, |point| point.1)
+    };
     std::array::from_fn(|i| {
         let mut pixel = Coverage::default();
-        for (column, coverage) in pixel.wave.iter_mut().enumerate() {
+        for column in 0..SAMPLES {
             let x = sample_position(i % SIZE * SAMPLES + column);
+            let across = (x - 16.0) / SCALE + 128.0;
+            let top = surface(across);
             for row in 0..SAMPLES {
                 let y = sample_position(i / SIZE * SAMPLES + row);
-                *coverage += u8::from(
-                    centers
-                        .iter()
-                        .any(|&(cx, cy)| distance_squared(x - cx, y - cy) <= 3.4 * 3.4),
-                );
-                pixel.dot += u8::from(distance_squared(x - 26.5, y - 5.25) <= 3.85 * 3.85);
+                let down = (y - 16.0) / SCALE + 141.0;
+                let body = down >= top
+                    && (across - 128.0).abs() <= 100.0
+                    && (down <= 132.0
+                        || distance_squared(across - 128.0, down - 132.0) <= 100.0 * 100.0);
+                for (level, coverage) in pixel.water.iter_mut().enumerate() {
+                    // The same wave rises with each level and meets the edge at the goal.
+                    let missing = if level == 0 {
+                        0
+                    } else {
+                        LEVELS as usize - level
+                    };
+                    coverage[column] += u8::from(body && down >= top + 20.0 * missing as f32);
+                }
+                pixel.dot += u8::from(distance_squared(across - 172.0, down - 78.0) <= 28.0 * 28.0);
                 pixel.pause += u8::from(
                     (7.0..25.0).contains(&y)
                         && ((8.0..14.0).contains(&x) || (18.0..24.0).contains(&x)),
@@ -182,10 +213,10 @@ mod tests {
         for level in 0..=LEVELS {
             let due = Icon::Due(level).image();
             let wave = Icon::Water(level).image();
-            let at = (5 * SIZE + 26) * 4 + 3;
+            let at = (6 * SIZE + 22) * 4 + 3;
             assert_eq!(due.rgba()[at], 255);
             assert_eq!(wave.rgba()[at], 0);
-            assert_eq!(&due.rgba()[10 * SIZE * 4..], &wave.rgba()[10 * SIZE * 4..]);
+            assert_eq!(&due.rgba()[11 * SIZE * 4..], &wave.rgba()[11 * SIZE * 4..]);
         }
     }
 
@@ -220,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn corners_are_transparent_and_empty_wave_is_weaker() {
+    fn corners_are_transparent_and_empty_water_is_weaker() {
         for icon in (0..=LEVELS)
             .flat_map(|level| [Icon::Water(level), Icon::Due(level)])
             .chain([Icon::Paused])
@@ -266,13 +297,13 @@ mod tests {
                     .max()
                     .unwrap()
             };
-            // A wrap is one phase step, with no jump in the dot or wave silhouette.
+            // A wrap is one phase step, with no jump in the dot or water silhouette.
             assert!(
                 frames
                     .windows(2)
                     .all(|pair| (1..=10).contains(&change(pair)))
             );
-            let dot = (5 * SIZE + 26) * 4 + 3;
+            let dot = (6 * SIZE + 22) * 4 + 3;
             assert!(
                 frames
                     .iter()

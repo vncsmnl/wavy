@@ -15,7 +15,7 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ### Changed
 
-- New icon: a wave with a dot. In the tray, the wave fills as you drink and the dot appears when a reminder is waiting.
+- New icon: a body of water carrying a dot. In the tray, the water rises as you drink and the dot appears when a reminder is waiting.
 - Backups now include the break settings. Older versions of Wavy cannot restore them.
 
 ### Fixed
