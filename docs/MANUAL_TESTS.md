@@ -9,7 +9,7 @@ Before you start, set **Wake and sleep** so that now is inside the window. Remin
 | # | Do | Expect |
 |---|---|---|
 | 1 | Install and open Wavy | The setup window opens in the system language |
-| 2 | Finish setup with "None" and a goal | An icon appears in the tray. No widget or window stays open |
+| 2 | Finish setup with "None" and a goal | The last page says where Wavy lives. The setup window closes, an icon appears in the tray and the widget opens beside it, once. On Linux the desktop chooses where |
 | 3 | Left click the icon (menu → Open Wavy on Linux) | The widget opens beside the icon, fully on screen |
 | 3b | With the widget open, click the icon again, once fast and once slowly (Windows, macOS) | It closes and stays closed |
 | 4 | Log 250 ml, then Undo | The number rises, then returns |

@@ -208,10 +208,13 @@ fn publish(app: &AppHandle, snapshot: &Snapshot) {
         return;
     };
     let was_onboarded = shell.onboarded.swap(snapshot.onboarded, Relaxed);
-    // Only here, never at start: repeating it would undo a choice made in the system's settings.
-    // A development build must not register itself.
-    if snapshot.onboarded && !was_onboarded && !cfg!(debug_assertions) {
-        autostart::set(true);
+    if snapshot.onboarded && !was_onboarded {
+        app.state::<Windows>().onboarded();
+        // Only here, never at start: repeating it would undo a choice made in the system's
+        // settings. A development build must not register itself.
+        if !cfg!(debug_assertions) {
+            autostart::set(true);
+        }
     }
     let old_locale = std::mem::replace(&mut *lock(&shell.locale), snapshot.locale);
     if old_locale != snapshot.locale {
@@ -352,9 +355,9 @@ fn test_snapshot() -> Snapshot {
         open_break: None,
         quick_ml: 250,
         snooze_min: 10,
+        break_sound: false,
         onboarded: true,
         locale: Locale::PtBr,
         theme: wavy_core::Theme::System,
-        break_sound: false,
     }
 }

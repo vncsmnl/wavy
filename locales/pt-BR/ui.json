@@ -78,6 +78,10 @@
   "ui.onboarding.professionalNoteFooter": "Na dúvida, fale com quem acompanha sua saúde. Você pode rever esta resposta em Ajustes.",
   "ui.onboarding.back": "Voltar",
   "ui.onboarding.start": "Começar",
+  "ui.onboarding.home.windows": "O Wavy fica na bandeja, às vezes escondido na setinha ^. Ele abre junto com o sistema, e dá para mudar isso nos Ajustes.",
+  "ui.onboarding.home.mac": "O Wavy fica na barra de menus. Ele abre junto com o sistema, e dá para mudar isso nos Ajustes.",
+  "ui.onboarding.home.tray": "O Wavy fica na bandeja. Ele abre junto com o sistema, e dá para mudar isso nos Ajustes.",
+  "ui.onboarding.home.menu": "Aqui não há bandeja: procure o Wavy no menu de aplicativos. Ele abre junto com o sistema, e dá para mudar isso nos Ajustes.",
 
   "ui.onboarding.profileTitle": "Para fazer a conta",
   "ui.onboarding.profileSub": "Pule o que não quiser responder.",

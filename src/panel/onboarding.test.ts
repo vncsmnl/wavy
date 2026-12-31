@@ -1,7 +1,8 @@
 import { preferences as defaultPreferences } from "../shared/fixtures";
 import { describe, expect, it, vi } from "vitest";
 import type { Evaluation, GoalInput, Preferences, Profile, Snapshot } from "../shared/contract";
-import { OnboardingFlow } from "./onboarding";
+import { t } from "../shared/i18n";
+import { homeKey, OnboardingFlow } from "./onboarding";
 
 function makeSnap(): Snapshot {
   return {
@@ -22,8 +23,8 @@ function makeSnap(): Snapshot {
     openBreak: null,
     quickMl: 250,
     snoozeMin: 10,
-    onboarded: true,
     breakSound: false,
+    onboarded: true,
     locale: "en",
     theme: "system",
   };
@@ -64,6 +65,20 @@ const outsideEval: Evaluation = {
   pureMl: null,
   intervalMin: null,
 };
+
+describe("homeKey", () => {
+  it.each([
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", true, "windows"],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", true, "mac"],
+    ["Mozilla/5.0 (X11; Linux x86_64)", true, "tray"],
+    ["Mozilla/5.0 (X11; Linux x86_64)", false, "menu"],
+  ])("%s, tray %s", (userAgent, tray, name) => {
+    const key = homeKey(tray, userAgent);
+    expect(key).toBe(`ui.onboarding.home.${name}`);
+    expect(t("en", key)).toContain("sign in");
+    expect(t("pt-BR", key)).toContain("Ajustes");
+  });
+});
 
 describe("OnboardingFlow", () => {
   it("maps any ticked screening box to yes without sending which box, and skips notifications", async () => {

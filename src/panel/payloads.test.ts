@@ -652,6 +652,21 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     expect(app.querySelector<HTMLButtonElement>('[data-focus-key="reminders-sound"]')!.getAttribute("aria-disabled")).toBe(disabled ? "true" : null);
   });
 
+  it("says on the last onboarding step where Wavy lives and that it opens at sign-in", async () => {
+    mockCall.mockImplementation(async (name: keyof Commands) =>
+      name === "get_settings" ? makeSettings({ tray: false }) : null);
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new OnboardingView(app, store).mount();
+    clickButton(app, "Not sure");
+    clickButton(app, "Continue");
+    await flush();
+    const note = app.querySelector(".note")?.textContent;
+    expect(note).toContain("app menu");
+    expect(note).toContain("opens when you sign in");
+  });
+
   it("hides Quit Wavy in Settings when tray is true", async () => {
     mockCall.mockImplementation(async (name: keyof Commands) => {
       if (name === "get_settings") return makeSettings({ tray: true });

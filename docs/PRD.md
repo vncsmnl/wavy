@@ -23,7 +23,7 @@ The design file is [`design/wavy-nivel.figcraft`](design/wavy-nivel.figcraft). R
 
 | Surface | What it is | Opens from |
 |---|---|---|
-| Widget | 330 × 150 tile that fills with water. Shows amount, goal, next reminder, one short line and one main action | Left click on the tray icon (Windows, macOS); "Open Wavy" in the menu; second launch |
+| Widget | 330 × 150 tile that fills with water. Shows amount, goal, next reminder, one short line and one main action | Left click on the tray icon (Windows, macOS); "Open Wavy" in the menu; second launch; once by itself when onboarding closes |
 | Expanded widget | Same tile plus other volumes, custom volume, other drink, snooze, pause, history, settings | "More" button |
 | Tray menu | Native menu with the same actions in text | Right click; on Linux, the click the desktop provides |
 | Water reminder | Native notification with "Log 250 ml" and "Snooze 10 min" where the system supports buttons | Scheduler, or "Test reminder" |
@@ -40,7 +40,7 @@ Health ─┬─ None of these ─► Profile ─┬─ enough data ─► Estim
         └─ any box, or "Not sure" ─► Diary only (optional professional note)
 ```
 
-The last step asks the system for notification permission (Phase 3) and turns on autostart. The diary-only path skips the permission.
+The last step asks the system for notification permission (Phase 3) and turns on autostart. The diary-only path skips the permission. The last page also says where Wavy lives, and the widget opens once when the panel closes. Restoring a backup or editing the profile later does not open it.
 
 ### Widget states
 
