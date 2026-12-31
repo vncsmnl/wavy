@@ -216,6 +216,7 @@ export interface Commands {
   export_data: [{ format: "json" | "csv" }, number];
   backup_now: [Record<string, never>, null];
   preview_import: [Record<string, never>, ImportPreview];
+  discard_import: [{ token: string }, null];
   apply_import: [{ token: string }, Snapshot];
   erase_all: [{ confirmed: true }, Snapshot];
   open_panel: [{ panel: Panel }, null];

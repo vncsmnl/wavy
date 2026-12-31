@@ -318,6 +318,33 @@ fn json_falls_back_to_compact_and_never_replaces_a_file_with_an_oversized_export
 }
 
 #[test]
+fn discard_only_releases_the_matching_preview() {
+    let rig = lived_in();
+    let path = file(&rig, "diary.json");
+    export(&rig, "diary.json");
+    let old = rig.engine.preview_import(&path).unwrap().token;
+    let new = rig.engine.preview_import(&path).unwrap().token;
+    rig.engine.discard_import(&old);
+    rig.engine.apply_import(&new).unwrap();
+    let token = rig.engine.preview_import(&path).unwrap().token;
+    rig.engine.discard_import(&token);
+    assert_eq!(rig.engine.apply_import(&token), Err(ErrorCode::NotFound));
+}
+
+#[test]
+fn closing_the_panel_releases_its_preview() {
+    let rig = lived_in();
+    export(&rig, "diary.json");
+    let token = rig
+        .engine
+        .preview_import(&file(&rig, "diary.json"))
+        .unwrap()
+        .token;
+    rig.engine.close_import_panel();
+    assert_eq!(rig.engine.apply_import(&token), Err(ErrorCode::NotFound));
+}
+
+#[test]
 fn csv_is_readable_and_runs_no_formula() {
     let rig = lived_in();
     rig.sql("DROP TABLE notice");

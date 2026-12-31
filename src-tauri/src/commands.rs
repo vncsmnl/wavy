@@ -197,6 +197,15 @@ pub async fn preview_import(window: WebviewWindow) -> Result<ImportPreview> {
 }
 
 #[tauri::command]
+pub async fn discard_import(app: AppHandle, token: String) -> Result<()> {
+    engine(app, move |engine| {
+        engine.discard_import(&token);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn apply_import(app: AppHandle, token: String) -> Result<Snapshot> {
     engine(app, move |engine| engine.apply_import(&token)).await
 }

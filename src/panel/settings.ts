@@ -81,6 +81,7 @@ export class SettingsView {
   private bodyOpen = false;
   private drinksOpen = false;
   private foodOpen = false;
+  private previewGeneration = 0;
   private importPreview: ImportPreview | null = null;
   private errorCode: ErrorCode | null = null;
   private toast: string | null = null;
@@ -99,6 +100,15 @@ export class SettingsView {
 
   dispose(): void {
     this.disposed = true;
+    this.dismissPreview();
+  }
+
+  private dismissPreview(): void {
+    this.previewGeneration++;
+    if (this.importPreview) {
+      void call("discard_import", { token: this.importPreview.token }).catch(() => {});
+      this.importPreview = null;
+    }
   }
 
   private isAlive(): boolean {
@@ -664,7 +674,6 @@ export class SettingsView {
         focusKey: "nav-data",
         onClick: () => {
           this.screen = "data";
-          this.importPreview = null;
           this.errorCode = null;
           this.toast = null;
           this.render();
@@ -1306,7 +1315,7 @@ export class SettingsView {
             on: {
               click: () => {
                 this.screen = "main";
-                this.importPreview = null;
+                this.dismissPreview();
                 this.errorCode = null;
                 this.render();
               },
@@ -1337,8 +1346,12 @@ export class SettingsView {
           onClick: () =>
             this.runTask(
               async () => {
+                const generation = ++this.previewGeneration;
                 const preview = await call("preview_import");
-                if (!this.isAlive()) return;
+                if (!this.isAlive() || generation !== this.previewGeneration) {
+                  await call("discard_import", { token: preview.token });
+                  return;
+                }
                 this.importPreview = preview;
                 this.errorCode = null;
               },
@@ -1364,7 +1377,7 @@ export class SettingsView {
                 attrs: { type: "button" },
                 on: {
                   click: () => {
-                    this.importPreview = null;
+                    this.dismissPreview();
                     this.render();
                   },
                 },
@@ -1418,6 +1431,7 @@ export class SettingsView {
         attrs: { type: "button" },
         on: {
           click: () => {
+            this.dismissPreview();
             this.screen = "erase";
             this.errorCode = null;
             this.render();

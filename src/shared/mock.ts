@@ -786,7 +786,7 @@ export async function mockCall<K extends keyof Commands>(
       return null as CommandResult<K>;
 
     case "preview_import": {
-      state.importToken = "mock-token";
+      state.importToken = crypto.randomUUID();
       return {
         token: state.importToken,
         schemaVersion: 3,
@@ -794,13 +794,20 @@ export async function mockCall<K extends keyof Commands>(
       } as CommandResult<K>;
     }
 
+    case "discard_import": {
+      if (state.importToken === (args as CommandArgs<"discard_import">).token) state.importToken = null;
+      return null as CommandResult<K>;
+    }
+
     case "apply_import": {
+      if (state.importToken !== (args as CommandArgs<"apply_import">).token) throw "notFound";
       state.importToken = null;
       state.paused = { untilMs: null };
       return publish() as CommandResult<K>;
     }
 
     case "erase_all": {
+      state.importToken = null;
       state.entries = [];
       state.notices = [];
       state.goal = null;

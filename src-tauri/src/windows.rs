@@ -725,6 +725,11 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             let loss = windows.widget(|widget| widget.focus(window.label(), *focused));
             settle(window.app_handle(), loss);
         }
+        WindowEvent::Destroyed if window.label() == PANEL => {
+            if let Some(shell) = window.try_state::<crate::Shell>() {
+                shell.engine.close_import_panel();
+            }
+        }
         WindowEvent::Destroyed => windows.widget(|widget| widget.close(window.label())),
         WindowEvent::ThemeChanged(theme) if window.label() == PANEL => {
             if let Some(panel) = window.app_handle().get_webview_window(PANEL) {
