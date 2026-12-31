@@ -6,13 +6,15 @@ import { parseTimeInput, readTyped, t } from "./i18n";
 export function pauseDeadline(value: string, now = new Date()) {
   const minutes = parseTimeInput(value);
   if (minutes === null) return null;
-  const target = new Date(now);
-  target.setHours(0, minutes, 0, 0);
-  const tomorrow = target <= now;
-  if (tomorrow) target.setDate(target.getDate() + 1);
-  if (target.getHours() * 60 + target.getMinutes() !== minutes ||
-      target.getTime() - now.getTime() > 86_400_000) return null;
-  return { untilMs: target.getTime(), tomorrow };
+  for (const tomorrow of [false, true]) {
+    // Build each day from the typed time: a clock change can skip it today and not tomorrow.
+    const target: Date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + Number(tomorrow), 0, minutes);
+    const wait = target.getTime() - now.getTime();
+    if (target.getHours() * 60 + target.getMinutes() === minutes && wait > 0 && wait <= 86_400_000) {
+      return { untilMs: target.getTime(), tomorrow };
+    }
+  }
+  return null;
 }
 
 export function pauseEditor(locale: Locale, pause: (value: { untilMs: number }) => void, value = "") {
