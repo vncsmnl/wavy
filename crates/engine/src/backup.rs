@@ -571,6 +571,29 @@ fn plain(text: &str) -> bool {
 
 // ---------------------------------------------------------------- erase
 
+/// Whether `storage::backup` wrote a file with this name: `wavy-20261231-164000-<uuid>.db`, with
+/// `.tmp` while it was being written. An export may be in the same folder and also starts with
+/// `wavy-`, and the user was told that it stays.
+fn is_backup(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(BACKUP_PREFIX) else {
+        return false;
+    };
+    let rest = rest.strip_suffix(".tmp").unwrap_or(rest);
+    let Some((stamp, id)) = rest
+        .strip_suffix(".db")
+        .and_then(|rest| rest.split_at_checked("20261231-164000-".len()))
+    else {
+        return false;
+    };
+    stamp.bytes().enumerate().all(|(at, byte)| {
+        if matches!(at, 8 | 15) {
+            byte == b'-'
+        } else {
+            byte.is_ascii_digit()
+        }
+    }) && uuid::Uuid::try_parse(id).is_ok()
+}
+
 /// Deletes the database files and Wavy's own backups. Anything else in the folder stays.
 /// The database goes first: if it cannot be removed, its backups are still worth keeping.
 pub fn remove_files(database: &Path, backups: &Path) -> Result<()> {
@@ -587,11 +610,7 @@ pub fn remove_files(database: &Path, backups: &Path) -> Result<()> {
         Err(error) => return Err(io(&error)),
     };
     for item in own {
-        if item
-            .file_name()
-            .to_string_lossy()
-            .starts_with(BACKUP_PREFIX)
-        {
+        if is_backup(&item.file_name().to_string_lossy()) {
             remove(&item.path())?;
         }
     }

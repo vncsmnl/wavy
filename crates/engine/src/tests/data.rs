@@ -349,8 +349,20 @@ fn erasing_leaves_an_empty_database_and_foreign_files() {
         .unwrap()
         .token;
     let backup = rig.engine.backup_now().unwrap();
-    let foreign = backup.with_file_name("holiday.txt");
-    fs::write(&foreign, "").unwrap();
+    // The name the save dialog suggests, and files the user may keep beside the backups.
+    let foreign = [
+        "wavy-2026-12-30.json",
+        "wavy-2026-12-30.csv",
+        "wavy-notes.txt",
+        "wavy-copy.db",
+        "holiday.txt",
+    ]
+    .map(|name| backup.with_file_name(name));
+    for file in &foreign {
+        fs::write(file, "").unwrap();
+    }
+    let unfinished = backup.with_extension("db.tmp");
+    fs::write(&unfinished, "").unwrap();
 
     let after = rig.engine.erase_all().unwrap();
     assert_eq!(
