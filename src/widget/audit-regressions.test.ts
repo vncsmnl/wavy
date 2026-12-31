@@ -316,7 +316,8 @@ it("animates only same-day water growth and preserves the pop on an identical sn
   expect(amount).not.toBeNull();
   expect(message).not.toBeNull();
   expect(animate).toHaveBeenCalledTimes(1);
-  expect(animate.mock.calls[0]).toHaveLength(2);
+  expect(animate.mock.calls[0]?.[1]).toBe(1140);
+  expect(app.querySelector(".pour")?.getAttribute("aria-hidden")).toBe("true");
 
   view.render({ ...logged });
   view.render({ ...logged, ignored: 1 });
@@ -325,7 +326,7 @@ it("animates only same-day water growth and preserves the pop on an identical sn
   expect(animate).toHaveBeenCalledTimes(1);
 
   controller.ui.justLogged = null;
-  level.style.setProperty("--dur-move", ".24s");
+  level.style.setProperty("--dur-move", ".52s");
   view.render(makeSnapshot({ pureMl: 0 }));
   expect(app.querySelector(".widget-amount--pop")).toBeNull();
   expect(app.querySelector(".widget-msg--logged")).toBeNull();
@@ -334,11 +335,11 @@ it("animates only same-day water growth and preserves the pop on an identical sn
   view.render(makeSnapshot({ day: "2026-12-31", pureMl: 250, locale: "pt-BR" }));
   expect(app.querySelector(".widget-amount--pop")).toBeNull();
   expect(animate).toHaveBeenCalledTimes(2);
-  expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 240 });
+  expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 520 });
 
-  level.style.setProperty("--dur-move", "240ms");
+  level.style.setProperty("--dur-move", "520ms");
   view.render(makeSnapshot({ day: "2026-12-31", pureMl: 0 }));
-  expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 240 });
+  expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 520 });
 });
 
 it("keeps the approved resting levels from empty to full", () => {

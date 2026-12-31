@@ -45,7 +45,7 @@
 .water-level {
   position: absolute;
   inset: 0;
-  --water-min: -37px;
+  --water-min: -49px;
   --water-max: 112%;
   transform: translateY(clamp(var(--water-min), var(--water-offset, 112%), var(--water-max)));
 }
@@ -55,7 +55,7 @@
   left: 0;
   right: 0;
   top: 14px;
-  bottom: -38px;
+  bottom: -50px;
   background: var(--w1);
 }
 
@@ -315,7 +315,7 @@
 
 .widget-amount--pop {
   transform-origin: left center;
-  animation: widget-amount-pop var(--dur-move) var(--ease-out);
+  animation: widget-amount-pop var(--dur-move) var(--ease-settle);
 }
 
 .widget-status[data-arrival] > svg {
@@ -327,20 +327,19 @@
 }
 
 .widget-drawer[data-entrance] {
-  --drawer-inset: 6px;
-  animation: widget-drawer-in var(--dur-quick) var(--ease-out);
+  --drawer-inset: 14px;
 }
 
 .widget-drawer[data-entrance="back"] {
-  --drawer-inset: -6px;
+  --drawer-inset: -14px;
 }
 
 @keyframes widget-amount-pop {
-  45% { transform: scale(1.05); }
+  40% { transform: scale(1.12); }
 }
 
 @keyframes widget-check-arrive {
-  from { opacity: 0; transform: scale(0.68); }
+  from { opacity: 0; transform: scale(0.3); }
   to { opacity: 1; transform: scale(1); }
 }
 
@@ -349,7 +348,7 @@
 }
 
 @keyframes widget-drawer-in {
-  from { opacity: 0; transform: translateY(var(--drawer-inset)); }
+  from { opacity: 0; transform: translateY(var(--drawer-inset)) scale(0.96); }
 }
 
 @media (forced-colors: active) {
@@ -365,5 +364,101 @@
   .water__wave,
   .water__body {
     display: none;
+  }
+}
+
+
+.widget-drawer-enter {
+  animation: widget-drawer-in var(--dur-quick) var(--ease-out)
+    calc(var(--drawer-order) * var(--stagger)) backwards;
+}
+
+.widget-amount[data-digits] {
+  position: relative;
+  color: transparent;
+}
+
+.widget-amount[data-digits]::before {
+  content: attr(data-digits);
+  position: absolute;
+  inset: 0;
+  color: var(--txt);
+  pointer-events: none;
+}
+
+.pour {
+  position: absolute;
+  inset: 0;
+  color: var(--w2);
+}
+
+.pour > * {
+  position: absolute;
+  left: 26%;
+  top: var(--landing);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.pour > i {
+  width: 9px;
+  height: 12px;
+  border-radius: 60% 60% 55% 55%;
+  background: currentColor;
+  top: 0;
+  animation: widget-drop 260ms cubic-bezier(0.5, 0, 1, 1) forwards;
+}
+
+.pour > b {
+  width: 22px;
+  height: 9px;
+  margin-left: -7px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  animation: widget-ripple 600ms var(--ease-out) 260ms both;
+}
+
+.pour > em {
+  top: var(--surface);
+  width: 7px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+  --arc: -30px;
+  --rise: -24px;
+  animation: widget-splash 950ms var(--ease-out) 480ms both;
+}
+
+.pour > em:nth-of-type(2) { --arc: 9px; --rise: -30px; }
+.pour > em:nth-of-type(3) { --arc: 42px; --rise: -21px; }
+
+@keyframes widget-drop {
+  from { opacity: 1; transform: translateY(8px) scale(0.9); }
+  90% { opacity: 1; }
+  to { opacity: 0; transform: translateY(var(--landing)) scale(0.65, 1.6); }
+}
+
+@keyframes widget-ripple {
+  from { opacity: 1; transform: scale(0.4); }
+  to { opacity: 0; transform: scale(3.4, 1.65); }
+}
+
+@keyframes widget-splash {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.6); }
+  18% { opacity: 1; }
+  47% { transform: translate(calc(var(--arc) * 0.55), var(--rise)); }
+  80% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--arc), 4px) scale(0.65, 1.3); }
+}
+
+@media (forced-colors: active) {
+  .pour { color: Highlight; }
+  .widget-amount[data-digits] { forced-color-adjust: none; }
+  .widget-amount[data-digits]::before { color: CanvasText; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .widget-drawer-enter {
+    animation: none;
   }
 }

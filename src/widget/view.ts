@@ -53,6 +53,9 @@ export class WidgetView {
   private lastSnapshot: Snapshot | null = null;
   private pendingGoalArrival = false;
   private lastLogId: string | undefined;
+  private displayedMl = 0;
+  private countFrame = 0;
+  private splash: HTMLElement | undefined;
   private waterMotion: Animation | undefined;
 
   constructor(container: HTMLElement, controller: WidgetController) {
@@ -102,6 +105,8 @@ export class WidgetView {
   }
 
   renderLoading(): void {
+    cancelAnimationFrame(this.countFrame);
+    this.splash?.remove();
     this.lastSnapshot = null;
     this.pendingGoalArrival = false;
     this.lastDrawer = "closed";
@@ -117,6 +122,8 @@ export class WidgetView {
 
   renderStartupError(locale: Locale, code: ErrorCode, onRetry: () => void): void {
     document.documentElement.lang = locale;
+    cancelAnimationFrame(this.countFrame);
+    this.splash?.remove();
     this.lastSnapshot = null;
     this.pendingGoalArrival = false;
     this.lastDrawer = "closed";
@@ -178,11 +185,13 @@ export class WidgetView {
       : `calc(${(1 - ratio) * 100}% - 10px)`;
     const oldOffset = this.waterLevelEl.style.getPropertyValue("--water-offset");
     const waterChanged = oldOffset !== offset || this.waterEl.hidden === showWater || reachedGoal;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const canMove = waterChanged && showWater && !this.waterEl.hidden && sameDay &&
       (pureMl !== previous.pureMl || reachedGoal) &&
-      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches &&
+      !reduced &&
       typeof this.waterLevelEl.animate === "function";
     const from = canMove ? getComputedStyle(this.waterLevelEl).transform : "";
+    const oldWaterY = from.startsWith("matrix") ? new DOMMatrix(from).m42 : null;
 
     // Progressbar lives on a non-interactive sibling so buttons never nest inside it.
     if (showWater) {
@@ -416,13 +425,34 @@ export class WidgetView {
     const top = this.contentEl.querySelector<HTMLElement>(".widget-top")!;
     const amountText = formatNumber(locale, pureMl);
     const oldAmount = top.querySelector(".widget-amount");
-    if (oldAmount?.textContent !== amountText || grew) {
+    if (oldAmount?.textContent !== amountText || (sameDay && pureMl !== previous.pureMl)) {
+      cancelAnimationFrame(this.countFrame);
       const amount = el("h1", {
         className: grew ? "widget-amount widget-amount--pop" : "widget-amount",
         text: amountText,
+        attrs: { "aria-label": amountText },
       });
       if (oldAmount) oldAmount.replaceWith(amount);
       else top.prepend(amount);
+
+      if (!reduced && sameDay && pureMl !== previous.pureMl) {
+        const start = performance.now();
+        const initial = this.displayedMl;
+        const tick = (now: number): void => {
+          const t = now <= start ? 1 : Math.min(1, (now - start) / (grew ? 600 : 520));
+          this.displayedMl = Math.round(initial + (pureMl - initial) * (1 - (1 - t) ** 3));
+          if (t < 1) {
+            amount.dataset.digits = formatNumber(document.documentElement.lang as Locale, this.displayedMl);
+            this.countFrame = requestAnimationFrame(tick);
+          } else {
+            delete amount.dataset.digits;
+          }
+        };
+        amount.dataset.digits = formatNumber(locale, initial);
+        this.countFrame = requestAnimationFrame(tick);
+      } else {
+        this.displayedMl = pureMl;
+      }
     }
     const oldStatus = top.querySelector<HTMLElement>(".widget-status");
     const showGoalArrival = this.pendingGoalArrival && statusNode !== null &&
@@ -463,23 +493,43 @@ export class WidgetView {
         const style = getComputedStyle(this.waterLevelEl);
         const to = style.transform;
         if (from !== to || reachedGoal) {
-          const swell = reachedGoal ? 13 : 4;
-          const peak = `clamp(var(--water-min), calc(${offset} - ${swell}px), var(--water-max))`;
+          const shift = (base: string, px: number) =>
+            `translateY(clamp(var(--water-min), calc(${base} + ${px}px), var(--water-max)))`;
           const easeOut = style.getPropertyValue("--ease-out").trim() || "linear";
           this.waterMotion = grew || reachedGoal
             ? this.waterLevelEl.animate(
                 [
                   { transform: from, easing: easeOut },
-                  { transform: `translateY(${peak})`, offset: 0.68, easing: easeOut },
+                  { transform: `translateY(${(oldWaterY ?? 0) + 4}px)`, offset: reachedGoal ? 0.16 : 0.23, easing: easeOut },
+                  { transform: shift(offset, reachedGoal ? -25 : -12), offset: 0.48, easing: easeOut },
+                  { transform: shift(offset, reachedGoal ? 12 : 6), offset: 0.66, easing: easeOut },
+                  { transform: shift(offset, reachedGoal ? -8 : -4), offset: 0.8, easing: easeOut },
+                  { transform: shift(offset, 2), offset: 0.91, easing: easeOut },
                   { transform: to },
                 ],
-                580,
+                reachedGoal ? 1600 : 1140,
               )
             : this.waterLevelEl.animate(
                 [{ transform: from }, { transform: to }],
-                { duration: 240, easing: easeOut },
+                { duration: 520, easing: easeOut },
               );
         }
+      }
+    }
+    if (!reduced && sameDay && (pureMl !== previous.pureMl || reachedGoal)) {
+      this.splash?.remove();
+      if (showWater && (grew || reachedGoal)) {
+        const splash = el("div", {
+          className: reachedGoal ? "pour pour--goal" : "pour",
+          attrs: { "aria-hidden": "true" },
+        }, [el("i"), el("b"), ...(reachedGoal ? [el("em"), el("em"), el("em")] : [])]);
+        const height = this.waterEl.clientHeight;
+        const landing = Math.max(24, Math.min(height - 8, (oldWaterY ?? height) + 8));
+        splash.style.setProperty("--landing", `${landing}px`);
+        splash.style.setProperty("--surface", `${Math.max(8, (1 - ratio) * height)}px`);
+        splash.lastElementChild?.addEventListener("animationend", () => splash.remove(), { once: true });
+        this.splash = splash;
+        this.waterEl.append(splash);
       }
     }
     this.waterEl.classList.toggle("water--paused", hold === "paused");
@@ -492,7 +542,6 @@ export class WidgetView {
       delete this.drawerEl.dataset.entrance;
       if (previous && ui.drawer !== "closed") {
         // A rapid switch can reuse the same keyframes on this persistent container.
-        void this.drawerEl.offsetWidth;
         this.drawerEl.dataset.entrance = ui.drawer === "menu" && prevDrawer !== "closed"
           ? "back"
           : "forward";
@@ -556,6 +605,14 @@ export class WidgetView {
       } else {
         restoreActionFocus();
       }
+    }
+    if (drawerChanged && previous) {
+      this.drawerEl.querySelectorAll<HTMLElement>(
+        ui.drawer === "menu" ? ".volume-grid > button, .tool-grid > button" : ":scope > *",
+      ).forEach((item, index) => {
+        item.style.setProperty("--drawer-order", String(index));
+        item.classList.add("widget-drawer-enter");
+      });
     }
   }
 
