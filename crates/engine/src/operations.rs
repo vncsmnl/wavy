@@ -11,16 +11,16 @@ use wavy_core::hydration::{
 use wavy_core::schedule::next_wake;
 use wavy_core::tone::Tone;
 use wavy_core::{
-    Entry, EntryEdit, ErrorCode, Evaluation, Goal, GoalInput, History, ImportPreview, Kind, Method,
-    Mode, Ms, NewEntry, Notice, NoticeKind, NoticeResponse, NoticeStatus, PauseFor, Preferences,
-    Profile, Settings, Snapshot, statistics,
+    BreakKind, BreakResponse, Entry, EntryEdit, ErrorCode, Evaluation, Goal, GoalInput, History,
+    ImportPreview, Kind, Method, Mode, Ms, NewEntry, Notice, NoticeKind, NoticeResponse,
+    NoticeStatus, PauseFor, Preferences, Profile, Settings, Snapshot, statistics,
 };
 
 use crate::storage::{self, EntryRow, Flags};
 use crate::work::{MINUTE_MS, Work};
 use crate::{
-    Caller, Clock, Config, Engine, Notifier, OnChange, Outbox, PendingImport, Result, State,
-    backup, lock,
+    Caller, Clock, Config, Engine, Notifier, OnChange, Outbox, PendingImport, Presence, Result,
+    State, UnknownPresence, backup, lock,
 };
 
 const MAX_AGE_MS: Ms = 366 * 24 * 60 * MINUTE_MS;
@@ -42,6 +42,22 @@ impl Engine {
         notifier: Arc<dyn Notifier>,
         on_change: OnChange,
     ) -> Result<Self> {
+        Self::open_with_presence(
+            config,
+            clock,
+            notifier,
+            Arc::new(UnknownPresence),
+            on_change,
+        )
+    }
+
+    pub fn open_with_presence(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        notifier: Arc<dyn Notifier>,
+        presence: Arc<dyn Presence>,
+        on_change: OnChange,
+    ) -> Result<Self> {
         create_private_folder(&config.data_dir)?;
         let conn = config.open_database()?;
 
@@ -56,7 +72,7 @@ impl Engine {
             left_open.push(id);
         }
         let mut state = State::new(conn);
-        state.run(&*clock, &config.system_languages, |_| Ok(()))?;
+        state.run(&*clock, &config.system_languages, None, |_| Ok(()))?;
         for id in left_open {
             notifier.dismiss(&id);
         }
@@ -64,6 +80,7 @@ impl Engine {
             config,
             clock,
             notifier,
+            presence,
             on_change,
             state: Mutex::new(state),
             outbox: Mutex::new(Outbox::default()),
@@ -215,6 +232,11 @@ impl Engine {
             }
             let old = work.preferences()?;
             storage::save_preferences(work.conn, &preferences)?;
+            if old.water_alert == wavy_core::Alert::Notify
+                && preferences.water_alert != old.water_alert
+            {
+                work.cancel_open()?;
+            }
             if preferences.initial_level != old.initial_level {
                 // Someone who asks for a softer voice should not have to wait until tomorrow.
                 work.set_tone(Tone {
@@ -294,7 +316,8 @@ impl Engine {
     /// Shows a real reminder now. Never changes tone. At most one every 3 seconds.
     pub fn test_notification(&self) -> Result<Notice> {
         let reserve = |work: &mut Work| {
-            let last = storage::last_test(work.conn, work.now_ms)?;
+            let last = storage::last_test(work.conn, work.now_ms)?
+                .max(work.breaks.last_test.filter(|&at| at <= work.now_ms));
             if last.is_some_and(|at| work.now_ms - at < TEST_PAUSE_MS) {
                 return Err(ErrorCode::InvalidInput);
             }
@@ -307,6 +330,42 @@ impl Engine {
         self.run(Caller::Operation, record)?
             .0
             .ok_or(ErrorCode::NotFound)
+    }
+
+    pub fn answer_break(&self, id: &str, response: BreakResponse) -> Result<Snapshot> {
+        Ok(self
+            .run(Caller::Read, |work| work.answer_break(id, response))?
+            .1)
+    }
+
+    pub fn test_break(&self, kind: BreakKind) -> Result<Notice> {
+        let ((reminder, at, level), _) = self.run(Caller::Read, |work| {
+            if storage::last_test(work.conn, work.now_ms)?
+                .is_some_and(|at| work.now_ms - at < TEST_PAUSE_MS)
+            {
+                return Err(ErrorCode::InvalidInput);
+            }
+            Ok((
+                work.reserve_break_test(kind)?,
+                work.now_ms,
+                work.preferences()?.initial_level,
+            ))
+        })?;
+        let status = self.show(&reminder)?;
+        self.run(Caller::Read, |work| {
+            work.record_break_shown(&reminder.notice_id, status);
+            Ok(())
+        })?;
+        Ok(Notice {
+            id: reminder.notice_id,
+            kind: NoticeKind::Test,
+            attempted_ms: at,
+            level,
+            message_id: reminder.message_id,
+            status,
+            response: None,
+            resolved_ms: None,
+        })
     }
 
     /// Consistent copy inside `backups/`. Returns its path.
@@ -371,7 +430,7 @@ impl Engine {
             // One lock for both, so the backup holds exactly what is replaced.
             let mut state = self.state()?;
             storage::backup(state.conn()?, &self.config.backups())?;
-            state.run(&*self.clock, &self.config.system_languages, replace)?
+            state.run(&*self.clock, &self.config.system_languages, None, replace)?
         };
         // Kept until here, so a failed import can be tried again.
         *pending = None;
@@ -394,7 +453,13 @@ impl Engine {
             let removed = backup::remove_files(&self.config.database(), &self.config.backups());
             // Opened again even after a failure: the app must keep working with what is left.
             state.conn = Some(self.config.open_database()?);
-            let mut done = state.run(&*self.clock, &self.config.system_languages, |_| Ok(()))?;
+            let mut done =
+                state.run(
+                    &*self.clock,
+                    &self.config.system_languages,
+                    None,
+                    |_| Ok(()),
+                )?;
             // Still there when the database could not be removed.
             if storage::open_notice(state.conn()?)?.is_none() {
                 done.dismissed.extend(open.map(|open| open.notice.id));
@@ -409,8 +474,16 @@ impl Engine {
     /// Shows a reserved reminder. The status is `Unknown` when it was settled before this point,
     /// for example by a pause, and so was never shown.
     pub(crate) fn show(&self, reminder: &crate::Reminder) -> Result<NoticeStatus> {
-        let row = storage::notice(self.state()?.conn()?, &reminder.notice_id)?;
-        if row.is_none_or(|row| row.notice.response.is_some()) {
+        let current = {
+            let state = self.state()?;
+            if reminder.action == crate::ReminderAction::Done {
+                state.breaks.contains(&reminder.notice_id)
+            } else {
+                storage::notice(state.conn()?, &reminder.notice_id)?
+                    .is_some_and(|row| row.notice.response.is_none())
+            }
+        };
+        if !current {
             return Ok(NoticeStatus::Unknown);
         }
         Ok(match self.notifier.show(reminder) {
@@ -519,6 +592,7 @@ fn add(work: &mut Work, new: NewEntry) -> Result<()> {
     if let Some(open) = storage::open_notice(work.conn)? {
         work.answer(&open.notice.id, NoticeResponse::Logged)?;
     }
+    work.breaks.water_due = false;
     work.soften();
     work.plan()
 }
@@ -552,6 +626,7 @@ fn set_goal(work: &mut Work, input: &GoalInput) -> Result<()> {
         storage::insert_goal(work.conn, &goal)?;
     }
     work.cancel_open()?;
+    work.breaks.water_due = false;
     work.plan()
 }
 

@@ -1,11 +1,13 @@
 //! Behaviour tests. Time is always set by the test; nothing here sleeps to wait for a reminder.
 
+mod breaks;
 mod data;
 mod reminders;
 mod rules;
 mod threads;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use jiff::{Timestamp, ZonedDateTime};
 use tempfile::TempDir;
@@ -94,6 +96,7 @@ pub struct Rig {
     pub dir: Arc<TempDir>,
     pub clock: Arc<FakeClock>,
     pub notifier: Arc<FakeNotifier>,
+    pub idle: Arc<Mutex<Option<Duration>>>,
     pub changes: Arc<Mutex<Vec<Snapshot>>>,
     pub engine: Arc<Engine>,
 }
@@ -133,12 +136,21 @@ impl Rig {
         let seen = changes.clone();
         let on_change: OnChange = Arc::new(move |snapshot| lock(&seen).push(snapshot.clone()));
         let notifier = Arc::new(FakeNotifier::default());
-        let engine = Engine::open(config(&dir), clock.clone(), notifier.clone(), on_change);
+        let idle = Arc::new(Mutex::new(None));
+        let sample = idle.clone();
+        let engine = Engine::open_with_presence(
+            config(&dir),
+            clock.clone(),
+            notifier.clone(),
+            Arc::new(move || *lock(&sample)),
+            on_change,
+        );
         Self {
             engine: Arc::new(engine.unwrap()),
             dir,
             clock,
             notifier,
+            idle,
             changes,
         }
     }

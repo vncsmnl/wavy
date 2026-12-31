@@ -10,3 +10,6 @@ pub mod tone;
 
 pub use error::ErrorCode;
 pub use models::*;
+
+pub mod breaks;
+pub use breaks::*;

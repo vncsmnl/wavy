@@ -1,4 +1,5 @@
 {
+  "notification.done": "Done",
   "menu.amount": "{amount} ml",
   "menu.amountOfGoal": "{amount} of {goal} ml",
   "menu.next": "Next reminder at {time}",

@@ -19,6 +19,7 @@
     "allow-pause",
     "allow-request-notifications",
     "allow-test-notification",
+    "allow-test-break",
     "allow-export-data",
     "allow-backup-now",
     "allow-preview-import",

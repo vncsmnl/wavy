@@ -1,6 +1,7 @@
 //! Everything Wavy does, behind one lock. The app crate adds windows, tray and system services.
 
 mod backup;
+mod breaks;
 mod operations;
 mod scheduler;
 mod storage;
@@ -12,6 +13,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use jiff::ZonedDateTime;
 use jiff::tz::TimeZone;
@@ -41,6 +43,24 @@ impl Clock for SystemClock {
     }
 }
 
+pub trait Presence: Send + Sync {
+    fn idle(&self) -> Option<Duration>;
+}
+
+impl<F: Fn() -> Option<Duration> + Send + Sync> Presence for F {
+    fn idle(&self) -> Option<Duration> {
+        self()
+    }
+}
+
+struct UnknownPresence;
+
+impl Presence for UnknownPresence {
+    fn idle(&self) -> Option<Duration> {
+        None
+    }
+}
+
 /// Shows a reminder. Called without the engine lock held.
 pub trait Notifier: Send + Sync {
     /// `Ok` means the system accepted it, not that anyone saw it.
@@ -54,11 +74,18 @@ pub struct Reminder {
     pub notice_id: String,
     pub locale: Locale,
     pub message_id: String,
+    pub action: ReminderAction,
     pub quick_ml: u32,
     pub snooze_min: u32,
     /// False when this is already a snoozed return: snoozes do not chain.
     pub can_snooze: bool,
     pub sound: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReminderAction {
+    Log(u32),
+    Done,
 }
 
 pub struct Config {
@@ -91,6 +118,7 @@ pub struct Engine {
     config: Config,
     clock: Arc<dyn Clock>,
     notifier: Arc<dyn Notifier>,
+    presence: Arc<dyn Presence>,
     on_change: OnChange,
     state: Mutex<State>,
     outbox: Mutex<Outbox>,
@@ -105,6 +133,7 @@ struct State {
     /// idle tick does not write to disk every 30 s.
     seen: Option<(Ms, TimeZone)>,
     last_snapshot: Option<Snapshot>,
+    breaks: breaks::Breaks,
     /// Orders snapshots that leave the lock at the same time.
     sequence: u64,
 }
@@ -150,6 +179,7 @@ impl State {
             conn: Some(conn),
             seen: None,
             last_snapshot: None,
+            breaks: breaks::Breaks::default(),
             sequence: 0,
         }
     }
@@ -163,6 +193,7 @@ impl State {
         &mut self,
         clock: &dyn Clock,
         languages: &[String],
+        sampled: Option<Option<Duration>>,
         action: impl FnOnce(&mut Work) -> Result<T>,
     ) -> Result<Done<T>> {
         // Read inside the lock: a time taken before waiting could look like a clock moving back.
@@ -170,13 +201,18 @@ impl State {
         let zone = now.time_zone().clone();
         let transaction = storage::begin(self.conn.as_mut().ok_or(ErrorCode::Storage)?)?;
         let mut work = Work::load(&transaction, now, languages)?;
+        work.breaks = self.breaks.clone();
         work.catch_up(self.seen.as_ref())?;
+        work.refresh_breaks(sampled)?;
         let value = action(&mut work)?;
+        work.refresh_breaks(None)?;
         let snapshot = work.snapshot()?;
+        let breaks = std::mem::take(&mut work.breaks);
         let now_ms = work.now_ms;
         let dismissed = work.finish()?;
         storage::commit(transaction)?;
 
+        self.breaks = breaks;
         self.seen = Some((now_ms, zone));
         self.sequence += 1;
         let changed = self.last_snapshot.as_ref() != Some(&snapshot);
@@ -197,9 +233,18 @@ impl Engine {
         caller: Caller,
         action: impl FnOnce(&mut Work) -> Result<T>,
     ) -> Result<(T, Snapshot)> {
-        let done = self
-            .state()?
-            .run(&*self.clock, &self.config.system_languages, action)?;
+        self.run_sampled(caller, None, action)
+    }
+
+    fn run_sampled<T>(
+        &self,
+        caller: Caller,
+        sampled: Option<Option<Duration>>,
+        action: impl FnOnce(&mut Work) -> Result<T>,
+    ) -> Result<(T, Snapshot)> {
+        let done =
+            self.state()?
+                .run(&*self.clock, &self.config.system_languages, sampled, action)?;
         Ok(self.after(caller, done))
     }
 

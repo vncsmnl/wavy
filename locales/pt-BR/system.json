@@ -1,4 +1,5 @@
 {
+  "notification.done": "Feito",
   "menu.amount": "{amount} ml",
   "menu.amountOfGoal": "{amount} de {goal} ml",
   "menu.next": "Próximo lembrete às {time}",

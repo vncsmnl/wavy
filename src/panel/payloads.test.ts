@@ -1,3 +1,4 @@
+import { preferences as defaultPreferences } from "../shared/fixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Commands,
@@ -51,6 +52,9 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     ignored: 0,
     messageId: "widget.noGoal.1",
     openNoticeId: null,
+    waterDueNow: false,
+    nextBreak: null,
+    openBreak: null,
     quickMl: 250,
     snoozeMin: 10,
     onboarded: false,
@@ -73,6 +77,7 @@ function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
       professionalMl: null,
     },
     preferences: {
+      ...defaultPreferences,
       wakeMin: 7 * 60,
       sleepMin: 23 * 60,
       quickMl: 250,

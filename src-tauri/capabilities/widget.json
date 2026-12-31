@@ -11,6 +11,7 @@
     "allow-add-entry",
     "allow-delete-entry",
     "allow-snooze",
+    "allow-answer-break",
     "allow-pause",
     "allow-open-panel",
     "allow-resize-widget",

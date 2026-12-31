@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use tauri::AppHandle;
-use wavy_core::ErrorCode;
 use wavy_core::i18n::{number, text};
-use wavy_engine::{Notifier, Reminder};
+use wavy_core::{BreakResponse, ErrorCode};
+use wavy_engine::{Notifier, Reminder, ReminderAction};
 
 use crate::platform::notify::{Answer, Message, Notifications};
 use crate::{act, windows};
@@ -23,6 +23,14 @@ impl Reminders {
             match answer {
                 Answer::Log(ml) => {
                     act(&handle, move |engine| engine.add_quick(Some((&id, ml))));
+                }
+                Answer::Done => act(&handle, move |engine| {
+                    engine.answer_break(&id, BreakResponse::Done)
+                }),
+                Answer::Snooze if id.starts_with("break:") => {
+                    act(&handle, move |engine| {
+                        engine.answer_break(&id, BreakResponse::Snoozed)
+                    });
                 }
                 Answer::Snooze => act(&handle, move |engine| engine.snooze(Some(&id))),
                 Answer::Open => windows::show_widget(&handle),
@@ -58,13 +66,19 @@ impl Notifier for Reminders {
 
 fn message(reminder: &Reminder) -> Message {
     let locale = reminder.locale;
-    let amount = number(locale, reminder.quick_ml);
+    let main_label = match reminder.action {
+        ReminderAction::Done => text(locale, "notification.done", &[]),
+        ReminderAction::Log(ml) => {
+            let amount = number(locale, ml);
+            text(locale, "notification.log", &[("amount", &amount)])
+        }
+    };
     let minutes = reminder.snooze_min.to_string();
     Message {
         id: reminder.notice_id.clone(),
         body: text(locale, &reminder.message_id, &[]),
-        log_label: text(locale, "notification.log", &[("amount", &amount)]),
-        log_ml: reminder.quick_ml,
+        main_label,
+        main_action: reminder.action,
         snooze_label: reminder
             .can_snooze
             .then(|| text(locale, "notification.snooze", &[("minutes", &minutes)])),

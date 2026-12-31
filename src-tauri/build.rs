@@ -15,6 +15,8 @@ const COMMANDS: &[&str] = &[
     "pause",
     "request_notifications",
     "test_notification",
+    "answer_break",
+    "test_break",
     "export_data",
     "backup_now",
     "preview_import",

@@ -1,3 +1,4 @@
+import { preferences as defaultPreferences } from "./fixtures";
 import type {
   Commands,
   Day,
@@ -78,6 +79,8 @@ interface MockState {
   failSaves: boolean;
   messageId: string;
   openNoticeId: string | null;
+  openBreak: Snapshot["openBreak"];
+  snoozedBreak: Snapshot["nextBreak"];
   nextMs: number | null;
   importToken: string | null;
   seenIds: Set<string>;
@@ -183,14 +186,8 @@ function buildInitialState(): MockState {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo";
 
   const preferences: Preferences = {
-    wakeMin: 7 * 60,
-    sleepMin: 23 * 60,
-    quickMl: 250,
-    snoozeMin: 10,
-    initialLevel: 3,
-    sound: true,
+    ...structuredClone(defaultPreferences),
     language: langParam === "en" ? "en" : langParam === "pt-BR" ? "pt-BR" : "system",
-    theme: "system",
   };
 
   const profile: Profile = {
@@ -322,6 +319,8 @@ function buildInitialState(): MockState {
     failSaves: false,
     messageId: "widget.normal.1",
     openNoticeId: "n-4",
+    openBreak: null,
+    snoozedBreak: null,
     nextMs: localMs(day, 18, 0),
     importToken: null,
     seenIds: new Set(entries.map((e) => e.id)),
@@ -393,6 +392,16 @@ function buildInitialState(): MockState {
     case "error":
       state.failSaves = true;
       break;
+    case "break":
+      state.preferences.breaks.eyes.alert = "quiet";
+      state.openBreak = {
+        id: "break:00000000-0000-4000-8000-000000000001",
+        kind: "eyes",
+        messageId: "break.eyes.soft.1",
+        canSnooze: true,
+      };
+      state.openNoticeId = null;
+      break;
     case "firstrun":
       state.onboarded = false;
       state.profile = {
@@ -423,6 +432,10 @@ function buildInitialState(): MockState {
 let state: MockState = buildInitialState();
 
 function buildSnapshot(): Snapshot {
+  const breakKinds = ["move", "eyes", "posture"] as const;
+  const nextBreak = breakKinds.filter((kind) => state.preferences.breaks[kind].alert !== "off")
+    .map((kind) => ({ kind, atMs: state.nowMs + state.preferences.breaks[kind].everyMin * 60_000 }))
+    .sort((a, b) => a.atMs - b.atMs)[0] ?? null;
   let pureMl = 0;
   let otherMl = 0;
   for (const e of state.entries) {
@@ -461,6 +474,9 @@ function buildSnapshot(): Snapshot {
     ignored: state.ignored,
     messageId,
     openNoticeId: mode === "active" ? state.openNoticeId : null,
+    nextBreak: state.onboarded && !state.paused && state.scene !== "asleep" ? (state.snoozedBreak ?? nextBreak) : null,
+    openBreak: state.openBreak,
+    waterDueNow: false,
     quickMl: state.preferences.quickMl,
     snoozeMin: state.preferences.snoozeMin,
     onboarded: state.onboarded,
@@ -673,7 +689,13 @@ export async function mockCall<K extends keyof Commands>(
 
     case "save_preferences": {
       const { preferences } = args as CommandArgs<"save_preferences">;
-      state.preferences = { ...preferences };
+      state.preferences = structuredClone(preferences);
+      if (state.openBreak && preferences.breaks[state.openBreak.kind].alert === "off") {
+        state.openBreak = null;
+      }
+      if (state.snoozedBreak && preferences.breaks[state.snoozedBreak.kind].alert === "off") {
+        state.snoozedBreak = null;
+      }
       if (preferences.language === "en") state.locale = "en";
       else if (preferences.language === "pt-BR") state.locale = "pt-BR";
       state.level = preferences.initialLevel;
@@ -713,6 +735,8 @@ export async function mockCall<K extends keyof Commands>(
     case "pause": {
       const { duration } = args as CommandArgs<"pause">;
       state.paused = pauseUntilFor(duration);
+      state.openBreak = null;
+      state.snoozedBreak = null;
       return publish() as CommandResult<K>;
     }
 
@@ -721,17 +745,37 @@ export async function mockCall<K extends keyof Commands>(
       return state.notifications as CommandResult<K>;
     }
 
+    case "answer_break": {
+      const { id, response } = args as CommandArgs<"answer_break">;
+      const open = state.openBreak;
+      if (!open || id !== open.id || (response === "snoozed" && !open.canSnooze)) {
+        return buildSnapshot() as CommandResult<K>;
+      }
+      if (response === "snoozed" && state.preferences.breaks[open.kind].alert !== "off") {
+        state.snoozedBreak = { kind: open.kind, atMs: state.nowMs + state.preferences.snoozeMin * 60_000 };
+      }
+      state.openBreak = null;
+      return publish() as CommandResult<K>;
+    }
+
+    case "test_break":
     case "test_notification": {
+      const kind = name === "test_break" ? (args as CommandArgs<"test_break">).kind : null;
+      const tone = state.preferences.initialLevel <= 2 ? "soft" : "sharp";
       const notice: Notice = {
-        id: `n-test-${Date.now()}`,
+        id: kind ? `break:${crypto.randomUUID()}` : `n-test-${Date.now()}`,
         kind: "test",
         attemptedMs: Date.now(),
         level: state.preferences.initialLevel,
-        messageId: `notice.${state.preferences.initialLevel}.2`,
+        messageId: kind ? `break.${kind}.${tone}.1` : `notice.${state.preferences.initialLevel}.2`,
         status: "accepted",
         response: null,
         resolvedMs: null,
       };
+      if (kind) {
+        state.openBreak = { id: notice.id, kind, messageId: notice.messageId, canSnooze: true };
+        publish();
+      }
       return notice as CommandResult<K>;
     }
 
@@ -745,7 +789,7 @@ export async function mockCall<K extends keyof Commands>(
       state.importToken = "mock-token";
       return {
         token: state.importToken,
-        schemaVersion: 1,
+        schemaVersion: 3,
         entries: state.entries.length,
       } as CommandResult<K>;
     }
@@ -762,6 +806,8 @@ export async function mockCall<K extends keyof Commands>(
       state.goal = null;
       state.paused = null;
       state.onboarded = false;
+      state.openBreak = null;
+      state.snoozedBreak = null;
       state.autostart = false;
       state.seenIds.clear();
       state.profile = {

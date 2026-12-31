@@ -17,6 +17,7 @@ const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
 pub enum Icon {
     /// From 0 (empty) to `LEVELS` (goal met).
     Water(u32),
+    Due(u32),
     Paused,
 }
 
@@ -26,16 +27,19 @@ impl Icon {
             return Self::Paused;
         }
         // A passive diary shows no progress, even when an old goal is on file.
-        match (snapshot.mode, snapshot.goal_ml) {
-            (Mode::Active, Some(goal)) if goal > 0 => {
-                Self::Water(snapshot.pure_ml.min(goal) * LEVELS / goal)
-            }
-            _ => Self::Water(0),
+        let level = match (snapshot.mode, snapshot.goal_ml) {
+            (Mode::Active, Some(goal)) if goal > 0 => snapshot.pure_ml.min(goal) * LEVELS / goal,
+            _ => 0,
+        };
+        if snapshot.water_due_now || snapshot.open_break.is_some() {
+            Self::Due(level)
+        } else {
+            Self::Water(level)
         }
     }
 
     pub fn is_animated(self) -> bool {
-        matches!(self, Self::Water(1..=LEVELS))
+        matches!(self, Self::Water(1..=LEVELS) | Self::Due(1..=LEVELS))
     }
 
     pub fn image(self) -> Image<'static> {
@@ -69,10 +73,18 @@ impl Icon {
     }
 
     fn color(self, x: f32, y: f32, phase: f32) -> Option<[u8; 3]> {
+        if let Self::Due(level) = self {
+            let distance = (x - 25.0).hypot(y - 7.0);
+            return if distance < 6.0 {
+                (distance < 3.5).then_some(WATER)
+            } else {
+                Self::Water(level).color(x, y, phase)
+            };
+        }
         if in_tile(x, y, 1.0) && !in_tile(x, y, 3.5) {
             // Both colours show on light and dark bars. White vanishes on a light one.
             return Some(match self {
-                Self::Water(_) => WATER,
+                Self::Water(_) | Self::Due(_) => WATER,
                 Self::Paused => PAUSED,
             });
         }
@@ -80,8 +92,8 @@ impl Icon {
             Self::Paused => ((10.0..22.0).contains(&y)
                 && ((10.5..14.0).contains(&x) || (18.0..21.5).contains(&x)))
             .then_some(PAUSED),
-            Self::Water(0) => None,
-            Self::Water(level) => {
+            Self::Water(0) | Self::Due(0) => None,
+            Self::Water(level) | Self::Due(level) => {
                 if !in_tile(x, y, 5.5) {
                     return None;
                 }
@@ -134,6 +146,17 @@ mod tests {
     }
 
     #[test]
+    fn due_state_has_a_distinct_shape_at_the_same_fill_level() {
+        let snapshot = Snapshot {
+            water_due_now: true,
+            ..test_snapshot()
+        };
+        let due = Icon::of(&snapshot);
+        assert_eq!(due, Icon::Due(0));
+        assert_ne!(due.image().rgba(), Icon::Water(0).image().rgba());
+    }
+
+    #[test]
     fn a_passive_diary_shows_no_progress() {
         let passive = Snapshot {
             mode: Mode::Passive,
@@ -172,13 +195,13 @@ mod tests {
                 &image.rgba()[at..at + 4]
             };
             let border = match icon {
-                Icon::Water(_) => [0x3d, 0xa5, 0xe0, 255],
+                Icon::Water(_) | Icon::Due(_) => [0x3d, 0xa5, 0xe0, 255],
                 Icon::Paused => [0x8e, 0x8e, 0x93, 255],
             };
             assert_eq!(pixel(16, 2), border);
             match icon {
-                Icon::Water(0) => assert_eq!(pixel(16, 25), [0; 4]),
-                Icon::Water(_) => assert_eq!(pixel(16, 25), [0x3d, 0xa5, 0xe0, 255]),
+                Icon::Water(0) | Icon::Due(0) => assert_eq!(pixel(16, 25), [0; 4]),
+                Icon::Water(_) | Icon::Due(_) => assert_eq!(pixel(16, 25), [0x3d, 0xa5, 0xe0, 255]),
                 Icon::Paused => assert_eq!(pixel(12, 16), [0x8e, 0x8e, 0x93, 255]),
             }
         }

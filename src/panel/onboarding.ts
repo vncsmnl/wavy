@@ -1,3 +1,4 @@
+import { preferences as defaultPreferences } from "../shared/fixtures";
 import { call } from "../shared/api";
 import type {
   ErrorCode,
@@ -92,16 +93,7 @@ export class OnboardingFlow {
     screening: null,
     professionalMl: null,
   };
-  preferences: Preferences = {
-    wakeMin: 7 * 60,
-    sleepMin: 23 * 60,
-    quickMl: 250,
-    snoozeMin: 10,
-    initialLevel: 3,
-    sound: true,
-    language: "system",
-    theme: "system",
-  };
+  preferences: Preferences = structuredClone(defaultPreferences);
   tray = true;
   heatAnswer: "no" | "yes" | null = null;
   foodDraft: DeductionDraft = createDeductionDraft(null);

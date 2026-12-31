@@ -13,8 +13,8 @@ use wavy_core::hydration::{
     MAX_GOAL_ML, resolve_goal, validate_preferences, validate_profile, validate_volume,
 };
 use wavy_core::{
-    Activity, Entry, ErrorCode, Goal, Heat, Kind, Language, Method, Ms, Notice, NoticeKind,
-    NoticeResponse, NoticeStatus, Preferences, Profile, Screening, Sex, Theme,
+    Activity, Alert, BreakPreferences, Entry, ErrorCode, Goal, Heat, Kind, Language, Method, Ms,
+    Notice, NoticeKind, NoticeResponse, NoticeStatus, Preferences, Profile, Screening, Sex, Theme,
 };
 
 use crate::Result;
@@ -23,7 +23,7 @@ use crate::storage::{EntryRow, Everything, Flags, NoticeRow};
 
 pub const BACKUP_PREFIX: &str = "wavy-";
 const FORMAT: &str = "wavy";
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
 /// Another computer's clock may be a little ahead of this one.
 const FUTURE_TOLERANCE_MS: Ms = 24 * 60 * 60 * 1000;
@@ -86,6 +86,9 @@ struct PreferencesFile {
     language: Language,
     /// Since schema 2.
     theme: Option<Theme>,
+    breaks: Option<BreakPreferences>,
+    water_alert: Option<Alert>,
+    break_sound: Option<bool>,
     paused_until_ms: Option<Ms>,
     paused_forever: bool,
     onboarded: bool,
@@ -172,6 +175,9 @@ impl Envelope {
                 sound: preferences.sound,
                 language: preferences.language,
                 theme: Some(preferences.theme),
+                breaks: Some(preferences.breaks),
+                water_alert: Some(preferences.water_alert),
+                break_sound: Some(preferences.break_sound),
                 paused_until_ms: flags.paused_until_ms,
                 paused_forever: flags.paused_forever,
                 onboarded: flags.onboarded,
@@ -256,6 +262,9 @@ impl Envelope {
                         sound: file.sound,
                         language: file.language,
                         theme: file.theme.unwrap_or(Theme::System),
+                        breaks: file.breaks.unwrap_or_default(),
+                        water_alert: file.water_alert.unwrap_or(Alert::Notify),
+                        break_sound: file.break_sound.unwrap_or_default(),
                     };
                     let flags = Flags {
                         paused_until_ms: file.paused_until_ms,
@@ -424,6 +433,18 @@ pub fn from_json(bytes: &[u8], now: &ZonedDateTime) -> Result<(u32, Everything)>
         Some(preferences) if header.schema_version == 1 => preferences.theme = None,
         Some(preferences) if preferences.theme.is_none() => return Err(ErrorCode::InvalidBackup),
         _ => {}
+    }
+    if let Some(preferences) = &mut envelope.preferences {
+        if header.schema_version < 3 {
+            preferences.breaks = None;
+            preferences.water_alert = None;
+            preferences.break_sound = None;
+        } else if preferences.breaks.is_none()
+            || preferences.water_alert.is_none()
+            || preferences.break_sound.is_none()
+        {
+            return Err(ErrorCode::InvalidBackup);
+        }
     }
     let data = envelope.into_data();
     if is_valid(&data, now) {
