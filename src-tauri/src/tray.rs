@@ -14,10 +14,10 @@ use tauri::{AppHandle, Manager, Rect, Wry};
 use wavy_core::i18n::{number, text};
 use wavy_core::{Hold, Kind, Locale, Mode, Ms, NewEntry, PauseFor, Snapshot};
 
-use crate::icon::{FRAMES, Icon};
+use crate::icon::{Icon, SIGN_FRAMES, Sign};
 use crate::platform::motion;
 use crate::windows::{self, Panel};
-use crate::{act, lock, quit};
+use crate::{Shell, act, lock, quit};
 
 const AMOUNTS: [u32; 6] = [150, 250, 350, 500, 750, 1000];
 const DURATIONS: [PauseFor; 4] = [
@@ -234,6 +234,32 @@ impl Tray {
         }
         Ok(())
     }
+
+    /// Shows the water sign until the next update.
+    fn play_water(&self) -> tauri::Result<()> {
+        let mut shown = lock(&self.shown);
+        let icon = shown.icon.with_sign(Sign::Water);
+        self.animation.change(&self.icon, icon)?;
+        shown.icon = icon;
+        Ok(())
+    }
+}
+
+/// A water test leaves no trace in the snapshot, so its sign is played here and then taken away.
+pub fn show_water_test(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.try_state::<Tray>() {
+            let _ = tray.play_water();
+        }
+    });
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(FRAME_TIME * (SIGN_FRAMES * REMINDER_LOOPS) as u32);
+        if let Ok(snapshot) = app.state::<Shell>().engine.snapshot() {
+            refresh(&app, &snapshot);
+        }
+    });
 }
 
 // On Linux each icon change writes a temporary PNG for AppIndicator.
@@ -242,9 +268,16 @@ const FRAME_TIME: Duration = Duration::from_millis(120);
 #[cfg(not(target_os = "linux"))]
 const FRAME_TIME: Duration = Duration::from_millis(100);
 
+/// A reminder may wait for hours. Its sign moves for about ten seconds and then holds still.
+const REMINDER_LOOPS: usize = 3;
+
 #[derive(Default)]
 struct AnimState {
+    /// Loops still to play. `None` never stops.
+    loops: Option<usize>,
     frames: Vec<Image<'static>>,
+    /// Replace `frames` after the last loop.
+    resting: Vec<Image<'static>>,
     generation: u64,
     index: usize,
     pending: bool,
@@ -271,10 +304,10 @@ impl Animation {
     }
 
     fn change(&self, tray: &TrayIcon, icon: Icon) -> tauri::Result<()> {
-        let frames: Vec<_> = if icon.is_animated() && !motion::is_reduced() {
-            (0..FRAMES).map(|i| icon.frame(i)).collect()
+        let (frames, resting) = if motion::is_reduced() {
+            (Vec::new(), Vec::new())
         } else {
-            Vec::new()
+            (icon.frames(), icon.resting_frames())
         };
         let first = frames.first().cloned().unwrap_or_else(|| icon.image());
         let (mutex, wake) = &*self.shared;
@@ -285,6 +318,8 @@ impl Animation {
         tray.set_icon_templated(Some(first))?;
         state.generation += 1;
         state.frames = frames;
+        state.resting = resting;
+        state.loops = matches!(icon, Icon::Reminder(..)).then_some(REMINDER_LOOPS);
         state.index = 0;
         state.pending = false;
         drop(state);
@@ -347,13 +382,19 @@ fn animate(shared: Shared, icon: Weak<TrayIcon>) {
                 return;
             }
             if let Some(tray) = target.upgrade() {
-                state.index = (state.index + 1) % FRAMES;
+                state.index = (state.index + 1) % state.frames.len();
                 let frame = state.frames[state.index].clone();
                 let _ = tray.set_icon_templated(Some(frame));
                 // Checked once per cycle. Without frames the thread sleeps on the first image
                 // until the icon changes.
-                if state.index == 0 && motion::is_reduced() {
-                    state.frames.clear();
+                if state.index == 0 {
+                    state.loops = state.loops.map(|left| left.saturating_sub(1));
+                    if motion::is_reduced() {
+                        state.frames.clear();
+                    } else if state.loops == Some(0) {
+                        state.loops = None;
+                        state.frames = std::mem::take(&mut state.resting);
+                    }
                 }
             }
             state.pending = false;

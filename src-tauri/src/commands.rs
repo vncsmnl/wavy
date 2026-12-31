@@ -17,7 +17,7 @@ use wavy_engine::{Engine, ExportFormat, Result};
 use crate::platform::autostart;
 use crate::platform::notify::Permission;
 use crate::windows::{self, Panel};
-use crate::{Shell, logging, tray_is_visible};
+use crate::{Shell, logging, tray, tray_is_visible};
 
 /// Stored settings plus what the system reports.
 #[derive(Serialize)]
@@ -142,7 +142,9 @@ pub async fn request_notifications(app: AppHandle) -> Result<Permission> {
 
 #[tauri::command]
 pub async fn test_notification(app: AppHandle) -> Result<Notice> {
-    engine(app, |engine| engine.test_notification()).await
+    let notice = engine(app.clone(), |engine| engine.test_notification()).await?;
+    tray::show_water_test(&app);
+    Ok(notice)
 }
 
 #[tauri::command]
