@@ -102,7 +102,7 @@ function localMs(day: Day, hour: number, minute: number): number {
 }
 
 function roundHalfUp50(value: number): number {
-  return Math.max(50, Math.floor((value + 25) / 50) * 50);
+  return Math.floor((value + 25) / 50) * 50;
 }
 
 function wakingMinutes(prefs: Preferences): number {
@@ -133,7 +133,12 @@ function evaluateMock(
   if (profile.screening === null) {
     return { status: "insufficient", reason: "notAsked", totalMl: null, foodMl: null, drinksMl: null, pureMl: null, intervalMin: null };
   }
-  if (profile.age === null || profile.sex === null || profile.heat === "unknown") {
+  if (
+    profile.age === null ||
+    profile.sex === null ||
+    profile.heat === "unknown" ||
+    profile.activity === "unknown"
+  ) {
     return { status: "insufficient", reason: "missingData", totalMl: null, foodMl: null, drinksMl: null, pureMl: null, intervalMin: null };
   }
   if (profile.activity !== "moderate" || profile.heat !== "moderate") {
@@ -146,10 +151,10 @@ function evaluateMock(
     return { status: "insufficient", reason: "missingDrinks", totalMl, foodMl: resolvedFood, drinksMl: null, pureMl: null, intervalMin: null };
   }
   const raw = totalMl - resolvedFood - drinksMl;
-  if (raw <= 0) {
+  const pureMl = raw > 0 ? roundHalfUp50(raw) : 0;
+  if (pureMl <= 0) {
     return { status: "insufficient", reason: "nothingLeft", totalMl, foodMl: resolvedFood, drinksMl, pureMl: null, intervalMin: null };
   }
-  const pureMl = roundHalfUp50(raw);
   const status = profile.weightG !== null && profile.heightMm !== null ? "complete" : "partial";
   return {
     status,
