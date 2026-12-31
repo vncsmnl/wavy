@@ -1,5 +1,6 @@
 //! Tray icon and native menu. On Linux the menu is the only way in.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -44,6 +45,8 @@ pub struct Tray {
     settings: MenuItem<Wry>,
     quit: MenuItem<Wry>,
     shown: Mutex<Shown>,
+    /// The last update did not reach the system, and a thread is trying again.
+    failing: AtomicBool,
 }
 
 /// What the system shows now, to change the icon and swap items only when needed.
@@ -163,6 +166,7 @@ impl Tray {
             settings,
             quit,
             shown: Mutex::new(shown),
+            failing: AtomicBool::new(false),
         })
     }
 
@@ -267,6 +271,8 @@ pub fn show_water_test(app: &AppHandle) {
 const FRAME_TIME: Duration = Duration::from_millis(120);
 #[cfg(not(target_os = "linux"))]
 const FRAME_TIME: Duration = Duration::from_millis(100);
+
+const RETRY_TIME: Duration = Duration::from_secs(2);
 
 /// A reminder may wait for hours. Its sign moves for about ten seconds and then holds still.
 const REMINDER_LOOPS: usize = 3;
@@ -382,12 +388,16 @@ fn animate(shared: Shared, icon: Weak<TrayIcon>) {
                 return;
             }
             if let Some(tray) = target.upgrade() {
-                state.index = (state.index + 1) % state.frames.len();
-                let frame = state.frames[state.index].clone();
-                let _ = tray.set_icon_templated(Some(frame));
+                let next = (state.index + 1) % state.frames.len();
+                let frame = state.frames[next].clone();
+                // A refused frame is tried again: the last one stays on screen for hours.
+                let accepted = tray.set_icon_templated(Some(frame)).is_ok();
+                if accepted {
+                    state.index = next;
+                }
                 // Checked once per cycle. Without frames the thread sleeps on the first image
                 // until the icon changes.
-                if state.index == 0 {
+                if accepted && next == 0 {
                     state.loops = state.loops.map(|left| left.saturating_sub(1));
                     if motion::is_reduced() {
                         state.frames.clear();
@@ -465,10 +475,31 @@ pub fn refresh(app: &AppHandle, snapshot: &Snapshot) {
     let handle = app.clone();
     let snapshot = snapshot.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Some(tray) = handle.try_state::<Tray>()
-            && tray.update(&snapshot).is_err()
-        {
+        let Some(tray) = handle.try_state::<Tray>() else {
+            return;
+        };
+        if tray.update(&snapshot).is_ok() {
+            tray.failing.store(false, Relaxed);
+        } else if !tray.failing.swap(true, Relaxed) {
             tracing::warn!("the tray menu could not be updated");
+            keep_trying(&handle);
+        }
+    });
+}
+
+/// At a login, Wavy may start before the Windows taskbar, which refuses every change until then
+/// and would later show an empty icon until the next entry.
+fn keep_trying(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        loop {
+            thread::sleep(RETRY_TIME);
+            if !app.state::<Tray>().failing.load(Relaxed) {
+                return;
+            }
+            if let Ok(snapshot) = app.state::<Shell>().engine.snapshot() {
+                refresh(&app, &snapshot);
+            }
         }
     });
 }
