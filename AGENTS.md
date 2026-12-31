@@ -35,6 +35,14 @@ Read the document before you change its area: [architecture](docs/ARCHITECTURE.m
 - Interface: keyboard, visible focus, labels, 200% text, contrast themes and reduced motion all work.
 - Each behaviour gets a test. A fixed bug gets a test that failed before.
 
+## Simplicity
+
+When two designs compete, apply these in order:
+
+1. Remove what does not need to exist.
+2. Split code only when its parts change for different reasons, or when mixing them has already caused a bug. Fewer lines is not the goal; code that is easy to read and test is.
+3. Add an abstraction only for two real uses, or when a test needs it, as with the clock, the notifier and presence.
+
 ## Safety on a developer's computer
 
 - Do not start, stop or change an installed Wavy, its data or its autostart entry. A release build shares all three, and finishing its setup registers autostart. Test release builds in a virtual machine or Windows Sandbox.
