@@ -576,7 +576,13 @@ export class OnboardingView {
           this.wakeDraft = wake;
           this.sleepDraft = sleep;
         },
-        onCommit: (w, s) => this.runFlow(this.flow.saveWakeSleep(w, s), true),
+        onCommit: (w, s) => {
+          this.runFlow(this.flow.saveWakeSleep(w, s).then(() => {
+            if (!this.flow.errorCode) return;
+            this.wakeDraft = formatMinutes(this.flow.preferences.wakeMin);
+            this.sleepDraft = formatMinutes(this.flow.preferences.sleepMin);
+          }), true);
+        },
       }),
     );
   }

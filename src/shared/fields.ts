@@ -274,6 +274,26 @@ export function createSelectRow<T extends string>(opts: SelectRowOptions<T>): HT
   ]);
 }
 
+// Share the press across redraws without retaining a removed field's focus listener.
+let press: AbortController | null = null;
+
+function startPress(): void {
+  press?.abort();
+  press = new AbortController();
+  const options = { capture: true, signal: press.signal };
+  const release = (): void => {
+    press?.abort();
+    press = null;
+  };
+  window.addEventListener("pointerup", release, options);
+  window.addEventListener("pointercancel", release, options);
+  window.addEventListener("blur", release, { signal: press.signal });
+  // A release outside the window may have no pointerup here.
+  window.addEventListener("pointermove", (event) => {
+    if (!event.buttons) release();
+  }, options);
+}
+
 /**
  * A 24-hour time field. The native one follows the system and may ask for AM or PM. Its `change`
  * comes once per edit, with a complete time: an entry that is not a time gives the last one back.
@@ -294,11 +314,10 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   input.value = value;
   let saved = value;
 
-  const finish = (): void => {
+  const normalize = (): void => {
     input.value = readTyped(input.value) ?? saved;
     // The draft may still hold what was typed.
     input.dispatchEvent(new Event("input"));
-    save();
   };
   const save = (): void => {
     if (input.value === saved) return;
@@ -309,7 +328,7 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   input.addEventListener("input", () => {
     // Only at the end, so that a correction in the middle does not move the cursor.
     if (input.selectionStart !== input.value.length) return;
-    const digits = /^(?:([3-9])(\d{2})|(\d{2})(\d{1,2}))$/.exec(input.value);
+    const digits = /^(?:([3-9])(\d{2})|(\d{2})(\d{2}))$/.exec(input.value);
     if (digits) input.value = `${digits[1] ?? digits[3]}:${digits[2] ?? digits[4]}`;
   });
   // A complete time is saved while the field has the focus, which the redraw then keeps.
@@ -321,10 +340,23 @@ export function createTimeInput(id: string, value: string): HTMLInputElement {
   input.addEventListener("change", (event) => {
     if (event.isTrusted) event.stopImmediatePropagation();
   });
-  // Saving redraws the screen, so the next control must have the focus first.
-  input.addEventListener("blur", () => setTimeout(finish));
+  input.addEventListener("focus", () => window.addEventListener("pointerdown", startPress, true));
+  input.addEventListener("blur", () => {
+    window.removeEventListener("pointerdown", startPress, true);
+    normalize();
+    // Let Tab move focus or the pressed button receive its click before a redraw.
+    const value = input.value;
+    const commit = (): void => {
+      if (input.value === value) save();
+    };
+    if (press) press.signal.addEventListener("abort", () => setTimeout(commit), { once: true });
+    else setTimeout(commit);
+  });
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") finish();
+    if (event.key === "Enter") {
+      normalize();
+      save();
+    }
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     const now = parseTimeInput(readTyped(input.value) ?? saved);
     if (now === null) return;
@@ -377,7 +409,7 @@ export function createTimeRangeRows(opts: TimeRangeRowsOptions): HTMLElement[] {
     notifyDraft();
     const w = parseTimeInput(wakeInput.value);
     const s = parseTimeInput(sleepInput.value);
-    if (w !== null && s !== null && w !== s) {
+    if (w !== null && s !== null) {
       opts.onCommit(w, s);
     }
   };

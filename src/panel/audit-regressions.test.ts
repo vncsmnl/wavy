@@ -40,6 +40,19 @@ async function flush(): Promise<void> {
   }
 }
 
+async function clickAfterTyping(input: HTMLInputElement, button: HTMLButtonElement) {
+  input.focus();
+  input.value = "730";
+  input.dispatchEvent(new Event("input"));
+  button.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  input.blur();
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(button.isConnected).toBe(true);
+  button.dispatchEvent(new Event("pointerup", { bubbles: true }));
+  button.click();
+  await new Promise((resolve) => setTimeout(resolve));
+}
+
 function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   return {
     day: "2026-12-30",
@@ -272,7 +285,71 @@ describe("Audit regressions — panel (Findings 1-7, 9)", () => {
     expect(saveAfter.disabled).toBe(true);
   });
 
-  it("Finding 3: preserves exact occurredMs on volume-only edit and uses local day on travel time edit", async () => {
+  it.each([null, 0])("shows History tabs for an empty week with average %s only after tracking", async (averageMl) => {
+    mockCall.mockImplementation(async (name: CommandName, args: { from: string; to: string }) =>
+      name === "get_history" ? makeHistory(args.from, args.to, { averageMl }) : null);
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new HistoryView(app, store).mount();
+    expect(!!app.querySelector(".empty-state")).toBe(averageMl === null);
+    expect(!!app.querySelector('[role="tablist"]')).toBe(averageMl !== null);
+  });
+
+  it.each([true, false])("keeps Sound and hours together when Sound is pending: %s", async (pending) => {
+    const settings = makeSettings();
+    const gate = deferred<void>();
+    mockCall.mockImplementation(async (name: CommandName, args: FullSettings) => {
+      if (name === "get_settings") return structuredClone(settings);
+      if (name === "save_preferences") {
+        if (pending) await gate.promise;
+        settings.preferences = args.preferences;
+        return makeSnapshot();
+      }
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="set-wake-toggle"]')!.click();
+    await clickAfterTyping(app.querySelector("#set-wake")!, app.querySelector('[role="switch"][aria-label="Sound"]')!);
+    gate.resolve();
+    await flush();
+    await flush();
+    expect(settings.preferences).toMatchObject({ wakeMin: 450, sound: false });
+  });
+
+  it.each(["set", "onb"])("restores refused hours and shows errors in %s", async (prefix) => {
+    mockCall.mockImplementation(async (name: CommandName, args: FullSettings) => {
+      if (name === "get_settings") return makeSettings();
+      if (name === "save_preferences") {
+        throw { code: args.preferences.wakeMin === 1200 ? "unsafeGoal" : "invalidInput" };
+      }
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    if (prefix === "set") await new SettingsView(app, store).mount();
+    else {
+      await new OnboardingView(app, store).mount();
+      [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "None of these")!.click();
+    }
+    app.querySelector<HTMLButtonElement>(`[data-focus-key="${prefix}-wake-toggle"]`)!.click();
+    for (const time of ["23:00", "22:00", "20:00"]) {
+      const wake = () => app.querySelector<HTMLInputElement>(`#${prefix}-wake`)!;
+      wake().value = time;
+      wake().dispatchEvent(new Event("change"));
+      await flush();
+      expect(wake().value).toBe("07:00");
+      expect(app.querySelector('[role="alert"]')?.textContent).toContain(
+        time === "20:00" ? "above the limit" : "Check the entered values",
+      );
+    }
+  });
+
+  it.each(["pointer", "programmatic"])("preserves exact volume-only timestamps and saves travel time by %s click", async (click) => {
     const exactMs = new Date(2026, 11, 30, 14, 22, 43, 789).getTime();
     const travelMs = new Date(2026, 11, 30, 1, 10, 0, 0).getTime();
     const entry1 = {
@@ -337,17 +414,21 @@ describe("Audit regressions — panel (Findings 1-7, 9)", () => {
     const timeInput = app.querySelector("#edit-entry-time") as HTMLInputElement;
     const expectedZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     expect(app.textContent).toContain(expectedZone);
-    timeInput.value = "01:15";
-    timeInput.dispatchEvent(new Event("change"));
 
     const saveBtn2 = [...app.querySelectorAll("button")].find(
       (b) => b.textContent === "Save",
     ) as HTMLButtonElement;
-    saveBtn2.click();
+    if (click === "pointer") await clickAfterTyping(timeInput, saveBtn2);
+    else {
+      timeInput.focus();
+      timeInput.value = "730";
+      timeInput.dispatchEvent(new Event("input"));
+      saveBtn2.click();
+    }
     await flush();
 
     const editCall2 = mockCall.mock.calls.find((c) => c[0] === "edit_entry")?.[1];
-    expect(editCall2.edit.occurredMs).toBe(new Date(2026, 11, 30, 1, 15, 0, 0).getTime());
+    expect(editCall2.edit.occurredMs).toBe(new Date(2026, 11, 30, 7, 30, 0, 0).getTime());
   });
 
   it("Finding 4: renders null screening as Not answered instead of Not sure", async () => {

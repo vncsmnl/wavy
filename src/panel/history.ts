@@ -45,6 +45,7 @@ import {
   msg,
   parseTimeInput,
   plural,
+  readTyped,
   t,
   toErrorCode,
 } from "../shared/i18n";
@@ -254,6 +255,9 @@ export class HistoryView {
       return;
     }
 
+    // A programmatic click can skip blur.
+    const field = this.container.querySelector<HTMLInputElement>("#edit-entry-time");
+    if (field) this.editTimeDraft = readTyped(field.value) ?? this.editTimeDraft;
     // Preserve exact original timestamp when the time field was not edited.
     let occurredMs = entry.occurredMs;
     if (this.editTimeDraft !== this.editOriginalTimeDraft) {
@@ -360,6 +364,7 @@ export class HistoryView {
       !this.userSwitchedTab &&
       this.tab === "week" &&
       this.weekHistory !== null &&
+      this.weekHistory.averageMl === null &&
       this.weekHistory.entries.length === 0 &&
       this.weekHistory.notices.length === 0;
 
