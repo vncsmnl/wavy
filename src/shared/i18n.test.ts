@@ -42,6 +42,7 @@ describe("i18n", () => {
       "unsupported",
       "storage",
       "invalidBackup",
+      "exportTooLarge",
       "newerSchema",
       "cancelled",
       "internal",

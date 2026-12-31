@@ -379,12 +379,27 @@ impl Engine {
 
     /// Returns how many entries were written.
     pub fn export(&self, format: ExportFormat, path: &Path) -> Result<u32> {
-        // One connection behind one lock: nothing can change between these reads.
-        let data = storage::read_all(self.state()?.conn()?)?;
-        let count = count(data.entries.len());
-        let bytes = match format {
-            ExportFormat::Json => backup::to_json(data, self.clock.now().timestamp())?,
-            ExportFormat::Csv => backup::to_csv(&data.entries),
+        self.export_with_limit(format, path, backup::MAX_IMPORT_BYTES)
+    }
+
+    pub(crate) fn export_with_limit(
+        &self,
+        format: ExportFormat,
+        path: &Path,
+        limit: u64,
+    ) -> Result<u32> {
+        let (count, bytes) = match format {
+            ExportFormat::Json => {
+                let data = storage::read_all(self.state()?.conn()?)?;
+                (
+                    count(data.entries.len()),
+                    backup::to_json(data, self.clock.now().timestamp(), limit)?,
+                )
+            }
+            ExportFormat::Csv => {
+                let entries = storage::entries(self.state()?.conn()?)?;
+                (count(entries.len()), backup::to_csv(&entries))
+            }
         };
         backup::write_file(path, &bytes)?;
         Ok(count)

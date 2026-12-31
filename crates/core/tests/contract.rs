@@ -110,6 +110,7 @@ fn typescript_fixtures_match() {
         ErrorCode::Unsupported,
         ErrorCode::Storage,
         ErrorCode::InvalidBackup,
+        ErrorCode::ExportTooLarge,
         ErrorCode::NewerSchema,
         ErrorCode::Cancelled,
         ErrorCode::Internal,

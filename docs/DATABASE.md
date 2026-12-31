@@ -60,7 +60,7 @@ Numbered SQL files, embedded, forward only, each in one transaction. Wavy backs 
 ## Backup, export and import
 
 - **Local backup:** SQLite backup API to a temporary file, `integrity_check`, then rename. Never copy only the `.db`, because recent data may be in `-wal`.
-- **JSON:** complete, readable, versioned.
+- **JSON:** complete, readable, versioned. Export retries without indentation above the 50 MiB import limit. If the compact file still exceeds the limit, the destination stays unchanged.
 
 ```json
 {"format":"wavy","schemaVersion":3,"exportedAt":"2026-12-30T12:00:00Z",

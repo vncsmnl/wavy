@@ -303,8 +303,24 @@ fn an_oversized_file_is_refused() {
 }
 
 #[test]
+fn json_falls_back_to_compact_and_never_replaces_a_file_with_an_oversized_export() {
+    let rig = lived_in();
+    let path = file(&rig, "diary.json");
+    let limit = export(&rig, "diary.json").to_string().len() as u64;
+    assert!(fs::metadata(&path).unwrap().len() > limit);
+    let save = |max| rig.engine.export_with_limit(ExportFormat::Json, &path, max);
+    assert_eq!(save(limit), Ok(2));
+    assert_eq!(fs::metadata(&path).unwrap().len(), limit);
+    assert_eq!(rig.engine.preview_import(&path).unwrap().entries, 2);
+    fs::write(&path, "keep").unwrap();
+    assert_eq!(save(limit - 1), Err(ErrorCode::ExportTooLarge));
+    assert_eq!(fs::read_to_string(path).unwrap(), "keep");
+}
+
+#[test]
 fn csv_is_readable_and_runs_no_formula() {
     let rig = lived_in();
+    rig.sql("DROP TABLE notice");
     let path = file(&rig, "entries.csv");
     fs::write(&path, "old content").unwrap();
     assert_eq!(rig.engine.export(ExportFormat::Csv, &path), Ok(2));

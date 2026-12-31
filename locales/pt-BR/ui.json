@@ -326,6 +326,7 @@
   "ui.error.permissionDenied": "Permissão negada pelo sistema.",
   "ui.error.unsupported": "Não disponível neste sistema.",
   "ui.error.storage": "Não foi possível salvar ou ler os dados locais. Tente de novo.",
+  "ui.error.exportTooLarge": "O diário é grande demais para um JSON que o Wavy consiga restaurar, então nada foi gravado. Use Fazer backup agora.",
   "ui.error.invalidBackup": "Este arquivo de backup é inválido ou está danificado.",
   "ui.error.newerSchema": "Estes dados foram criados por uma versão mais nova do Wavy. Atualize o app para abrir.",
   "ui.error.internal": "Algo inesperado aconteceu. Tente de novo.",

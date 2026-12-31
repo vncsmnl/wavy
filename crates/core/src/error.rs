@@ -13,6 +13,7 @@ pub enum ErrorCode {
     Unsupported,
     Storage,
     InvalidBackup,
+    ExportTooLarge,
     NewerSchema,
     Cancelled,
     Internal,
