@@ -80,6 +80,7 @@ export class SettingsView {
   private draftHeightText = "";
   private wakeDraft = "07:00";
   private sleepDraft = "23:00";
+  private checkResult: "current" | "failedCheck" | null = null;
   private weekendDraft = { wake: "", sleep: "" };
   private draftEval: Evaluation | null = null;
   private evalSeq = 0;
@@ -781,6 +782,37 @@ export class SettingsView {
           this.pending,
         ),
       ]),
+      el("div", { className: "row" }, [
+        el("span", { className: "row__label", text: t(loc, "ui.settings.updates") }),
+        createSwitch(preferences.checkUpdates, t(loc, "ui.settings.updates"),
+          (checkUpdates) => this.savePrefs({ ...preferences, checkUpdates }),
+          "settings-updates", this.pending),
+      ]),
+      el("p", { className: "note", text: t(loc, "ui.settings.updatesHint") }),
+      el("p", { className: "note", text: t(loc, "ui.settings.aboutVersion", { version: settings.version }) }),
+      createActionRow({
+        label: t(loc, "ui.settings.checkNow"),
+        focusKey: "check-now",
+        disabled: this.pending,
+        chevron: false,
+        onClick: () => this.runTask(async () => {
+          try {
+            this.checkResult = (await call("check_updates")) ? null : "current";
+          } catch {
+            this.checkResult = "failedCheck";
+          }
+        }, { lock: true }),
+      }),
+      el("p", { className: "note", attrs: { role: "status" },
+        text: this.checkResult
+          ? t(loc, "ui.settings." + this.checkResult) : "" }),
+      snap?.availableUpdate
+        ? createActionRow({
+            label: t(loc, "ui.settings.available", { version: snap.availableUpdate }),
+            focusKey: "open-update",
+            onClick: () => this.runTask(() => call("open_update")),
+          })
+        : null,
       createActionRow({
         label: t(loc, "ui.settings.yourData"),
         focusKey: "nav-data",

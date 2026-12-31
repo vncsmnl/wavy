@@ -143,7 +143,9 @@ fn migrating_backs_up_first_and_a_failure_changes_nothing() {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "ALTER TABLE preferences DROP COLUMN weekend;
+                "DROP TABLE updates;
+             ALTER TABLE preferences DROP COLUMN check_updates;
+             ALTER TABLE preferences DROP COLUMN weekend;
              ALTER TABLE preferences DROP COLUMN breaks;
              ALTER TABLE preferences DROP COLUMN water_alert;
              ALTER TABLE preferences DROP COLUMN break_sound;
@@ -622,7 +624,9 @@ fn version_two_migrates_with_data_and_breaks_off() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "ALTER TABLE preferences DROP COLUMN weekend;
+            "DROP TABLE updates;
+             ALTER TABLE preferences DROP COLUMN check_updates;
+             ALTER TABLE preferences DROP COLUMN weekend;
          ALTER TABLE preferences DROP COLUMN breaks;
          ALTER TABLE preferences DROP COLUMN water_alert;
          ALTER TABLE preferences DROP COLUMN break_sound;
@@ -633,7 +637,7 @@ fn version_two_migrates_with_data_and_breaks_off() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     assert_eq!(storage::entries(&conn).unwrap().len(), 2);
     let (preferences, _) = storage::preferences(&conn).unwrap();
     assert_eq!(preferences.breaks, wavy_core::BreakPreferences::default());
@@ -723,7 +727,7 @@ fn a_schema_3_database_keeps_its_hours_every_day() {
     let version: u32 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "backed up first");
     let (preferences, flags) = storage::preferences(&conn).unwrap();
     assert_eq!(preferences, hours(480, 60));
@@ -739,11 +743,13 @@ fn backups_before_schema_4_keep_the_same_hours_every_day() {
             let mut old = file.clone();
             old["schemaVersion"] = json!(version);
             let preferences = old["preferences"].as_object_mut().unwrap();
+            preferences.insert("checkUpdates".into(), json!(false));
             preferences.remove("weekend");
             preferences.extend(weekend.map(|value| ("weekend".to_owned(), value)));
             let other = Rig::empty(rig.clock.now());
             import(&other, &old).unwrap();
             let restored = other.engine.settings().unwrap().preferences;
+            assert!(restored.check_updates);
             assert_eq!(restored.weekend, Weekend::Same);
         }
     }
@@ -758,6 +764,7 @@ fn a_schema_4_backup_states_the_weekend_and_checks_it() {
     };
     for weekend in [own, Weekend::Off] {
         let preferences = Preferences {
+            check_updates: false,
             weekend,
             ..rig.engine.settings().unwrap().preferences
         };
@@ -772,6 +779,12 @@ fn a_schema_4_backup_states_the_weekend_and_checks_it() {
         .as_object_mut()
         .unwrap()
         .remove("weekend");
+    assert_eq!(import(&rig, &missing), Err(ErrorCode::InvalidBackup));
+    let mut missing = good.clone();
+    missing["preferences"]
+        .as_object_mut()
+        .unwrap()
+        .remove("checkUpdates");
     assert_eq!(import(&rig, &missing), Err(ErrorCode::InvalidBackup));
     for weekend in [
         json!({"mode": "never"}),

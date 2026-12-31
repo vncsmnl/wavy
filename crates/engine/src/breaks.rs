@@ -10,7 +10,7 @@ use crate::work::{JITTER_MS, MINUTE_MS, Work};
 use crate::{Reminder, ReminderAction, Result};
 
 const AWAY: Duration = Duration::from_secs(180);
-const SPACING: Ms = 10 * MINUTE_MS;
+pub(crate) const SPACING: Ms = 10 * MINUTE_MS;
 const COMBINE: Ms = 5 * MINUTE_MS;
 const HOUR: Ms = 60 * MINUTE_MS;
 const BACKOFF: Ms = 2 * HOUR;

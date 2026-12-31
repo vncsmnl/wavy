@@ -56,6 +56,26 @@ async fn engine<T: Send + 'static>(
 }
 
 #[tauri::command]
+pub async fn check_updates(app: AppHandle) -> Result<Option<String>> {
+    blocking(app, |_, shell| {
+        shell.engine.check_updates(true, crate::updates::fetch)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn open_update(app: AppHandle) -> Result<()> {
+    engine(app, |engine| {
+        let version = engine
+            .snapshot()?
+            .available_update
+            .ok_or(ErrorCode::Unsupported)?;
+        crate::updates::open(&version)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_snapshot(app: AppHandle) -> Result<Snapshot> {
     engine(app, |engine| engine.snapshot()).await
 }

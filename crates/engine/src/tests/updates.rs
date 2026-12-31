@@ -1,0 +1,91 @@
+use super::*;
+use wavy_core::{PauseFor, Weekend};
+
+#[test]
+fn consent_and_daily_attempts_survive_restart_and_failure() {
+    let rig = Rig::empty(at("2027-01-01 09:00"));
+    let e = &rig.engine;
+    for manual in [true, false] {
+        assert_eq!(e.begin_check(manual).unwrap(), None);
+        assert!(!e.checking_allowed(manual));
+        assert!(e.check_updates(manual, |_| panic!("before setup")).is_err());
+    }
+    e.save_profile(healthy(), manual(2000)).unwrap();
+    assert!(e.check_updates(false, |_| None).is_err());
+    let rig = rig.restart();
+    let e = &rig.engine;
+    rig.jump("2027-01-02 08:59");
+    assert_eq!(e.begin_check(false).unwrap(), None);
+    assert_eq!(e.claim_update().unwrap(), None);
+    rig.jump("2027-01-02 09:00");
+    assert!(e.begin_check(false).unwrap().is_some());
+    e.save_preferences(Preferences {
+        check_updates: false,
+        ..Preferences::default()
+    })
+    .unwrap();
+    rig.jump("2027-01-03 09:00");
+    assert!(!e.checking_allowed(false));
+    assert_eq!(e.begin_check(false).unwrap(), None);
+    assert!(e.check_updates(false, |_| panic!("disabled")).is_err());
+    let version = e
+        .check_updates(true, |allowed| {
+            assert!(allowed());
+            Some(br#"{"tag_name":"v99.0.0","draft":false,"prerelease":false}"#.to_vec())
+        })
+        .unwrap();
+    assert_eq!(version.as_deref(), Some("99.0.0"));
+    assert_eq!(e.claim_update().unwrap(), None);
+}
+
+#[test]
+fn wait_for_a_quiet_slot_and_remember_delivery() {
+    let rig = Rig::ready("2027-01-01 06:30");
+    let e = &rig.engine;
+    let now = e.begin_check(false).unwrap().unwrap();
+    e.finish_check(now, false, Some("1.0.0")).unwrap();
+    assert_eq!(e.claim_update().unwrap(), None);
+    e.save_preferences(Preferences {
+        weekend: Weekend::Off,
+        ..Preferences::default()
+    })
+    .unwrap();
+    rig.jump("2027-01-02 09:00");
+    assert_eq!(e.claim_update().unwrap(), None);
+    rig.jump("2027-01-04 07:55");
+    assert_eq!(e.claim_update().unwrap(), None);
+    rig.jump("2027-01-04 09:00");
+    e.pause(PauseFor::Forever).unwrap();
+    assert_eq!(e.claim_update().unwrap(), None);
+    e.pause(PauseFor::Off).unwrap();
+    let (_, v, prev) = e.claim_update().unwrap().unwrap();
+    e.retry_update(&v, prev.as_deref()).unwrap();
+    assert!(e.claim_update().unwrap().is_some());
+    let reopened = rig.restart();
+    drop(rig);
+    let rig = reopened;
+    assert_eq!(rig.engine.claim_update().unwrap(), None);
+    assert_eq!(rig.snapshot().available_update.as_deref(), Some("1.0.0"));
+    assert_eq!(rig.engine.erase_all().unwrap().available_update, None);
+}
+
+#[test]
+fn leave_space_before_and_after_a_break() {
+    let rig = Rig::ready("2027-01-01 07:00");
+    let e = &rig.engine;
+    let mut prefs = Preferences::default();
+    prefs.breaks.eyes.alert = wavy_core::Alert::Notify;
+    prefs.water_alert = wavy_core::Alert::Off;
+    e.save_preferences(prefs).unwrap();
+    let now = e.begin_check(false).unwrap().unwrap();
+    e.finish_check(now, false, Some("99.0.0")).unwrap();
+    rig.run_until("2027-01-01 07:25");
+    assert_eq!(e.claim_update().unwrap(), None);
+    rig.run_until("2027-01-01 07:30");
+    let id = rig.snapshot().open_break.unwrap().id;
+    e.answer_break(&id, wavy_core::BreakResponse::Done).unwrap();
+    rig.run_until("2027-01-01 07:39");
+    assert_eq!(e.claim_update().unwrap(), None);
+    rig.run_until("2027-01-01 07:41");
+    assert!(e.claim_update().unwrap().is_some());
+}

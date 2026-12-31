@@ -495,6 +495,7 @@ function buildSnapshot(): Snapshot {
     snoozeMin: state.preferences.snoozeMin,
     breakSound: state.preferences.breakSound,
     onboarded: state.onboarded,
+    availableUpdate: null,
     locale: state.locale,
     theme: state.preferences.theme,
   };
@@ -701,6 +702,8 @@ export async function mockCall<K extends keyof Commands>(
       return publish() as CommandResult<K>;
     }
 
+    case "check_updates": throw new Error("offline");
+    case "open_update": return undefined as CommandResult<K>;
     case "get_settings":
       return buildFullSettings() as CommandResult<K>;
 

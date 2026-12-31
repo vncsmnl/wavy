@@ -75,7 +75,7 @@ After setup, look for the Wavy icon near the clock on Windows, or in the menu ba
 
 **Is it free?** Yes, all of it.
 
-**Do I need an account or the internet?** No. Wavy works offline.
+**Do I need an account or the internet?** No. Reminders and logging work offline. After setup, Wavy checks GitHub daily for new versions by default. It sends no personal information. Like any website, GitHub sees your IP address. You can turn off **Check for updates** in Settings or check manually. You choose whether to download and install a release.
 
 **Who sees my data?** Nobody. It stays on your computer, and you can export or erase it in Settings. On Windows, the interface uses Microsoft Edge WebView2, a system component with Microsoft's own privacy policy.
 

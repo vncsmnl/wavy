@@ -25,6 +25,7 @@ function makeSnap(): Snapshot {
     quickMl: 250,
     snoozeMin: 10,
     breakSound: false,
+    availableUpdate: null,
     onboarded: true,
     locale: "en",
     theme: "system",

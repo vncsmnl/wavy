@@ -2,6 +2,7 @@
 import type { Commands, DayStats, Entry, EntryEdit, ErrorCode, Evaluation, Goal, GoalInput, History, Hold, ImportPreview, Kind, Locale, Method, Mode, NewEntry, Notice, PauseFor, Preferences, Profile, Reason, Settings, Snapshot, Weekend } from "./contract";
 
 export const snapshot = {
+  "availableUpdate": null,
   "breakSound": false,
   "day": "2026-12-30",
   "goalMl": 1300,
@@ -107,6 +108,7 @@ export const preferences = {
       "everyMin": 45
     }
   },
+  "checkUpdates": true,
   "initialLevel": 3,
   "language": "system",
   "quickMl": 250,
@@ -192,6 +194,7 @@ export const settings = {
         "everyMin": 45
       }
     },
+    "checkUpdates": true,
     "initialLevel": 3,
     "language": "system",
     "quickMl": 250,

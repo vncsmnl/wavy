@@ -80,7 +80,7 @@ Depois de configurar, procure o ícone do Wavy perto do relógio no Windows ou n
 
 **É grátis?** Sim, tudo.
 
-**Preciso de conta ou internet?** Não. O Wavy funciona sem internet.
+**Preciso de conta ou internet?** Não. Os lembretes e os registros funcionam sem internet. Após a configuração inicial, por padrão o Wavy consulta o GitHub uma vez por dia para saber se há uma nova versão. O Wavy não envia dados pessoais. Como qualquer site, o GitHub vê seu endereço IP. Em Ajustes, você pode desativar **Buscar atualizações** ou verificar quando quiser. Você decide se quer baixar e instalar a nova versão.
 
 **Quem vê os meus dados?** Ninguém. Eles ficam no seu computador, e você pode exportar ou apagar tudo nos Ajustes. No Windows, a interface usa o Microsoft Edge WebView2, um componente do sistema com política de privacidade própria da Microsoft.
 

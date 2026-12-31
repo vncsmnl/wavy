@@ -60,6 +60,7 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     quickMl: 250,
     snoozeMin: 10,
     breakSound: false,
+    availableUpdate: null,
     onboarded: false,
     locale: "en",
     theme: "system",
@@ -339,6 +340,40 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     expect(notifCalls.length).toBe(tc.expectNotifCall ? 1 : 0);
 
     expect(mockCall.mock.calls.filter((c) => c[0] === "close_window")).toHaveLength(1);
+  });
+
+  it.each([
+    ["en", "Check now", "Version 0.5.1 available…"],
+    ["pt-BR", "Verificar agora", "Versão 0.5.1 disponível…"],
+  ] as const)("checks manually with automatic checks off in %s", async (locale, check, available) => {
+    const settings = makeSettings();
+    settings.preferences.checkUpdates = false;
+    mockCall.mockImplementation(async (name: keyof Commands) =>
+      name === "get_settings" ? settings : name === "check_updates" ? "0.5.1" : null);
+    const app = document.getElementById("app")!;
+    const { store, push } = makeStore(makeSnapshot({ locale, onboarded: true }));
+    await store.start();
+    await new SettingsView(app, store).mount();
+    clickButton(app, check);
+    push(makeSnapshot({ locale, onboarded: true, availableUpdate: "0.5.1" }));
+    await flush();
+    clickButton(app, available);
+    expect(mockCall.mock.calls.some(([name]) => name === "open_update")).toBe(true);
+  });
+
+  it.each([false, true])("reports a manual check result (offline %s)", async (offline) => {
+    mockCall.mockImplementation(async (name: keyof Commands) => {
+      if (name === "get_settings") return makeSettings();
+      if (offline && name === "check_updates") throw "unsupported";
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot({ onboarded: true }));
+    await store.start();
+    await new SettingsView(app, store).mount();
+    clickButton(app, "Check now");
+    await flush();
+    expect(app.textContent).toContain(offline ? "Could not check" : "Up to date");
   });
 
   it("offers a short pause and submits a local deadline only on confirmation", async () => {

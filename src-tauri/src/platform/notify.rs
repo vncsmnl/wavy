@@ -93,6 +93,9 @@ impl Notifications {
 
 /// The action and the label of each button.
 fn buttons(message: &Message) -> Vec<(String, &str)> {
+    if message.id.starts_with("update:") {
+        return vec![("release".into(), &message.main_label)];
+    }
     // The volume travels with the button, because the quick volume may change before the press.
     let action = match message.main_action {
         wavy_engine::ReminderAction::Log(ml) => format!("{LOG}{ml}"),
@@ -108,7 +111,7 @@ fn buttons(message: &Message) -> Vec<(String, &str)> {
 /// `None` as the action is a click on the notification itself.
 fn answer(action: Option<&str>) -> Option<Answer> {
     match action {
-        None => Some(Answer::Open),
+        None | Some("release") => Some(Answer::Open),
         Some("done") => Some(Answer::Done),
         Some(SNOOZE) => Some(Answer::Snooze),
         Some(action) => {

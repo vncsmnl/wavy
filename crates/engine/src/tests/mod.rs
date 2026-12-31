@@ -5,6 +5,7 @@ mod data;
 mod reminders;
 mod rules;
 mod threads;
+mod updates;
 mod weekend;
 
 use std::sync::{Arc, Mutex};
