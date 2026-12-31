@@ -4,6 +4,24 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-31
+
+### Fixed
+
+- **Erase all data** leaves the exports you saved in the backups folder alone, as it promises. Before, it deleted any file there whose name started with `wavy-`.
+- Times save with one click on **Save**. Before, typing `730` and clicking **Save** needed a second click, and times such as `130` or `030` were not accepted. A time that cannot be saved goes back to the last one and says why.
+- Changing another setting, such as **Sound**, no longer drops the hours you had just typed.
+- A snoozed reminder comes back at the time you were told.
+- When water is **Off**, the widget and the menu no longer announce a next water reminder.
+- If you use only the breaks, you can pause and resume them from the widget and the menu. **Settings** keeps every pause choice while a timed pause is on.
+- On Windows, a water notification leaves the screen and the notification centre once you answer it elsewhere.
+- Erasing or restoring your data also clears the breaks that were waiting.
+- After the computer's clock moves back, the goal you saved last is the one that counts.
+- A very large diary exports to a file that Wavy can restore. If that is not possible, Wavy says so and leaves the old file alone.
+- A backup you chose to restore is dropped if you cancel, close the window or erase your data.
+- **History** keeps its **Week** and **Month** tabs after a week without entries.
+- On macOS 13 and older Linux systems, the falling drop is blue again.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
@@ -95,7 +113,8 @@ The first version.
 - The installers have no paid certificate, so Windows and macOS show a warning the first time.
 - Wavy has not been tested by hand on macOS, on Linux desktops or on ARM computers. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list what to check.
 
-[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.4.0...main
+[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.4.1...main
+[0.4.1]: https://github.com/vncsmnl/wavy/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/vncsmnl/wavy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/vncsmnl/wavy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/vncsmnl/wavy/compare/v0.1.0...v0.2.0
