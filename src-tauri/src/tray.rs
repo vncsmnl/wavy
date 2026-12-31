@@ -1,6 +1,10 @@
 //! Tray icon and native menu. On Linux the menu is the only way in.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use tauri::image::Image;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -10,7 +14,8 @@ use tauri::{AppHandle, Manager, Rect, Wry};
 use wavy_core::i18n::{number, text};
 use wavy_core::{Hold, Kind, Locale, Mode, Ms, NewEntry, PauseFor, Snapshot};
 
-use crate::icon::Icon;
+use crate::icon::{FRAMES, Icon};
+use crate::platform::motion;
 use crate::windows::{self, Panel};
 use crate::{act, lock, quit};
 
@@ -21,22 +26,19 @@ const DURATIONS: [PauseFor; 4] = [
     PauseFor::Tomorrow,
     PauseFor::Forever,
 ];
+const LOG_OTHER_POSITION: usize = 5;
 /// Where "Pause" or "Resume" sits in the menu.
 const PAUSE_POSITION: usize = 7;
 
 pub struct Tray {
-    icon: TrayIcon,
+    icon: Arc<TrayIcon>,
+    animation: Animation,
     menu: Menu<Wry>,
     amount: MenuItem<Wry>,
     status: MenuItem<Wry>,
     open: MenuItem<Wry>,
     log: MenuItem<Wry>,
-    log_other: Submenu<Wry>,
-    amounts: Vec<(u32, MenuItem<Wry>)>,
-    other: MenuItem<Wry>,
     snooze: MenuItem<Wry>,
-    pause: Submenu<Wry>,
-    durations: Vec<(PauseFor, MenuItem<Wry>)>,
     resume: MenuItem<Wry>,
     history: MenuItem<Wry>,
     settings: MenuItem<Wry>,
@@ -48,11 +50,21 @@ pub struct Tray {
 struct Shown {
     icon: Icon,
     paused: bool,
+    locale: Locale,
+    submenus: Submenus,
 }
 
-impl Tray {
-    /// Texts stay empty until the first `update`.
-    pub fn create(app: &AppHandle) -> tauri::Result<Self> {
+struct Submenus {
+    log_other: Submenu<Wry>,
+    amounts: Vec<(u32, MenuItem<Wry>)>,
+    other: MenuItem<Wry>,
+    pause: Submenu<Wry>,
+    durations: Vec<(PauseFor, MenuItem<Wry>)>,
+}
+
+impl Submenus {
+    // GTK cannot relabel a submenu whose label is inside a box.
+    fn new(app: &AppHandle, locale: Locale) -> tauri::Result<Self> {
         let item = |id: &str| MenuItem::with_id(app, id, "", true, None::<&str>);
         let amounts = AMOUNTS
             .iter()
@@ -63,16 +75,42 @@ impl Tray {
             .map(|duration| Ok((*duration, item(&format!("pause:{}", duration.as_str()))?)))
             .collect::<tauri::Result<Vec<_>>>()?;
 
+        let log_other = Submenu::with_id_and_items(
+            app,
+            "log-other",
+            text(locale, "menu.logOther", &[]),
+            true,
+            &refs(&amounts),
+        )?;
+        // The widget has the form for any volume and drink.
+        let other = item("open")?;
+        log_other.append(&other)?;
+        let pause = Submenu::with_id_and_items(
+            app,
+            "pause",
+            text(locale, "menu.pause", &[]),
+            true,
+            &refs(&durations),
+        )?;
+        Ok(Self {
+            log_other,
+            amounts,
+            other,
+            pause,
+            durations,
+        })
+    }
+}
+
+impl Tray {
+    pub fn create(app: &AppHandle, locale: Locale) -> tauri::Result<Self> {
+        let item = |id: &str| MenuItem::with_id(app, id, "", true, None::<&str>);
+        let submenus = Submenus::new(app, locale)?;
         let amount = item("open")?;
         let status = MenuItem::with_id(app, "status", "", false, None::<&str>)?;
         let open = item("open")?;
         let log = item("log")?;
-        let log_other = Submenu::with_id_and_items(app, "log-other", "", true, &refs(&amounts))?;
-        // The widget has the form for any volume and drink.
-        let other = item("open")?;
-        log_other.append(&other)?;
         let snooze = item("snooze")?;
-        let pause = Submenu::with_id_and_items(app, "pause", "", true, &refs(&durations))?;
         let resume = item("resume")?;
         let history = item("history")?;
         let settings = item("settings")?;
@@ -85,9 +123,9 @@ impl Tray {
                 &PredefinedMenuItem::separator(app)?,
                 &open,
                 &log,
-                &log_other,
+                &submenus.log_other,
                 &snooze,
-                &pause,
+                &submenus.pause,
                 &PredefinedMenuItem::separator(app)?,
                 &history,
                 &settings,
@@ -98,6 +136,8 @@ impl Tray {
         let shown = Shown {
             icon: Icon::Water(0),
             paused: false,
+            locale,
+            submenus,
         };
         let icon = TrayIconBuilder::with_id("main")
             .icon_templated(shown.icon.image())
@@ -108,19 +148,16 @@ impl Tray {
             .on_tray_icon_event(|tray, event| on_click(tray.app_handle(), &event))
             .build(app)?;
 
+        let icon = Arc::new(icon);
         Ok(Self {
+            animation: Animation::start(&icon),
             icon,
             menu,
             amount,
             status,
             open,
             log,
-            log_other,
-            amounts,
-            other,
             snooze,
-            pause,
-            durations,
             resume,
             history,
             settings,
@@ -146,15 +183,28 @@ impl Tray {
             .set_text(status_line(snapshot, &TimeZone::system()))?;
         self.open.set_text(say("menu.open"))?;
         self.log.set_text(ml("menu.log", snapshot.quick_ml))?;
-        self.log_other.set_text(say("menu.logOther"))?;
-        for (amount, item) in &self.amounts {
+
+        let mut shown = lock(&self.shown);
+        if locale != shown.locale {
+            let submenus = Submenus::new(self.menu.app_handle(), locale)?;
+            self.menu.remove(&shown.submenus.log_other)?;
+            self.menu.insert(&submenus.log_other, LOG_OTHER_POSITION)?;
+            // Resume stays in place while paused. Keep the new Pause for later.
+            if !shown.paused {
+                self.menu.remove(&shown.submenus.pause)?;
+                self.menu.insert(&submenus.pause, PAUSE_POSITION)?;
+            }
+            shown.submenus = submenus;
+            shown.locale = locale;
+        }
+        let submenus = &shown.submenus;
+        for (amount, item) in &submenus.amounts {
             item.set_text(ml("menu.amount", *amount))?;
         }
-        self.other.set_text(say("menu.other"))?;
+        submenus.other.set_text(say("menu.other"))?;
         self.snooze
             .set_text(text(locale, "menu.snooze", &[("minutes", &minutes)]))?;
-        self.pause.set_text(say("menu.pause"))?;
-        for (duration, item) in &self.durations {
+        for (duration, item) in &submenus.durations {
             item.set_text(say(&format!("menu.pause.{}", duration.as_str())))?;
         }
         self.resume.set_text(say("menu.resume"))?;
@@ -164,15 +214,14 @@ impl Tray {
 
         let reminds = snapshot.mode == Mode::Active;
         self.snooze.set_enabled(reminds)?;
-        self.pause.set_enabled(reminds)?;
+        submenus.pause.set_enabled(reminds)?;
 
-        let mut shown = lock(&self.shown);
         let paused = snapshot.paused.is_some();
         if paused != shown.paused {
             let (old, new): (&dyn IsMenuItem<Wry>, &dyn IsMenuItem<Wry>) = if paused {
-                (&self.pause, &self.resume)
+                (&submenus.pause, &self.resume)
             } else {
-                (&self.resume, &self.pause)
+                (&self.resume, &submenus.pause)
             };
             self.menu.remove(old)?;
             self.menu.insert(new, PAUSE_POSITION)?;
@@ -180,10 +229,142 @@ impl Tray {
         }
         let icon = Icon::of(snapshot);
         if icon != shown.icon {
-            self.icon.set_icon_templated(Some(icon.image()))?;
+            self.animation.change(&self.icon, icon)?;
             shown.icon = icon;
         }
         Ok(())
+    }
+}
+
+// On Linux each icon change writes a temporary PNG for AppIndicator.
+#[cfg(target_os = "linux")]
+const FRAME_TIME: Duration = Duration::from_millis(120);
+#[cfg(not(target_os = "linux"))]
+const FRAME_TIME: Duration = Duration::from_millis(100);
+
+#[derive(Default)]
+struct AnimState {
+    frames: Vec<Image<'static>>,
+    generation: u64,
+    index: usize,
+    pending: bool,
+    stopped: bool,
+}
+
+type Shared = Arc<(Mutex<AnimState>, Condvar)>;
+
+struct Animation {
+    shared: Shared,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Animation {
+    fn start(icon: &Arc<TrayIcon>) -> Self {
+        let shared = Shared::default();
+        let state = shared.clone();
+        let icon = Arc::downgrade(icon);
+        let worker = thread::spawn(move || animate(state, icon));
+        Self {
+            shared,
+            worker: Mutex::new(Some(worker)),
+        }
+    }
+
+    fn change(&self, tray: &TrayIcon, icon: Icon) -> tauri::Result<()> {
+        let frames: Vec<_> = if icon.is_animated() && !motion::is_reduced() {
+            (0..FRAMES).map(|i| icon.frame(i)).collect()
+        } else {
+            Vec::new()
+        };
+        let first = frames.first().cloned().unwrap_or_else(|| icon.image());
+        let (mutex, wake) = &*self.shared;
+        let mut state = lock(mutex);
+        if state.stopped {
+            return Ok(());
+        }
+        tray.set_icon_templated(Some(first))?;
+        state.generation += 1;
+        state.frames = frames;
+        state.index = 0;
+        state.pending = false;
+        drop(state);
+        wake.notify_one();
+        Ok(())
+    }
+
+    fn stop(&self) {
+        lock(&self.shared.0).stopped = true;
+        self.shared.1.notify_one();
+        let worker = lock(&self.worker).take();
+        if let Some(worker) = worker
+            && worker.thread().id() != thread::current().id()
+        {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for Animation {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub fn stop(app: &AppHandle) {
+    if let Some(tray) = app.try_state::<Tray>() {
+        tray.animation.stop();
+    }
+}
+
+fn animate(shared: Shared, icon: Weak<TrayIcon>) {
+    let (mutex, wake) = &*shared;
+    let mut state = lock(mutex);
+    while !state.stopped {
+        // Wait for the last callback too, so a busy UI cannot build up a backlog.
+        if state.frames.is_empty() || state.pending {
+            state = wake.wait(state).unwrap_or_else(|err| err.into_inner());
+            continue;
+        }
+        let generation = state.generation;
+        let (next, timeout) = wake
+            .wait_timeout(state, FRAME_TIME)
+            .unwrap_or_else(|err| err.into_inner());
+        state = next;
+        if !timeout.timed_out() || state.stopped || state.generation != generation {
+            continue;
+        }
+        state.pending = true;
+        drop(state);
+
+        // Only enqueue work. Never wait synchronously for the UI during shutdown.
+        let Some(tray) = icon.upgrade() else { return };
+        let callback = shared.clone();
+        let target = icon.clone();
+        let result = tray.app_handle().run_on_main_thread(move || {
+            let (mutex, wake) = &*callback;
+            let mut state = lock(mutex);
+            if state.stopped || state.generation != generation {
+                return;
+            }
+            if let Some(tray) = target.upgrade() {
+                state.index = (state.index + 1) % FRAMES;
+                let frame = state.frames[state.index].clone();
+                let _ = tray.set_icon_templated(Some(frame));
+                // Checked once per cycle. Without frames the thread sleeps on the first image
+                // until the icon changes.
+                if state.index == 0 && motion::is_reduced() {
+                    state.frames.clear();
+                }
+            }
+            state.pending = false;
+            drop(state);
+            wake.notify_one();
+        });
+        drop(tray);
+        if result.is_err() {
+            return;
+        }
+        state = lock(mutex);
     }
 }
 

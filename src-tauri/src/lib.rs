@@ -72,6 +72,7 @@ pub fn run() {
             commands::erase_all,
             commands::open_panel,
             commands::resize_widget,
+            commands::start_dragging,
             commands::close_window,
             commands::quit,
         ])
@@ -157,7 +158,7 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
         windows::apply_theme(app, snapshot.theme);
     }
     // Without a tray, a second launch still opens the widget.
-    match Tray::create(app) {
+    match Tray::create(app, snapshot.locale) {
         Ok(tray) => {
             app.manage(tray);
             tray::refresh(app, &snapshot);
@@ -264,6 +265,7 @@ fn quit(app: &AppHandle) {
             let scheduler = lock(&shell.scheduler).take();
             drop(scheduler);
         }
+        tray::stop(&app);
         tracing::info!("stopped");
         app.exit(0);
     });

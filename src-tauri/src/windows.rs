@@ -30,6 +30,7 @@ const GAP: f64 = 8.0;
 /// again when it arrives. Only a loss that lasts this long is real. A press on the icon takes the
 /// focus too, and has to arrive within this time to still find the widget open.
 const FOCUS_SETTLES: Duration = Duration::from_millis(100);
+const DRAG_STARTS: Duration = Duration::from_millis(250);
 /// `--bg-tile` of each appearance, so opening or resizing the panel does not flash the other one.
 const PANEL_DARK: Color = Color(0x1b, 0x1b, 0x1d, 0xff);
 const PANEL_LIGHT: Color = Color(0xff, 0xff, 0xff, 0xff);
@@ -74,14 +75,23 @@ impl Windows {
 /// What the widget is doing. It makes no window calls, so tests can try every order of events.
 #[derive(Default)]
 struct Widget {
-    /// Numbers every opening and every focus loss, so a late event cannot pass for a new one.
+    /// Numbers openings, drag starts and focus losses, so a late event cannot pass for a new one.
     count: u64,
     open: Option<Open>,
     /// The widget the press on the icon found on screen. The release closes it.
     pressed: Option<String>,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum Drag {
+    #[default]
+    Idle,
+    Starting(u64),
+    Active,
+}
+
 struct Open {
+    drag: Drag,
     /// Never used twice, so a request from a widget that is gone cannot touch the next one.
     label: String,
     visible: bool,
@@ -91,6 +101,12 @@ struct Open {
     form: bool,
     /// The reminder the widget stands in for, until the user touches it.
     reminder: Option<String>,
+    /// A press that can drag happened, so a new position may be the user's choice.
+    grabbed: bool,
+    /// Where Wavy last put the widget.
+    placed: Option<(f64, f64)>,
+    /// Where the user dropped the widget. From then on it no longer follows the icon.
+    dropped: Option<(f64, f64)>,
 }
 
 impl Widget {
@@ -101,9 +117,13 @@ impl Widget {
         self.open = Some(Open {
             label: label.clone(),
             visible: false,
+            drag: Drag::default(),
             lost: None,
             form: false,
             reminder: reminder.map(str::to_owned),
+            grabbed: false,
+            placed: None,
+            dropped: None,
         });
         label
     }
@@ -161,16 +181,61 @@ impl Widget {
         }
     }
 
+    fn start_drag(&mut self, label: &str) -> Option<u64> {
+        self.count += 1;
+        let drag = self.count;
+        let open = self.current(label)?;
+        open.drag = Drag::Starting(drag);
+        open.grabbed = true;
+        open.lost = None;
+        open.reminder = None;
+        Some(drag)
+    }
+
+    /// Returns where the user dropped the widget, given where it is now.
+    fn dropped(&mut self, label: &str, now: (f64, f64)) -> Option<(f64, f64)> {
+        let open = self.current(label)?;
+        // Converting between scales can shift a position by a pixel or two.
+        let moved = |(x, y): (f64, f64)| (x - now.0).abs() > 3.0 || (y - now.1).abs() > 3.0;
+        if open.grabbed && open.placed.is_some_and(moved) {
+            open.dropped = Some(now);
+        }
+        open.dropped
+    }
+
+    fn placed(&mut self, label: &str, area: Area) {
+        if let Some(open) = self.current(label) {
+            open.placed = Some((area.x, area.y));
+        }
+    }
+
+    fn end_drag_start(&mut self, drag: u64) {
+        if let Some(open) = &mut self.open
+            && open.drag == Drag::Starting(drag)
+        {
+            open.drag = Drag::Idle;
+        }
+    }
+
     /// Returns the focus loss to settle.
     fn focus(&mut self, label: &str, focused: bool) -> Option<u64> {
         self.count += 1;
         let loss = (!focused).then_some(self.count);
         let open = self.current(label)?;
-        open.lost = loss;
+        open.lost = None;
         if focused {
             open.reminder = None;
+            // A click that starts a drag can raise Focused(true) before the move grab takes focus.
+            if open.drag == Drag::Active {
+                open.drag = Drag::Idle;
+            }
+        } else if open.drag != Drag::Idle {
+            // Mutter takes focus for the duration of a Wayland move grab.
+            open.drag = Drag::Active;
+        } else {
+            open.lost = loss;
         }
-        loss
+        open.lost
     }
 
     /// Returns the focus loss to settle, when a form that held the widget open is gone.
@@ -183,7 +248,11 @@ impl Widget {
     /// Closes the widget if this focus loss still lasts.
     fn settle(&mut self, loss: u64) -> Option<String> {
         let open = self.open.as_ref()?;
-        if open.lost != Some(loss) || open.form || open.reminder.is_some() {
+        if open.lost != Some(loss)
+            || open.drag != Drag::Idle
+            || open.form
+            || open.reminder.is_some()
+        {
             return None;
         }
         self.close_any()
@@ -261,10 +330,20 @@ fn place(icon: Area, screen: &Screen, height: f64) -> Area {
     } else {
         icon.y + icon.height + gap
     };
+    inside(x, y, width, height, screen.work)
+}
+
+/// Where a widget that the user dropped at this position goes.
+fn keep((x, y): (f64, f64), screen: &Screen, height: f64) -> Area {
+    let width = (WIDGET_WIDTH * screen.scale).round();
+    let height = (height * screen.scale).round();
+    inside(x, y, width, height, screen.work)
+}
+
+fn inside(x: f64, y: f64, width: f64, height: f64, work: Area) -> Area {
     let fit = |at: f64, start: f64, room: f64, size: f64| {
         at.clamp(start, start + (room - size).max(0.0)).round()
     };
-    let work = screen.work;
     Area {
         x: fit(x, work.x, work.width, width),
         y: fit(y, work.y, work.height, height),
@@ -353,6 +432,25 @@ fn build_widget(app: &AppHandle, label: &str, focus: bool) -> tauri::Result<bool
     Ok(true)
 }
 
+pub fn start_dragging(window: &WebviewWindow) -> tauri::Result<()> {
+    let windows = window.state::<Windows>();
+    let Some(drag) = windows.widget(|widget| widget.start_drag(window.label())) else {
+        return Ok(());
+    };
+    if let Err(error) = window.start_dragging() {
+        windows.widget(|widget| widget.end_drag_start(drag));
+        return Err(error);
+    }
+    // A click without a move grab may never produce a focus event.
+    let app = window.app_handle().clone();
+    spawn_blocking(move || {
+        std::thread::sleep(DRAG_STARTS);
+        app.state::<Windows>()
+            .widget(|widget| widget.end_drag_start(drag));
+    });
+    Ok(())
+}
+
 /// Fits the widget to its content.
 pub fn resize_widget(window: &WebviewWindow, height: f64) -> tauri::Result<()> {
     let windows = window.state::<Windows>();
@@ -366,7 +464,27 @@ pub fn resize_widget(window: &WebviewWindow, height: f64) -> tauri::Result<()> {
 fn fit_widget(window: &WebviewWindow, icon: Option<Area>, height: f64) -> tauri::Result<()> {
     let screens = screens(window.app_handle())?;
     match icon.and_then(|icon| Some((icon, screen_of(icon, &screens)?))) {
-        Some((icon, screen)) => move_to(window, place(icon, screen, height), screen.scale),
+        Some((icon, screen)) => {
+            let windows = window.state::<Windows>();
+            let (position, size) = (window.outer_position()?, window.outer_size()?);
+            let now = (position.x.into(), position.y.into());
+            let dropped = windows.widget(|widget| widget.dropped(window.label(), now));
+            let (area, scale) = match dropped {
+                Some((x, y)) => {
+                    let widget = Area {
+                        x,
+                        y,
+                        width: size.width.into(),
+                        height: size.height.into(),
+                    };
+                    let screen = screen_of(widget, &screens).unwrap_or(screen);
+                    (keep((x, y), screen, height), screen.scale)
+                }
+                None => (place(icon, screen, height), screen.scale),
+            };
+            windows.widget(|widget| widget.placed(window.label(), area));
+            move_to(window, area, scale)
+        }
         None => {
             let size = LogicalSize::new(WIDGET_WIDTH, height);
             #[cfg(target_os = "linux")]
@@ -768,6 +886,64 @@ mod tests {
         widget.begin(None);
         widget.press();
         assert_eq!(widget.release(), None);
+    }
+
+    #[test]
+    fn a_drag_keeps_the_widget_open_until_focus_returns_and_is_lost_again() {
+        let (mut widget, label) = on_screen(Some("n"));
+        let pending = widget.focus(&label, false).unwrap();
+        let drag = widget.start_drag(&label).unwrap();
+        assert_eq!(widget.close_reminder("n"), None);
+        assert_eq!(widget.focus(&label, false), None);
+        widget.end_drag_start(drag);
+        assert_eq!(widget.focus(&label, false), None);
+        assert_eq!(widget.settle(pending), None);
+        assert_eq!(widget.focus(&label, true), None);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(loss), Some(label));
+    }
+
+    #[test]
+    fn a_dropped_widget_stays_where_the_user_left_it() {
+        let (mut widget, label) = on_screen(None);
+        widget.placed(&label, area(1347.0, 882.0, 330.0, 150.0));
+        assert_eq!(widget.dropped(&label, (900.0, 500.0)), None, "no drag");
+
+        widget.start_drag(&label).unwrap();
+        assert_eq!(widget.dropped(&label, (1348.0, 882.0)), None, "a click");
+        let drop = Some((900.0, 960.0));
+        assert_eq!(widget.dropped(&label, (900.0, 960.0)), drop);
+
+        // The open drawer moves it up to fit. Closing the drawer brings it back.
+        let tall = keep((900.0, 960.0), &screen("bottom"), 400.0);
+        assert_eq!(tall, area(900.0, 632.0, 330.0, 400.0));
+        widget.placed(&label, tall);
+        assert_eq!(widget.dropped(&label, (900.0, 632.0)), drop);
+
+        // The next widget opens beside the icon again.
+        let label = open(&mut widget, None);
+        assert_eq!(widget.dropped(&label, (900.0, 632.0)), None);
+    }
+
+    #[test]
+    fn a_click_without_a_drag_allows_the_next_focus_loss_to_close_the_widget() {
+        let (mut widget, label) = on_screen(None);
+        let drag = widget.start_drag(&label).unwrap();
+        widget.end_drag_start(drag);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(loss), Some(label));
+    }
+
+    #[test]
+    fn a_focus_bounce_before_the_move_grab_still_keeps_the_widget_open() {
+        let (mut widget, label) = on_screen(None);
+        let drag = widget.start_drag(&label).unwrap();
+        assert_eq!(widget.focus(&label, true), None);
+        assert_eq!(widget.focus(&label, false), None);
+        widget.end_drag_start(drag);
+        assert_eq!(widget.focus(&label, true), None);
+        let loss = widget.focus(&label, false).unwrap();
+        assert_eq!(widget.settle(loss), Some(label));
     }
 
     #[test]

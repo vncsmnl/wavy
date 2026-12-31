@@ -228,6 +228,11 @@ pub async fn resize_widget(window: WebviewWindow, height: f64) -> Result<()> {
 }
 
 #[tauri::command]
+pub async fn start_dragging(window: WebviewWindow) -> Result<()> {
+    windows::start_dragging(&window).map_err(|_| ErrorCode::Internal)
+}
+
+#[tauri::command]
 pub async fn close_window(window: WebviewWindow) -> Result<()> {
     windows::close(&window).map_err(|_| ErrorCode::Internal)
 }

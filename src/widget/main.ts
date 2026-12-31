@@ -21,6 +21,7 @@ async function boot(): Promise<void> {
     snooze: (noticeId) => call("snooze", { noticeId }),
     pause: (duration) => call("pause", { duration }),
     openPanel: (panel) => call("open_panel", { panel }),
+    startDragging: () => call("start_dragging"),
     closeWindow: () => call("close_window"),
   });
 

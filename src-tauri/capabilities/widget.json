@@ -6,6 +6,7 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-start-dragging",
     "allow-get-snapshot",
     "allow-add-entry",
     "allow-delete-entry",
