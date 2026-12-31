@@ -62,14 +62,22 @@
   --radius-seg-btn: 8px;
   --radius-pill: 999px;
 
-  /* Motion. Frequent actions use the short ones. Nothing the user waits for passes 300ms. */
-  --dur-press: 100ms;
-  --dur-quick: 160ms;
-  --dur-move: 240ms;
+  /* Motion. It starts at once and never holds back input, so it may take time to be enjoyed. */
+  --dur-press: 90ms;
+  --dur-release: 420ms;
+  --dur-quick: 320ms;
+  --dur-move: 520ms;
+  --stagger: 45ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  /* Passes the target a little, then settles. */
-  --ease-settle: cubic-bezier(0.34, 1.4, 0.64, 1);
+  /* Passes the target, then settles. Old webviews without linear() get a single overshoot. */
+  --ease-settle: cubic-bezier(0.34, 1.7, 0.64, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-settle: linear(0, 0.35 8%, 0.86 17%, 1.13 26%, 1.18 32%, 1.11 41%, 0.98 52%, 0.95 59%, 0.98 69%, 1.01 79%, 1);
+  }
 }
 
 @media (prefers-color-scheme: light) {
@@ -266,7 +274,7 @@ button[aria-disabled="true"] {
   white-space: normal;
   overflow-wrap: anywhere;
   transition: background-color 120ms ease, opacity 120ms ease,
-    transform var(--dur-press) var(--ease-out);
+    transform var(--button-duration, var(--dur-release)) var(--button-easing, var(--ease-settle));
 }
 
 .btn--on-water {
@@ -377,11 +385,17 @@ button[aria-disabled="true"] {
 .btn-circle,
 .tool-btn,
 .chip {
-  transition: transform var(--dur-press) var(--ease-out);
+  transition: transform var(--button-duration, var(--dur-release)) var(--button-easing, var(--ease-settle));
 }
 
-:is(.btn:not(.btn--link, .btn--fill, .actions-row > .btn, .panel-footer > .btn), .btn-circle, .tool-btn, .chip):active:not(:disabled, [aria-disabled="true"]) {
-  transform: scale(0.97);
+:is(.btn:not(.btn--link), .btn-circle, .tool-btn, .chip):active:not(:disabled, [aria-disabled="true"]) {
+  transform: scale(var(--press-scale, 0.92));
+  --button-duration: var(--dur-press);
+  --button-easing: var(--ease-out);
+}
+
+:is(.btn--fill, .actions-row > .btn, .panel-footer > .btn) {
+  --press-scale: 0.98;
 }
 
 /* Segmented control */
@@ -430,6 +444,14 @@ button[aria-disabled="true"] {
   font-weight: 600;
 }
 
+.segmented__btn.is-active[data-arrival] {
+  animation: segment-arrive var(--dur-quick) var(--ease-settle);
+}
+
+@keyframes segment-arrive {
+  from { opacity: 0.55; transform: scale(0.9); }
+}
+
 .segmented__btn:hover:not(.is-active):not(:disabled, [aria-disabled="true"]) {
   background: var(--hover-soft);
 }
@@ -438,6 +460,10 @@ button[aria-disabled="true"] {
 .switch {
   --knob-offset: 0rem;
   --knob-start: 0.9375rem;
+  --knob-overshoot: -1.5px;
+  --knob-rebound: 1px;
+  --knob-anchor: left;
+  --track-previous: var(--switch-on);
   position: relative;
   width: 2.375rem;
   height: 1.4375rem;
@@ -461,12 +487,17 @@ button[aria-disabled="true"] {
   height: 1.4375rem;
   border-radius: var(--radius-pill);
   background: var(--switch-off);
-  transition: background-color 140ms ease;
+  position: relative;
+  z-index: 1;
 }
 
 .switch.is-on {
   --knob-offset: 0.9375rem;
   --knob-start: 0rem;
+  --knob-overshoot: calc(0.9375rem + 1.5px);
+  --knob-rebound: calc(0.9375rem - 1px);
+  --knob-anchor: right;
+  --track-previous: var(--switch-off);
 }
 
 .switch.is-on::before {
@@ -475,26 +506,56 @@ button[aria-disabled="true"] {
 
 .switch__knob {
   position: absolute;
+  z-index: 2;
   left: 2px;
   width: 1.1875rem;
   height: 1.1875rem;
   border-radius: var(--radius-pill);
   background: #ffffff;
   transform: translateX(var(--knob-offset));
-  transition: transform var(--dur-press) var(--ease-out);
+  transform-origin: var(--knob-anchor) center;
+  transition: transform var(--dur-release) var(--ease-settle);
   pointer-events: none;
 }
 
 .switch:active:not(:disabled, [aria-disabled="true"]) .switch__knob {
-  transform: translateX(var(--knob-offset)) scale(1.08, 0.92);
+  transform: translateX(var(--knob-offset)) scale(1.25, 0.88);
+  transition: transform var(--dur-press) var(--ease-out);
 }
 
 .switch[data-slide] .switch__knob {
-  animation: switch-slide var(--dur-quick) var(--ease-settle);
+  animation: switch-slide var(--dur-move) var(--ease-out);
 }
 
 @keyframes switch-slide {
-  from { transform: translateX(var(--knob-start)); }
+  from {
+    transform: var(--knob-from, translateX(var(--knob-start)));
+    animation-timing-function: var(--ease-in-out);
+  }
+  38% { transform: translateX(var(--knob-overshoot)); }
+  64% { transform: translateX(var(--knob-rebound)); }
+}
+
+@media (forced-colors: none) {
+  .switch[data-slide]::before {
+    animation: switch-track-in var(--dur-quick) var(--ease-in-out);
+  }
+
+  .switch[data-slide]::after {
+    border: solid transparent;
+    border-width: calc((2rem - 1.4375rem) / 2 + 3px) 1px;
+    border-radius: calc(0.71875rem + 1px) / calc(1rem + 3px);
+    background: var(--track-previous) padding-box;
+    animation: switch-track-out var(--dur-quick) step-end forwards;
+  }
+}
+
+@keyframes switch-track-in {
+  from { opacity: 0; }
+}
+
+@keyframes switch-track-out {
+  to { opacity: 0; }
 }
 
 /* Field box matching build_nivel.py */
@@ -761,7 +822,9 @@ button[aria-disabled="true"] {
   *::before,
   *::after {
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
   }
 }
