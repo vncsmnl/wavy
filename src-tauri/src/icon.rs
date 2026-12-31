@@ -14,8 +14,10 @@ const SAMPLES: usize = 4;
 /// Pixels per unit of the logo drawing.
 const SCALE: f32 = 0.1475;
 
-const WATER: [u8; 3] = [0x28, 0x8b, 0xd5];
-const EMPTY_ALPHA: u32 = 115;
+/// The logo gradient: this blue at both sides, the lighter one in the middle.
+const WATER: [u8; 3] = [0x14, 0xa4, 0xf2];
+const WATER_LIGHT: [u8; 3] = [0x4a, 0xce, 0xfd];
+const EMPTY_ALPHA: u32 = 140;
 const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +61,7 @@ impl Icon {
         let phase = (index % FRAMES) as f32 / FRAMES as f32;
         let wave_alpha: [u32; SIZE * SAMPLES] = std::array::from_fn(|column| {
             let x = sample_position(column);
-            let ripple = (std::f32::consts::TAU * (x / 30.0 - phase)).cos();
-            (232.0 + 23.0 * ripple).round() as u32
+            (227.0 + 28.0 * light(x, phase)).round() as u32
         });
         let mut rgba = Vec::with_capacity(SIZE * SIZE * 4);
         for (i, pixel) in MASK.iter().enumerate() {
@@ -82,7 +83,9 @@ impl Icon {
                     } else {
                         0
                     };
-                    (WATER, wave + dot)
+                    // The light travels through the water. The dot keeps still.
+                    let phase = if dot > 0 { 0.0 } else { phase };
+                    (water_color(i % SIZE, phase), wave + dot)
                 }
             };
             let alpha = (opacity / (SAMPLES * SAMPLES) as u32) as u8;
@@ -170,6 +173,19 @@ static MASK: LazyLock<[Coverage; SIZE * SIZE]> = LazyLock::new(|| {
         pixel
     })
 });
+
+/// From 0 to 1, brightest in the middle at phase 0.
+fn light(x: f32, phase: f32) -> f32 {
+    0.5 - 0.5 * (std::f32::consts::TAU * (x / SIZE as f32 - phase)).cos()
+}
+
+fn water_color(column: usize, phase: f32) -> [u8; 3] {
+    let light = light(column as f32 + 0.5, phase);
+    std::array::from_fn(|i| {
+        let (side, middle) = (f32::from(WATER[i]), f32::from(WATER_LIGHT[i]));
+        (side + (middle - side) * light).round() as u8
+    })
+}
 
 fn sample_position(index: usize) -> f32 {
     (index as f32 + 0.5) / SAMPLES as f32
