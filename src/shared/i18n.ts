@@ -129,10 +129,11 @@ export function formatTime(locale: Locale, ms: number): string {
 }
 
 /**
- * Whether a time needs its weekday: "08:00" is read as today or tomorrow. On a day off even tomorrow
- * may be more than 24 hours away.
+ * Whether a time needs its weekday: "08:00" is read as the next 08:00, so a time 24 hours or more
+ * ahead names its day. So does tomorrow on a day off.
  */
 function needsDay(ms: number, now: Pick<Snapshot, "day" | "hold">): boolean {
+  if (ms - Date.now() >= 86_400_000) return true;
   const noon = new Date(ms).setHours(12, 0, 0, 0);
   const days = Math.round((noon - dayToLocalNoon(now.day).getTime()) / 86_400_000);
   return days >= (now.hold === "dayOff" ? 1 : 2);

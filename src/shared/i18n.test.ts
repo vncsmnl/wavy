@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import enUi from "../../locales/en/ui.json";
 import ptBrUi from "../../locales/pt-BR/ui.json";
 import type { ErrorCode } from "./contract";
@@ -9,6 +9,8 @@ function extractParams(text: string): string[] {
 }
 
 describe("i18n", () => {
+  afterEach(() => void vi.useRealTimers());
+
   it("keeps identical keys and {param} placeholders in en and pt-BR ui catalogues", () => {
     const enKeys = Object.keys(enUi).sort();
     const ptKeys = Object.keys(ptBrUi).sort();
@@ -78,6 +80,7 @@ describe("i18n", () => {
   });
 
   it("names the day of a time that is not today or tomorrow", () => {
+    vi.useFakeTimers({ now: new Date(2027, 0, 3, 20, 0) });
     const monday = new Date(2027, 0, 4, 8, 0).getTime();
     const friday = { day: "2027-01-01", hold: null } as const;
     const sunday = { day: "2027-01-03", hold: null } as const;
@@ -89,5 +92,19 @@ describe("i18n", () => {
     expect(tWhen("en", "ui.widget.nextReminderAria", monday, sunday)).toBe("Next reminder at 08:00");
     expect(tWhen("en", "ui.widget.nextReminderAria", monday, friday)).toBe("Next reminder on Monday at 08:00");
     expect(tWhen("pt-BR", "ui.widget.pausedUntil", monday, friday)).toBe("Silêncio até seg, 08:00.");
+  });
+
+  it("names the day of a time 24 hours or more ahead, even when it is tomorrow", () => {
+    // A silent Sunday at 01:00, paused until Monday.
+    vi.useFakeTimers({ now: new Date(2027, 0, 3, 1, 0) });
+    const monday = new Date(2027, 0, 4, 7, 0).getTime();
+    const sunday = { day: "2027-01-03", hold: "paused" } as const;
+    expect(tWhen("en", "ui.widget.pausedUntil", monday, sunday)).toBe("Quiet until Mon 07:00.");
+    expect(tWhen("pt-BR", "ui.widget.pausedUntil", monday, sunday)).toBe("Silêncio até seg, 07:00.");
+    vi.setSystemTime(new Date(2027, 0, 3, 7, 0));
+    expect(formatWhen("en", monday, sunday)).toBe("Mon 07:00");
+    vi.setSystemTime(new Date(2027, 0, 3, 7, 1));
+    expect(formatWhen("en", monday, sunday)).toBe("07:00");
+    expect(tWhen("pt-BR", "ui.widget.pausedUntil", monday, sunday)).toBe("Silêncio até as 07:00.");
   });
 });
