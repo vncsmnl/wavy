@@ -54,6 +54,7 @@ export interface Snapshot {
   openBreak: OpenBreak | null;
   quickMl: number;
   snoozeMin: number;
+  breakSound: boolean;
   onboarded: boolean;
   locale: Locale;
   theme: Preferences["theme"];

@@ -23,6 +23,7 @@ function makeSnap(): Snapshot {
     quickMl: 250,
     snoozeMin: 10,
     onboarded: true,
+    breakSound: false,
     locale: "en",
     theme: "system",
   };

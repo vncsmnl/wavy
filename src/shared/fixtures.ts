@@ -2,6 +2,7 @@
 import type { Commands, DayStats, Entry, EntryEdit, ErrorCode, Evaluation, Goal, GoalInput, History, Hold, ImportPreview, Kind, Locale, Method, Mode, NewEntry, Notice, PauseFor, Preferences, Profile, Reason, Settings, Snapshot } from "./contract";
 
 export const snapshot = {
+  "breakSound": false,
   "day": "2026-12-30",
   "goalMl": 1300,
   "hold": "paused",

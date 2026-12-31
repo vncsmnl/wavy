@@ -11,6 +11,7 @@ import { createUnitField } from "../shared/fields";
 import { createIcon, type IconName } from "../shared/icons";
 import { errorText, formatNumber, formatTime, msg, t } from "../shared/i18n";
 import { Swell } from "./swell";
+import { Tone } from "./tone";
 import { secondaryVolumes, type DrawerMode, type WidgetController } from "./state";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -47,7 +48,12 @@ export class WidgetView {
   private readonly drawerEl: HTMLDivElement;
   private readonly controller: WidgetController;
   private readonly announcedBreakIds = new Set<string>();
-  private eyesTimer: { id: string; deadline: number; interval: ReturnType<typeof setInterval> } | null = null;
+  private eyesTimer: {
+    id: string;
+    deadline: number;
+    interval: ReturnType<typeof setInterval>;
+    tone: Tone | null;
+  } | null = null;
   private lastAnnouncedKey = "";
   private customAmountDraft = "300";
   private customValidationError: string | null = null;
@@ -696,6 +702,7 @@ export class WidgetView {
   private stopEyesTimer(): void {
     if (!this.eyesTimer) return;
     clearInterval(this.eyesTimer.interval);
+    this.eyesTimer.tone?.cancel();
     this.eyesTimer = null;
   }
 
@@ -708,8 +715,11 @@ export class WidgetView {
     this.eyesTimer = {
       id,
       deadline: Date.now() + 20_000,
+      tone: this.lastSnapshot.breakSound ? new Tone() : null,
       interval: setInterval(() => {
         if (this.eyesTimer && Date.now() >= this.eyesTimer.deadline && !this.controller.ui.pending) {
+          // Eyes that look away cannot see the end. Someone who presses Done early needs no signal.
+          if (this.lastSnapshot?.breakSound) this.eyesTimer.tone?.play();
           this.finishEyesTimer(id);
         } else {
           this.updateEyesButton();

@@ -49,6 +49,7 @@ fn typescript_fixtures_match() {
         open_break: None,
         quick_ml: 250,
         snooze_min: 10,
+        break_sound: false,
         onboarded: true,
         locale: Locale::En,
         theme: Theme::System,

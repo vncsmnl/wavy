@@ -355,5 +355,6 @@ fn test_snapshot() -> Snapshot {
         onboarded: true,
         locale: Locale::PtBr,
         theme: wavy_core::Theme::System,
+        break_sound: false,
     }
 }

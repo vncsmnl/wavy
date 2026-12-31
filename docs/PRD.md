@@ -54,7 +54,7 @@ The last step asks the system for notification permission (Phase 3) and turns on
 | Asleep | Wake time | More | Logging still works |
 | No goal | Empty | Set goal | Amount only, no reminders |
 | Passive (health) | Empty | + quick volume | Amount only: no fill, percent, streak or reminders |
-| Break waiting | Unchanged | Done, or a 20 s countdown for the eyes | Snooze stays beside it. A water notification waiting for an answer comes first |
+| Break waiting | Unchanged | Done, or a 20 s countdown for the eyes, which ends with a soft tone when break sound is on | Snooze stays beside it. A water notification waiting for an answer comes first |
 | Save failed | "Not saved" | Retry | Neutral text. The amount on screen never includes the unsaved entry |
 
 ## Functional requirements
