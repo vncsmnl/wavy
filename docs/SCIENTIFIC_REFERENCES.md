@@ -96,7 +96,7 @@ The README and Settings must say: "Wavy gives a general estimate based on publis
 
 Text used when a rule acts: "Check your entries and follow your own guidance. Don't try to catch up."
 
-## Breaks for eyes, position and movement
+## Breaks for eyes, stretching and movement
 
 Sources read on 2026-12-30. These reminders are optional comfort prompts. Statements are marked as above.
 
@@ -107,7 +107,7 @@ Sources read on 2026-12-30. These reminders are optional comfort prompts. Statem
 | Reminder | Default | State |
 |---|---:|---|
 | Eyes | 30 min | Off until chosen |
-| Position | 45 min | Off until chosen |
+| Stretching | 45 min | Off until chosen |
 | Movement | 60 min | Off until chosen |
 
 The allowed intervals are 20, 30, 45, 60, 90 and 120 minutes. **Product rule.** The defaults are longer than some schedules that were studied, to keep prompts few. They must not be presented as doses that produce the results of any study below.
@@ -137,7 +137,7 @@ No source here establishes a minimum spacing, an hourly limit, the two-hour rule
 
 **Eyes.** **Fact.** In S1, 20-second breaks every 5, 10 or 20 minutes did not change symptoms, reading speed or accuracy during a 40-minute task. In S2, two weeks of 20-20-20 reminders went with fewer symptoms, but there was no control group and computer time also fell. In S3, breaks every 10 minutes or at will lowered some symptoms; no benefit is reported for the single break at 20 minutes. The evidence is mixed and short term.
 
-**Position.** **Fact.** S4 found no consensus that particular spinal postures cause low back pain. In S5, high-risk office workers prompted to take breaks, or moved by an inflating seat pad, had less new neck and back pain over 6 months. The pad shifted them automatically, 20 to 60 times an hour, so this does not show that a posture reminder works. For extra breaks and discomfort, S6 rates the evidence very low certainty. There is no support here for one correct posture or for a posture interval.
+**Stretching.** None of these sources tested a stretching reminder like this one, and Wavy claims no effect for it. It replaced a reminder to change position; what was read for that follows. **Fact.** S4 found no consensus that particular spinal postures cause low back pain. In S5, high-risk office workers prompted to take breaks, or moved by an inflating seat pad, had less new neck and back pain over 6 months. The pad shifted them automatically, 20 to 60 times an hour, so this does not show that a posture reminder works. For extra breaks and discomfort, S6 rates the evidence very low certainty. There is no support here for one correct posture or for a posture interval.
 
 **Movement.** **Fact.** WHO (S7) recommends limiting sedentary time and states: "There is insufficient evidence to make recommendations on the frequency and/or duration of breaks in sedentary behaviour." In a trial of 11 adults (S8a), only 5 minutes of light walking every 30 minutes lowered glucose over one day. All four schedules tested, including 1 minute every 60 minutes, lowered systolic blood pressure. A meta-analysis of short-term trials (S8b) favoured interruptions every 30 minutes or less for glucose, with low-quality evidence, and found no difference in blood pressure between frequencies. Wavy's 60-minute default claims none of these effects.
 
@@ -154,7 +154,7 @@ This applies to every language, to reminders, settings and the README.
 
 ### Neutral wording
 
-Movement and position reminders invite a change without naming a body part the person must use or a position they must reach, for example "Move in whatever way works for you" or "Shift position if you'd like".
+Movement and stretching reminders invite a change without naming a body part the person must use, a position they must reach or how far to go, for example "Move in whatever way works for you" or "Only as far as it feels nice".
 
 **Fact.** S7 says people living with disability can avoid sedentary behaviour while sitting or lying, for example through upper-body activity, and that wheelchair users may unavoidably sit for long periods. It tells women with complications of pregnancy or delivery to seek clinical guidance. **Product rule.** The same neutral text goes to everyone, so Wavy does not have to ask about disability, injury or pregnancy. No source here covers injuries.
 
