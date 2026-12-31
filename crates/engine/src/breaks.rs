@@ -60,6 +60,12 @@ impl Breaks {
         close(&mut self.test, dismissed);
     }
 
+    /// For another diary: nothing from the old one may stay open or count against it.
+    pub(crate) fn reset(&mut self, dismissed: &mut Vec<String>) {
+        self.interrupt(dismissed);
+        *self = Self::default();
+    }
+
     pub(crate) fn next(&self, now: Ms) -> Option<NextBreak> {
         self.candidates(now).min_by_key(|next| next.at_ms)
     }

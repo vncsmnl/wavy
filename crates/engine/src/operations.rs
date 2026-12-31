@@ -415,6 +415,7 @@ impl Engine {
             .ok_or(ErrorCode::NotFound)?;
         let replace = |work: &mut Work| {
             work.cancel_open()?;
+            work.breaks.reset(&mut work.dismissed);
             storage::replace_all(work.conn, &import.data)?;
             // The file may come from a computer that was showing a reminder at that moment.
             storage::forget_reserved(work.conn)?;
@@ -457,6 +458,10 @@ impl Engine {
             let removed = backup::remove_files(&self.config.database(), &self.config.backups());
             // Opened again even after a failure: the app must keep working with what is left.
             state.conn = Some(self.config.open_database()?);
+            let mut breaks = Vec::new();
+            if removed.is_ok() {
+                state.breaks.reset(&mut breaks);
+            }
             let mut done =
                 state.run(
                     &*self.clock,
@@ -468,6 +473,7 @@ impl Engine {
             if storage::open_notice(state.conn()?)?.is_none() {
                 done.dismissed.extend(open.map(|open| open.notice.id));
             }
+            done.dismissed.append(&mut breaks);
             (done, removed)
         };
         drop(pending);
@@ -604,14 +610,14 @@ fn add(work: &mut Work, new: NewEntry) -> Result<()> {
 /// Stores a goal that starts today and plans again.
 fn set_goal(work: &mut Work, input: &GoalInput) -> Result<()> {
     let resolved = resolve_goal(&work.profile()?, &work.preferences()?, input)?;
+    // One saved before the clock was moved back would replace the new goal on its own day.
+    storage::bring_goals_forward(work.conn, work.today())?;
     let current = work.goal()?;
     let goal = Goal {
         id: new_id(),
         effective_day: work.today(),
         method: match input {
             GoalInput::Off => Method::Off,
-    // One saved before the clock was moved back would replace the new goal on its own day.
-    storage::bring_goals_forward(work.conn, work.today())?;
             GoalInput::Manual { .. } => Method::Manual,
             GoalInput::Efsa { .. } => Method::Efsa,
         },

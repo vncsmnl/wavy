@@ -282,7 +282,10 @@ fn quiet_water_and_breaks_need_no_window_and_do_not_charge_the_budget() {
     assert!(!rig.snapshot().water_due_now);
     let before = rig.snapshot().next_ms;
     settings(&rig, Alert::Off, Alert::Off, Alert::Off, Alert::Off);
+    assert_eq!(rig.snapshot().next_ms, None, "nothing will be sent");
+    settings(&rig, Alert::Off, Alert::Off, Alert::Off, Alert::Quiet);
     assert_eq!(rig.snapshot().next_ms, before);
+    settings(&rig, Alert::Off, Alert::Off, Alert::Off, Alert::Off);
     rig.run_until("2026-12-30 12:00");
     assert_eq!(rig.notifier.count(), 0);
     assert!(!rig.snapshot().water_due_now);
@@ -579,5 +582,45 @@ fn notifications_over_24_hours() {
         println!(
             "{name} (water, eyes, posture, move), 07:00 onward: {counts:?}, totals {totals:?}"
         );
+    }
+}
+
+#[test]
+fn a_pause_shows_without_a_water_goal() {
+    let rig = rig("2026-12-30 07:00", false);
+    settings(&rig, Alert::Notify, Alert::Off, Alert::Off, Alert::Notify);
+    let paused = rig.engine.pause(PauseFor::Forever).unwrap();
+    assert_eq!(paused.hold, Some(wavy_core::Hold::Paused));
+    assert!(paused.next_break.is_none());
+    // With nothing to hold back there is nothing to say.
+    let none = settings(&rig, Alert::Off, Alert::Off, Alert::Off, Alert::Notify);
+    assert_eq!(none.hold, None);
+}
+
+#[test]
+fn another_diary_starts_without_the_breaks_of_the_old_one() {
+    for erase in [true, false] {
+        let rig = rig("2026-12-30 07:00", false);
+        settings(&rig, Alert::Notify, Alert::Off, Alert::Off, Alert::Off);
+        let file = rig.dir.path().join("mine.json");
+        rig.engine.export(crate::ExportFormat::Json, &file).unwrap();
+        // Two without an answer slow the next ones down.
+        rig.run_until("2026-12-30 08:05");
+        assert_eq!(rig.notifier.count(), 2);
+        let test = rig.engine.test_break(BreakKind::Move).unwrap();
+
+        let after = if erase {
+            rig.engine.erase_all().unwrap()
+        } else {
+            let token = rig.engine.preview_import(&file).unwrap().token;
+            rig.engine.apply_import(&token).unwrap()
+        };
+        assert_eq!(after.open_break, None);
+        assert!(lock(&rig.notifier.dismissed).contains(&test.id));
+
+        rig.engine.save_profile(healthy(), GoalInput::Off).unwrap();
+        rig.engine.pause(PauseFor::Off).unwrap();
+        let next = settings(&rig, Alert::Notify, Alert::Off, Alert::Off, Alert::Off).next_break;
+        assert_eq!(next.unwrap().at_ms, ms("2026-12-30 08:35"));
     }
 }
