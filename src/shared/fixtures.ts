@@ -327,6 +327,7 @@ export const locales = [
 ] satisfies Locale[];
 
 export const pauseOptions = [
+  "30m",
   "1h",
   "2h",
   "tomorrow",

@@ -832,3 +832,37 @@ button[aria-disabled="true"] {
 .field[hidden] {
   display: none;
 }
+
+.pause-editor:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+}
+
+.pause-editor .time-input {
+  width: 6rem;
+}
+
+.pause-editor .btn {
+  white-space: normal;
+  height: auto;
+  min-height: 2.375rem;
+}
+
+.time-input {
+  min-height: 2.375rem;
+  width: 100%;
+  padding: 0 0.625rem;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: var(--bg-el);
+  color: var(--txt);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.time-input:focus-visible {
+  border-color: var(--link);
+}

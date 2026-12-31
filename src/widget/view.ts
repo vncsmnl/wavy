@@ -1,3 +1,4 @@
+import { pauseEditor } from "../shared/pause";
 import type { ErrorCode, Locale, PauseFor, Snapshot } from "../shared/contract";
 import {
   announce,
@@ -649,7 +650,8 @@ export class WidgetView {
 
     this.drawerEl.hidden = false;
     const customKey = `${locale}:${ui.customKind}`;
-    if (ui.drawer === "custom" && !drawerChanged && this.lastCustomKey === customKey) {
+    if (!drawerChanged && ((ui.drawer === "custom" && this.lastCustomKey === customKey) ||
+        (ui.drawer === "pause" && this.lastCustomKey === locale))) {
       // Keep the custom input mounted across background snapshot updates.
       for (const btn of this.drawerEl.querySelectorAll("button")) {
         if (ui.pending) btn.setAttribute("aria-disabled", "true");
@@ -675,7 +677,7 @@ export class WidgetView {
       this.renderCustomDrawer(snapshot, drawerChanged);
       if (!drawerChanged) restoreFocus(this.root, savedFocus);
     } else if (ui.drawer === "pause") {
-      this.lastCustomKey = "";
+      this.lastCustomKey = locale;
       this.renderPauseDrawer(snapshot);
       if (drawerChanged) {
         this.drawerEl.querySelector<HTMLElement>("button")?.focus();
@@ -951,6 +953,7 @@ export class WidgetView {
     const { locale } = snapshot;
     const { ui } = this.controller;
     const options: { duration: PauseFor; label: string }[] = [
+      { duration: "30m", label: t(locale, "ui.settings.pause30m") },
       { duration: "1h", label: t(locale, "ui.widget.pause1h") },
       { duration: "2h", label: t(locale, "ui.widget.pause2h") },
       { duration: "tomorrow", label: t(locale, "ui.widget.pauseTomorrow") },
@@ -969,9 +972,17 @@ export class WidgetView {
       );
     }
 
+    const editor = pauseEditor(locale, (deadline) => void this.controller.pause(deadline));
+    grid.append(el("button", {
+      className: "chip",
+      text: t(locale, "ui.settings.until"),
+      attrs: { type: "button", "data-focus-key": "pause-until" },
+      on: { click: editor.show },
+    }));
     this.drawerEl.append(
       el("h2", { className: "drawer-title", text: t(locale, "ui.widget.pauseTitle") }),
       grid,
+      editor.form,
     );
   }
 }

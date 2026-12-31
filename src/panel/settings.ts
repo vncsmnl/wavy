@@ -1,3 +1,4 @@
+import { pauseEditor } from "../shared/pause";
 import { call } from "../shared/api";
 import type {
   Alert,
@@ -9,6 +10,7 @@ import type {
   Level,
   Locale,
   PauseFor,
+  PausePreset,
   Preferences,
   Profile,
 } from "../shared/contract";
@@ -494,6 +496,15 @@ export class SettingsView {
       );
     }
 
+    const pause = (duration: PauseFor) =>
+      this.runTask(async () => {
+        const startGen = this.store.generation;
+        const nextSnap = await call("pause", { duration });
+        if (!this.isAlive()) return;
+        this.store.applyMutationResult(nextSnap, startGen);
+        this.errorCode = null;
+      });
+    const editor = pauseEditor(loc, pause);
     const glasses = [150, 250, 350, 500, 750, 1000];
     const custom = !glasses.includes(preferences.quickMl);
     const { field, input } = createUnitField({
@@ -520,8 +531,10 @@ export class SettingsView {
       snap?.paused && snap.paused.untilMs !== null
         ? t(loc, "ui.settings.pauseUntil", { time: formatTime(loc, snap.paused.untilMs) })
         : t(loc, "ui.settings.pauseTomorrow");
-    const pauseOptions: { value: PauseFor; label: string }[] = [
+    const pauseOptions: { value: PausePreset | "until"; label: string }[] = [
       { value: "off", label: t(loc, "ui.settings.pauseOff") },
+      { value: "30m", label: t(loc, "ui.settings.pause30m") },
+      { value: "until", label: t(loc, "ui.settings.until") },
       { value: "1h", label: t(loc, "ui.settings.pause1h") },
       { value: "2h", label: t(loc, "ui.settings.pause2h") },
       { value: "tomorrow", label: pausedLabel },
@@ -572,15 +585,9 @@ export class SettingsView {
         label: t(loc, "ui.settings.pause"),
         options: pauseOptions,
         selected: currentPause,
-        onChange: (duration) =>
-          this.runTask(async () => {
-            const startGen = this.store.generation;
-            const nextSnap = await call("pause", { duration });
-            if (!this.isAlive()) return;
-            this.store.applyMutationResult(nextSnap, startGen);
-            this.errorCode = null;
-          }),
+        onChange: (duration) => duration === "until" ? editor.show() : pause(duration),
       }),
+      editor.form,
       createSelectRow({
         id: "set-snooze",
         label: t(loc, "ui.settings.snoozeFor"),

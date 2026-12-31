@@ -404,22 +404,6 @@
   color: var(--sec);
 }
 
-.time-input {
-  min-height: 2.375rem;
-  width: 100%;
-  padding: 0 0.625rem;
-  border-radius: var(--radius-control);
-  border: 1px solid transparent;
-  background: var(--bg-el);
-  color: var(--txt);
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-
-.time-input:focus-visible {
-  border-color: var(--link);
-}
-
 .row-inline-value {
   display: inline-flex;
   align-items: center;

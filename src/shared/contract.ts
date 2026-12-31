@@ -7,7 +7,8 @@ export type Mode = "active" | "noGoal" | "passive";
 export type Hold = "goalMet" | "paused" | "asleep" | "tooFast";
 export type Level = 1 | 2 | 3 | 4;
 export type Locale = "en" | "pt-BR";
-export type PauseFor = "1h" | "2h" | "tomorrow" | "forever" | "off";
+export type PausePreset = "30m" | "1h" | "2h" | "tomorrow" | "forever" | "off";
+export type PauseFor = PausePreset | { untilMs: Ms };
 export type Panel = "onboarding" | "history" | "settings";
 export type PermissionState = "granted" | "denied" | "unknown" | "unsupported";
 

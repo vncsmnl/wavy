@@ -474,6 +474,28 @@ fn day_change_and_sleep_cancel_an_open_reminder() {
 }
 
 #[test]
+fn short_and_custom_pauses_expire_and_reject_invalid_deadlines() {
+    let rig = Rig::ready("2026-12-30 07:00");
+    let now = rig.clock.now().timestamp().as_millisecond();
+    let short = rig.engine.pause(PauseFor::HalfHour).unwrap();
+    assert_eq!(short.paused.unwrap().until_ms, Some(now + 1_800_000));
+    let pause = |until_ms| {
+        rig.engine
+            .set_pause(wavy_core::PauseRequest::Until { until_ms })
+    };
+    for ms in [now - 1, now, now + 86_400_001, i64::MAX] {
+        assert_eq!(pause(ms).unwrap_err(), wavy_core::ErrorCode::InvalidInput);
+    }
+    assert_eq!(
+        pause(now + 86_400_000).unwrap().paused.unwrap().until_ms,
+        Some(now + 86_400_000)
+    );
+    pause(now + 120_000).unwrap();
+    rig.run_until("2026-12-30 07:02");
+    assert_eq!(rig.snapshot().paused, None);
+}
+
+#[test]
 fn pause_survives_a_restart_and_ends_by_itself() {
     let rig = Rig::ready("2026-12-30 07:00");
     rig.run_until("2026-12-30 08:01");

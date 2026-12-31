@@ -48,8 +48,15 @@ text_enum!(
     Hold { GoalMet = "goalMet", Paused = "paused", Asleep = "asleep", TooFast = "tooFast" }
 );
 text_enum!(PauseFor {
-    OneHour = "1h", TwoHours = "2h", Tomorrow = "tomorrow", Forever = "forever", Off = "off",
+    HalfHour = "30m", OneHour = "1h", TwoHours = "2h", Tomorrow = "tomorrow", Forever = "forever", Off = "off",
 });
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum PauseRequest {
+    Preset(PauseFor),
+    Until { until_ms: Ms },
+}
+
 text_enum!(EvaluationStatus {
     Complete = "complete", Partial = "partial", Insufficient = "insufficient", Blocked = "blocked",
 });

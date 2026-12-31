@@ -17,6 +17,7 @@
   "menu.other": "Outro…",
   "menu.snooze": "Adiar {minutes} min",
   "menu.pause": "Pausar",
+  "menu.pause.30m": "30 minutos",
   "menu.pause.1h": "1 hora",
   "menu.pause.2h": "2 horas",
   "menu.pause.tomorrow": "Até amanhã",

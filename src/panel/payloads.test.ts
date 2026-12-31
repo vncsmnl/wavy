@@ -339,6 +339,27 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
     expect(mockCall.mock.calls.filter((c) => c[0] === "close_window")).toHaveLength(1);
   });
 
+  it("offers a short pause and submits a local deadline only on confirmation", async () => {
+    mockCall.mockImplementation(async (name: keyof Commands) =>
+      name === "get_settings" ? makeSettings() : makeSnapshot());
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    const select = app.querySelector<HTMLSelectElement>("#set-pause")!;
+    expect(select.querySelector('[value="30m"]')?.textContent).toBe("30 minutes");
+    select.value = "until";
+    select.dispatchEvent(new Event("change"));
+    const input = app.querySelector<HTMLInputElement>("#pause-time")!;
+    expect(document.activeElement).toBe(input);
+    input.value = "00:00";
+    input.dispatchEvent(new Event("input"));
+    expect(mockCall.mock.calls.some(([name]) => name === "pause")).toBe(false);
+    input.form!.requestSubmit();
+    await flush();
+    expect(mockCall).toHaveBeenCalledWith("pause", { duration: { untilMs: expect.any(Number) } });
+  });
+
   it("shows the engine interval and saves only valid custom glasses", async () => {
     const settings = makeSettings();
     mockCall.mockImplementation(async (name: keyof Commands) =>

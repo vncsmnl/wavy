@@ -611,6 +611,8 @@ function buildFullSettings(): FullSettings {
 }
 
 function pauseUntilFor(duration: PauseFor): { untilMs: number | null } | null {
+  if (typeof duration === "object") return duration;
+  if (duration === "30m") return { untilMs: state.nowMs + 1_800_000 };
   if (duration === "off") return null;
   if (duration === "forever") return { untilMs: null };
   if (duration === "1h") return { untilMs: state.nowMs + 3_600_000 };
