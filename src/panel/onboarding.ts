@@ -19,10 +19,10 @@ import {
 import {
   createDeductionDraft,
   createDeductionRows,
-  createErrorBanner,
   createTimeRangeRows,
   createUnitField,
   parseDeduction,
+  createErrorBanner,
   renderErrorShell,
   restoreViewFocus,
   seedDeductionDraft,
@@ -391,7 +391,7 @@ export class OnboardingView {
     const text =
       this.flow.validationMessage ??
       (this.flow.errorCode ? errorText(this.locale, this.flow.errorCode) : null);
-    this.errorBanner.set(text);
+    this.errorBanner.set(text, this.flow.validationMessage ? "validation" : this.flow.errorCode);
   }
 
   showExternalError(code: ErrorCode): void {
@@ -410,11 +410,11 @@ export class OnboardingView {
     if (this.initialized && this.isAlive()) this.render();
   }
 
-  private runFlow(promise: Promise<unknown>, after?: () => void): void {
+  private runFlow(promise: Promise<unknown>, waitForCompletion = this.flow.pending): void {
     this.render();
+    if (!waitForCompletion) return;
     void promise.then(() => {
       if (!this.isAlive()) return;
-      after?.();
       this.render();
     });
   }
@@ -450,7 +450,7 @@ export class OnboardingView {
       this.loadFailed = true;
     }
     this.initialized = true;
-    this.render();
+    this.render(null);
   }
 
   private async applyPreviewStep(): Promise<void> {
@@ -518,7 +518,7 @@ export class OnboardingView {
           this.wakeDraft = wake;
           this.sleepDraft = sleep;
         },
-        onCommit: (w, s) => this.runFlow(this.flow.saveWakeSleep(w, s)),
+        onCommit: (w, s) => this.runFlow(this.flow.saveWakeSleep(w, s), true),
       }),
     );
   }
@@ -536,7 +536,7 @@ export class OnboardingView {
     return t(this.locale, "ui.onboarding.intervalHoursMinutes", { hours, minutes: mins });
   }
 
-  render(): void {
+  render(direction: "forward" | "back" | null = "forward"): void {
     if (!this.isAlive()) return;
     const loc = this.locale;
     if (this.loadFailed) {
@@ -551,6 +551,7 @@ export class OnboardingView {
 
     const savedFocus = captureFocus(this.container);
     const stepChanged = this.lastStep !== this.flow.step;
+    const animateStep = this.initialized && this.lastStep !== null && stepChanged;
     this.lastStep = this.flow.step;
     this.healthFooterEl = null;
 
@@ -569,6 +570,7 @@ export class OnboardingView {
     else this.renderManual(body, footer, loc);
 
     shell.append(body, footer);
+    if (animateStep && direction) shell.dataset.stepEnter = direction;
     this.container.appendChild(shell);
     restoreViewFocus(this.container, shell, savedFocus, stepChanged && this.initialized);
   }
@@ -710,7 +712,7 @@ export class OnboardingView {
             click: () => {
               this.flow.step = "health";
               this.flow.validationMessage = null;
-              this.render();
+              this.render("back");
             },
           },
         }),
@@ -845,7 +847,7 @@ export class OnboardingView {
             click: () => {
               this.flow.step = "health";
               this.flow.validationMessage = null;
-              this.render();
+              this.render("back");
             },
           },
         }),
@@ -982,7 +984,7 @@ export class OnboardingView {
       el("button", {
         className: "btn btn--primary btn--fill",
         text: t(loc, "ui.onboarding.useGoalMl", { ml: formatNumber(loc, pureMl) }),
-        attrs: { type: "button", disabled: this.flow.pending || pureMl <= 0 || undefined },
+        attrs: { type: "button", "data-focus-key": "onb-use-estimate", disabled: this.flow.pending || pureMl <= 0 || undefined },
         on: { click: () => this.runFlow(this.flow.finishCalculated()) },
       }),
       el("button", {
@@ -1049,7 +1051,7 @@ export class OnboardingView {
             click: () => {
               this.flow.step = this.flow.manualOrigin;
               this.flow.validationMessage = null;
-              this.render();
+              this.render("back");
             },
           },
         }),

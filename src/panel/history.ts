@@ -27,8 +27,8 @@ import {
 } from "../shared/dom";
 import {
   createActionRow,
-  createErrorBanner,
   createUnitField,
+  createErrorBanner,
   renderErrorShell,
   restoreViewFocus,
 } from "../shared/fields";
@@ -81,6 +81,7 @@ export class HistoryView {
   private initialized = false;
   private disposed = false;
   private wasEditing = false;
+  private lastWeekRange: string | null = null;
 
   constructor(container: HTMLElement, store: SnapshotStore) {
     this.container = container;
@@ -95,18 +96,14 @@ export class HistoryView {
     return !this.disposed && this.container.isConnected;
   }
 
-  private activeErrorMessage(loc: Locale): string | null {
-    if (this.validationMessage) return this.validationMessage;
+  private syncError(): void {
     const code = this.editingEntry
       ? this.actionError
       : this.tab === "month"
         ? (this.monthError ?? this.actionError)
         : (this.weekError ?? this.actionError);
-    return code ? errorText(loc, code) : null;
-  }
-
-  private syncError(): void {
-    this.errorBanner.set(this.activeErrorMessage(this.locale));
+    const text = this.validationMessage ?? (code ? errorText(this.locale, code) : null);
+    this.errorBanner.set(text, this.validationMessage ? "validation" : code);
   }
 
   showExternalError(code: ErrorCode): void {
@@ -173,7 +170,7 @@ export class HistoryView {
     }
     if (!this.editingEntry) {
       void this.loadData().then(() => {
-        if (this.isAlive()) this.render();
+        if (this.isAlive()) this.render(false);
       });
     }
   }
@@ -326,7 +323,7 @@ export class HistoryView {
     });
   }
 
-  render(): void {
+  render(animateRange = true): void {
     if (!this.isAlive()) return;
     const snap = this.store.snapshot;
     const loc = this.locale;
@@ -403,16 +400,20 @@ export class HistoryView {
     ]);
 
     const body = el("div", { className: "panel-body", attrs: { role: "tabpanel" } });
-    if (this.tab === "week") this.renderWeek(body, loc, snap);
-    else if (this.tab === "month") this.renderMonth(body, loc, snap);
-    else this.renderNotices(body, loc);
+    if (this.tab === "week") {
+      this.renderWeek(body, loc, snap, animateRange);
+    } else {
+      this.lastWeekRange = null;
+      if (this.tab === "month") this.renderMonth(body, loc, snap);
+      else this.renderNotices(body, loc);
+    }
 
     append(shell, this.errorBanner.el, header, body);
     this.container.appendChild(shell);
     restoreViewFocus(this.container, shell, savedFocus, editTransition);
   }
 
-  private renderWeek(body: HTMLElement, loc: Locale, snap: Snapshot | null): void {
+  private renderWeek(body: HTMLElement, loc: Locale, snap: Snapshot | null, animateRange: boolean): void {
     const history = this.weekHistory;
     if (!history) {
       if (this.weekError) body.appendChild(this.renderRangeRetry(loc, () => this.loadWeek()));
@@ -443,6 +444,10 @@ export class HistoryView {
 
     const maxPure = Math.max(1, ...history.days.map((d) => Math.max(d.pureMl, d.goalMl ?? 0)));
     const chart = el("div", { className: "week-chart" });
+    const range = `${history.days[0]?.day}/${history.days.at(-1)?.day}`;
+    const animateBars = animateRange && range !== this.lastWeekRange;
+    if (animateBars) chart.classList.add("week-chart--enter");
+    this.lastWeekRange = range;
     for (const dayStat of history.days) {
       const denom = activeMode && dayStat.goalMl ? dayStat.goalMl : maxPure;
       const pct = Math.min(100, Math.round((dayStat.pureMl / denom) * 100));
@@ -465,6 +470,9 @@ export class HistoryView {
         className: activeMode && dayStat.met ? "week-day__fill week-day__fill--met" : "week-day__fill",
       });
       fill.style.height = `${pct}%`;
+      if (animateBars) {
+        fill.style.setProperty("--bar-delay", `${chart.childElementCount * 4}ms`);
+      }
 
       chart.appendChild(
         el(

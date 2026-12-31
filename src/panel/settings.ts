@@ -24,11 +24,11 @@ import {
   createActionRow,
   createDeductionDraft,
   createDeductionRows,
-  createErrorBanner,
   createSelectRow,
   createTimeRangeRows,
   createUnitField,
   parseDeduction,
+  createErrorBanner,
   renderErrorShell,
   restoreViewFocus,
   seedDeductionDraft,
@@ -81,6 +81,10 @@ export class SettingsView {
   private importPreview: ImportPreview | null = null;
   private errorCode: ErrorCode | null = null;
   private toast: string | null = null;
+  private shownSwitches: { sound: boolean; autostart: boolean } | null = null;
+  private shownToast: string | null = null;
+  private shownImportPreview: ImportPreview | null = null;
+  private shownEvalReason: Evaluation["reason"] | null = null;
   private pending = false;
   private disposed = false;
 
@@ -98,7 +102,7 @@ export class SettingsView {
   }
 
   private syncError(): void {
-    this.errorBanner.set(this.errorCode ? errorText(this.locale, this.errorCode) : null);
+    this.errorBanner.set(this.errorCode ? errorText(this.locale, this.errorCode) : null, this.errorCode);
   }
 
   showExternalError(code: ErrorCode): void {
@@ -379,7 +383,6 @@ export class SettingsView {
 
     const savedFocus = captureFocus(this.container);
     const screenChanged = this.lastScreen !== this.screen;
-    this.lastScreen = this.screen;
 
     clear(this.container);
     this.syncError();
@@ -390,6 +393,23 @@ export class SettingsView {
     else if (this.screen === "data") this.renderData(shell, loc, this.settings);
     else this.renderErase(shell, loc);
 
+    if (this.screen === "main") {
+      const switches = { sound: this.settings.preferences.sound, autostart: this.settings.autostart };
+      for (const key of ["sound", "autostart"] as const) {
+        if (this.shownSwitches && this.shownSwitches[key] !== switches[key]) {
+          shell.querySelector(`[data-focus-key="settings-${key}"]`)?.setAttribute("data-slide", "");
+        }
+      }
+      this.shownSwitches = switches;
+    } else {
+      this.shownSwitches = null;
+    }
+    this.shownToast = shell.querySelector(".status-toast") ? this.toast : null;
+    this.shownImportPreview = this.screen === "data" ? this.importPreview : null;
+    this.shownEvalReason = shell.querySelector(".settings-eval-reason")
+      ? this.draftEval?.reason ?? null
+      : null;
+    this.lastScreen = this.screen;
     this.container.appendChild(shell);
     restoreViewFocus(this.container, shell, savedFocus, screenChanged && savedFocus !== null);
   }
@@ -633,7 +653,12 @@ export class SettingsView {
       el("p", { className: "note", text: t(loc, `ui.settings.tonePreview${preferences.initialLevel}`) }),
       el("div", { className: "gap-6" }),
       rows,
-      this.toast ? el("p", { className: "status-toast", text: this.toast }) : false,
+      this.toast
+        ? el("p", {
+            className: this.toast === this.shownToast ? "status-toast" : "status-toast panel-message-enter",
+            text: this.toast,
+          })
+        : false,
       el("div", { className: "panel-spacer" }),
     ]);
 
@@ -767,7 +792,14 @@ export class SettingsView {
                 }),
               })
             : false,
-          reasonNote ? el("p", { className: "note", text: reasonNote }) : false,
+          reasonNote
+            ? el("p", {
+                className: this.draftEval?.reason === this.shownEvalReason || this.lastScreen !== "goal"
+                  ? "note settings-eval-reason"
+                  : "note settings-eval-reason panel-message-enter",
+                text: reasonNote,
+              })
+            : false,
           el("div", { className: "gap-8" }),
         );
       } else {
@@ -1140,7 +1172,9 @@ export class SettingsView {
         }),
       ]),
       this.importPreview
-        ? el("div", { className: "callout" }, [
+        ? el("div", {
+            className: this.importPreview === this.shownImportPreview ? "callout" : "callout panel-message-enter",
+          }, [
             el("p", { className: "callout__title", text: t(loc, "ui.settings.restoreConfirmTitle") }),
             el("p", {
               className: "callout__text",
@@ -1185,7 +1219,12 @@ export class SettingsView {
             ]),
           ])
         : false,
-      this.toast ? el("p", { className: "status-toast", text: this.toast }) : false,
+      this.toast
+        ? el("p", {
+            className: this.toast === this.shownToast ? "status-toast" : "status-toast panel-message-enter",
+            text: this.toast,
+          })
+        : false,
       el("div", { className: "gap-12" }),
       el("p", { className: "note", text: t(loc, "ui.settings.encryptionNote") }),
       el("div", { className: "gap-10" }),
