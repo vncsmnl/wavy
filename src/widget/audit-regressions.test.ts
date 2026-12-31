@@ -126,7 +126,9 @@ describe("a silent weekend", () => {
 
   it("does not promise tomorrow when the goal is met before it", () => {
     expect(draw({ hold: "goalMet" }).querySelector(".widget-status")!.textContent).toContain("Mon 08:00");
+    vi.useFakeTimers({ now: new Date(2027, 0, 3, 20, 0) });
     const sunday = draw({ hold: "goalMet", day: "2027-01-03" });
+    vi.useRealTimers();
     expect([...sunday.querySelectorAll(".widget-status")].at(-1)!.textContent).toContain("Tomorrow");
   });
 

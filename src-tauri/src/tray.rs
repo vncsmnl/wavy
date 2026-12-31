@@ -187,7 +187,7 @@ impl Tray {
 
         self.amount.set_text(amount_line(snapshot))?;
         self.status
-            .set_text(status_line(snapshot, &TimeZone::system()))?;
+            .set_text(status_line(snapshot, &TimeZone::system(), Timestamp::now()))?;
         self.open.set_text(say("menu.open"))?;
         self.log.set_text(ml("menu.log", snapshot.quick_ml))?;
 
@@ -547,7 +547,7 @@ fn can_pause(snapshot: &Snapshot) -> bool {
     snapshot.mode == Mode::Active || snapshot.next_break.is_some() || snapshot.open_break.is_some()
 }
 
-fn status_line(snapshot: &Snapshot, zone: &TimeZone) -> String {
+fn status_line(snapshot: &Snapshot, zone: &TimeZone, now: Timestamp) -> String {
     let locale = snapshot.locale;
     let next = snapshot.next_ms;
     let paused = snapshot
@@ -557,25 +557,33 @@ fn status_line(snapshot: &Snapshot, zone: &TimeZone) -> String {
         (_, Some(paused), _) => timed(
             snapshot,
             zone,
+            now,
             paused.until_ms,
             "menu.pausedUntil",
             "menu.paused",
         ),
         (Mode::Passive, ..) => text(locale, "menu.passive", &[]),
         (Mode::NoGoal, ..) => text(locale, "menu.noGoal", &[]),
-        (_, _, Some(Hold::GoalMet)) => timed(snapshot, zone, next, "menu.goalMet", "menu.goalMet"),
-        (_, _, Some(Hold::Asleep)) => timed(snapshot, zone, next, "menu.asleepNext", "menu.asleep"),
-        (_, _, Some(Hold::DayOff)) => timed(snapshot, zone, next, "menu.dayOffNext", "menu.dayOff"),
-        _ => timed(snapshot, zone, next, "menu.next", "menu.noNext"),
+        (_, _, Some(Hold::GoalMet)) => {
+            timed(snapshot, zone, now, next, "menu.goalMet", "menu.goalMet")
+        }
+        (_, _, Some(Hold::Asleep)) => {
+            timed(snapshot, zone, now, next, "menu.asleepNext", "menu.asleep")
+        }
+        (_, _, Some(Hold::DayOff)) => {
+            timed(snapshot, zone, now, next, "menu.dayOffNext", "menu.dayOff")
+        }
+        _ => timed(snapshot, zone, now, next, "menu.next", "menu.noNext"),
     }
 }
 
 /// The text with a 24-hour time, or the plain one when there is no time to show. The key ending in
-/// `.day` adds the weekday when the time could be taken for an earlier one: past tomorrow, or on a
-/// day off, when even tomorrow may be more than 24 hours away.
+/// `.day` adds the weekday when the time could be taken for an earlier one: 24 hours or more ahead,
+/// past tomorrow, or tomorrow on a day off.
 fn timed(
     snapshot: &Snapshot,
     zone: &TimeZone,
+    now: Timestamp,
     at: Option<Ms>,
     with: &str,
     without: &str,
@@ -584,6 +592,7 @@ fn timed(
     let Some(at) = at.and_then(|ms| Timestamp::from_millisecond(ms).ok()) else {
         return text(locale, without, &[]);
     };
+    let far = at.duration_since(now) >= jiff::SignedDuration::from_hours(24);
     let at = at.to_zoned_datetime(zone.clone());
     let time = at.strftime("%H:%M").to_string();
     let near = if snapshot.hold == Some(Hold::DayOff) {
@@ -591,7 +600,7 @@ fn timed(
     } else {
         snapshot.day.tomorrow()
     };
-    if near.is_ok_and(|near| at.date() > near) {
+    if far || near.is_ok_and(|near| at.date() > near) {
         let weekday = at.weekday().to_monday_one_offset();
         let day = text(locale, &format!("menu.weekday.{weekday}"), &[]);
         text(
@@ -614,6 +623,10 @@ mod tests {
     /// 2026-12-30 21:00 UTC.
     const AT: Ms = 1_798_664_400_000;
 
+    fn now() -> Timestamp {
+        Timestamp::from_millisecond(AT - 3_600_000).unwrap()
+    }
+
     fn sao_paulo() -> TimeZone {
         TimeZone::fixed(jiff::tz::offset(-3))
     }
@@ -628,13 +641,13 @@ mod tests {
         };
         assert_eq!(amount_line(&snapshot), "1.000 de 2.000 ml");
         assert_eq!(
-            status_line(&snapshot, &sao_paulo()),
+            status_line(&snapshot, &sao_paulo(), now()),
             "Próximo lembrete às 18:00"
         );
         snapshot.locale = Locale::En;
         assert_eq!(amount_line(&snapshot), "1,000 of 2,000 ml");
         assert_eq!(
-            status_line(&snapshot, &TimeZone::UTC),
+            status_line(&snapshot, &TimeZone::UTC, now()),
             "Next reminder at 21:00"
         );
     }
@@ -650,7 +663,7 @@ mod tests {
         };
         assert_eq!(amount_line(&snapshot), "500 ml");
         assert_eq!(
-            status_line(&snapshot, &sao_paulo()),
+            status_line(&snapshot, &sao_paulo(), now()),
             "Só diário, sem lembretes"
         );
     }
@@ -663,20 +676,27 @@ mod tests {
             next_ms: Some(AT + 3_600_000),
             ..test_snapshot()
         };
-        assert_eq!(status_line(&snapshot, &sao_paulo()), "Pausado até 18:00");
+        assert_eq!(
+            status_line(&snapshot, &sao_paulo(), now()),
+            "Pausado até 18:00"
+        );
         snapshot.paused = Some(Paused { until_ms: None });
-        assert_eq!(status_line(&snapshot, &sao_paulo()), "Pausado");
+        assert_eq!(status_line(&snapshot, &sao_paulo(), now()), "Pausado");
         // Breaks can be paused without a water goal.
         snapshot.mode = Mode::NoGoal;
-        assert_eq!(status_line(&snapshot, &sao_paulo()), "Pausado");
+        assert_eq!(status_line(&snapshot, &sao_paulo(), now()), "Pausado");
         snapshot.hold = None;
-        assert_ne!(status_line(&snapshot, &sao_paulo()), "Pausado");
+        assert_ne!(status_line(&snapshot, &sao_paulo(), now()), "Pausado");
     }
 
     #[test]
     fn a_time_past_tomorrow_names_its_day() {
         // Friday evening, and Monday 2027-01-04 at 08:00 in Sao Paulo.
         let monday = 1_799_060_400_000;
+        let evening = |day: i8| {
+            let civil = jiff::civil::date(2027, 1, day).at(20, 0, 0, 0);
+            sao_paulo().to_timestamp(civil).unwrap()
+        };
         let line = |hold, locale, day: i8, next| {
             let snapshot = Snapshot {
                 day: jiff::civil::date(2027, 1, day),
@@ -685,7 +705,7 @@ mod tests {
                 locale,
                 ..test_snapshot()
             };
-            status_line(&snapshot, &sao_paulo())
+            status_line(&snapshot, &sao_paulo(), evening(day))
         };
         for (hold, en, pt) in [
             (
@@ -725,9 +745,37 @@ mod tests {
             ..test_snapshot()
         };
         assert_eq!(
-            status_line(&snapshot, &sao_paulo()),
+            status_line(&snapshot, &sao_paulo(), evening(1)),
             "Paused until Monday at 07:00"
         );
+    }
+
+    #[test]
+    fn a_time_24_hours_ahead_names_its_day() {
+        // A silent Sunday at 01:00, paused until Monday 2027-01-04 at 07:00 in Sao Paulo.
+        let monday = 1_799_056_800_000;
+        let line = |locale, hours: i64, minutes: i64| {
+            let snapshot = Snapshot {
+                day: jiff::civil::date(2027, 1, 3),
+                paused: Some(Paused {
+                    until_ms: Some(monday),
+                }),
+                hold: Some(Hold::Paused),
+                locale,
+                ..test_snapshot()
+            };
+            let ahead = (hours * 60 + minutes) * 60_000;
+            let now = Timestamp::from_millisecond(monday - ahead).unwrap();
+            status_line(&snapshot, &sao_paulo(), now)
+        };
+        assert_eq!(line(Locale::En, 30, 0), "Paused until Monday at 07:00");
+        assert_eq!(
+            line(Locale::PtBr, 30, 0),
+            "Pausado até segunda-feira às 07:00"
+        );
+        assert_eq!(line(Locale::En, 24, 0), "Paused until Monday at 07:00");
+        assert_eq!(line(Locale::En, 23, 59), "Paused until 07:00");
+        assert_eq!(line(Locale::PtBr, 23, 59), "Pausado até 07:00");
     }
 
     #[test]

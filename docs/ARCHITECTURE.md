@@ -26,7 +26,7 @@ One Rust process, no server, no permanent window.
 | `src-tauri` | Commands, tray, windows, notifications, autostart, system language | Contain rules or SQL |
 | `src/` (TypeScript) | Render snapshots and send intents | Compute goals, totals or schedules |
 
-Dependencies point one way: `src-tauri` → `engine` → `core`. `Clock`, `Presence` and `Notifier` let the tests replace the system clock, sample input activity and capture notifications. An engine operation is: lock, load, call `core`, commit, unlock, publish. The scheduler samples input activity before it takes the lock. The lock is never held while a dialog or notification is shown.
+Dependencies point one way: `src-tauri` → `engine` → `core`. `Clock`, `Presence` and `Notifier` let the tests replace the system clock, sample input activity and capture notifications. An engine operation is: lock, load, call `core`, commit, unlock, publish. The scheduler samples input activity before it takes the lock. The exception is a command that finds a water reminder past its deadline before the next tick does: it samples once with the lock held, for at most three seconds on Linux. The lock is never held while a dialog or notification is shown.
 
 ```text
 locales/<en|pt-BR>/                      messages (reminders, widget), system (menu, notification), ui

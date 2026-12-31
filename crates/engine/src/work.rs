@@ -269,11 +269,23 @@ impl<'a> Work<'a> {
         } else {
             None
         };
+        let half = interval / 2 * MINUTE_MS;
+        // One held while the person was away or typing went out late. The next point may be minutes
+        // away, so it also keeps half an interval from the moment that one was shown.
+        let shown_late = storage::slots_and_attempts(
+            self.conn,
+            self.now_ms - half,
+            self.now_ms + interval * MINUTE_MS,
+        )?
+        .into_iter()
+        .filter(|(slot, at)| at - slot.as_millisecond() > LATE_SECS * 1_000)
+        .map(|(_, at)| at.min(self.now_ms) + half)
+        .max();
         let not_before = [
             earliest_ms,
+            shown_late,
             flags.paused_until_ms,
-            storage::last_live_entry(self.conn, self.now_ms)?
-                .map(|at| at + interval / 2 * MINUTE_MS),
+            storage::last_live_entry(self.conn, self.now_ms)?.map(|at| at + half),
             // The planned slot, not the attempt: a reminder shown 1 s late must not skip a point.
             // One a little ahead was left by a clock moved back, and counts as just made.
             storage::last_normal_slot(self.conn, self.now_ms + interval * MINUTE_MS)?
@@ -393,6 +405,15 @@ impl<'a> Work<'a> {
             self.plan()?;
             return Ok(None);
         }
+        // Before holding: a point that fails a gate now must not come back when the gate opens.
+        let Some((goal_id, goal_ml)) = self.reminder_goal()? else {
+            self.plan()?;
+            return Ok(None);
+        };
+        if !self.may_send()? {
+            self.plan()?;
+            return Ok(None);
+        }
         let typing = self
             .breaks
             .idle
@@ -411,16 +432,15 @@ impl<'a> Work<'a> {
             self.breaks.water_wait = Some(WaterWait::InputUntil(end));
             return Ok(None);
         }
-        let mut reminder = None;
-        if let Some((goal_id, goal_ml)) = self.reminder_goal()? {
-            let near = waiting
-                && schedule::next_point(&self.now, &preferences, goal_ml, None).is_some_and(
-                    |next| next.as_millisecond() - self.now_ms < schedule::COOLDOWN_MIN * MINUTE_MS,
-                );
-            if !near && self.may_send()? {
-                reminder = self.reserve_due(due, goal_id)?;
-            }
-        }
+        let near = waiting
+            && schedule::next_point(&self.now, &preferences, goal_ml, None).is_some_and(|next| {
+                next.as_millisecond() - self.now_ms < schedule::COOLDOWN_MIN * MINUTE_MS
+            });
+        let reminder = if near {
+            None
+        } else {
+            self.reserve_due(due, goal_id)?
+        };
         self.plan()?;
         Ok(reminder)
     }
@@ -599,8 +619,14 @@ impl<'a> Work<'a> {
             next_ms: if preferences.water_alert == Alert::Off {
                 None
             } else {
-                self.water_due_time()?
-                    .filter(|&at| at >= self.now_ms && self.breaks.water_wait.is_none())
+                match self.breaks.water_wait {
+                    // Nobody knows when the person comes back.
+                    Some(WaterWait::Away) => None,
+                    // The latest it can arrive. It is still planned, and can still be snoozed.
+                    Some(WaterWait::InputUntil(end)) => Some(end),
+                    None => self.water_due_time()?,
+                }
+                .filter(|&at| at >= self.now_ms)
             },
             paused: paused.then_some(Paused {
                 until_ms: flags.paused_until_ms,

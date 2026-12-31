@@ -709,6 +709,17 @@ pub fn last_normal_slot(conn: &Connection, until: Ms) -> Result<Option<Timestamp
     )
 }
 
+/// Planned slot and real time of each reminder, tests excluded.
+pub fn slots_and_attempts(conn: &Connection, after: Ms, until: Ms) -> Result<Vec<(Timestamp, Ms)>> {
+    all(
+        conn,
+        "SELECT slot, attempted_ms FROM notice
+         WHERE kind <> 'test' AND attempted_ms > ?1 AND attempted_ms <= ?2",
+        [after, until],
+        |row| Ok((parse(row, "slot")?, row.get("attempted_ms")?)),
+    )
+}
+
 pub fn last_test(conn: &Connection, until: Ms) -> Result<Option<Ms>> {
     conn.query_row(
         "SELECT MAX(attempted_ms) FROM notice WHERE kind = 'test' AND attempted_ms <= ?1",
