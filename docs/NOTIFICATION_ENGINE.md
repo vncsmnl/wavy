@@ -24,6 +24,9 @@ first point = wake + floor(I / 2), then every I, strictly before sleep
 - Consecutive normal reminders are at least `I` apart. After a goal or schedule change, compare against the previous reminder and the new `I`.
 - The interval never shrinks because the user is behind.
 - A sleep window crossing midnight is supported. Goals and totals still use the local calendar day.
+- Saturday and Sunday use the weekday hours, hours of their own, or no reminders. A window belongs to the day it starts on: Friday's still runs after midnight on a silent Saturday, and Sunday's own hours may end on Monday. `W`, `I` and the points come from that window's hours. If two windows overlap, the one that started last gives `I`.
+- A goal must be safe in the shorter of the two windows. A weekend with no reminders does not count.
+- On a day with reminders off, water and breaks are silent and the diary still works. The hold is `dayOff`, from the last bedtime before it until midnight at its end. The widget and the menu name the weekday of the next reminder when it is later than tomorrow, and always on a day off.
 - Grid points in a clock-change gap are skipped. Wake and sleep times in a gap move to the first existing minute. If the entire waking window falls in the gap, there is no wake time for that window. A repeated local time uses its first occurrence for wake, sleep and grid points.
 
 ## The loop

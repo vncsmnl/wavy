@@ -250,7 +250,10 @@ impl Engine {
                     ignored: work.schedule.ignored,
                 });
             }
-            let grid = |value: &Preferences| (value.wake_min, value.sleep_min, value.quick_ml);
+            let grid = |value: &Preferences| {
+                let hours = (value.wake_min, value.sleep_min, value.weekend);
+                (hours, value.quick_ml)
+            };
             if grid(&preferences) != grid(&old) {
                 work.cancel_open()?;
                 work.plan()?;
@@ -278,7 +281,7 @@ impl Engine {
                 streak: if passive {
                     0
                 } else {
-                    statistics::streak(&tracked)
+                    statistics::streak(&tracked, &work.preferences()?)
                 },
                 average_ml: statistics::average_ml(&tracked),
             })

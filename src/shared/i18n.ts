@@ -2,7 +2,7 @@ import enMessages from "../../locales/en/messages.json";
 import enUi from "../../locales/en/ui.json";
 import ptBrMessages from "../../locales/pt-BR/messages.json";
 import ptBrUi from "../../locales/pt-BR/ui.json";
-import type { Day, ErrorCode, Locale } from "./contract";
+import type { Day, ErrorCode, Locale, Snapshot } from "./contract";
 
 type Catalogue = Record<string, string>;
 
@@ -125,6 +125,47 @@ export function formatTime(locale: Locale, ms: number): string {
     minute: "2-digit",
     hourCycle: "h23",
   }).format(new Date(ms));
+}
+
+/**
+ * Whether a time needs its weekday: "08:00" is read as today or tomorrow. On a day off even tomorrow
+ * may be more than 24 hours away.
+ */
+function needsDay(ms: number, now: Pick<Snapshot, "day" | "hold">): boolean {
+  const noon = new Date(ms).setHours(12, 0, 0, 0);
+  const days = Math.round((noon - dayToLocalNoon(now.day).getTime()) / 86_400_000);
+  return days >= (now.hold === "dayOff" ? 1 : 2);
+}
+
+/** "08:00", or "Mon 08:00" when the day matters. */
+export function formatWhen(
+  locale: Locale,
+  ms: number,
+  now: Pick<Snapshot, "day" | "hold">,
+): string {
+  const time = formatTime(locale, ms);
+  if (!needsDay(ms, now)) return time;
+  const day = shortWeekday(locale, ms);
+  return `${day.charAt(0).toLocaleUpperCase(locale)}${day.slice(1)} ${time}`;
+}
+
+function shortWeekday(locale: Locale, ms: number): string {
+  // Portuguese ends it with a full stop.
+  return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(new Date(ms)).replace(/\.$/, "");
+}
+
+/** `key` with a time, or `key.day` when the day matters. */
+export function tWhen(
+  locale: Locale,
+  key: string,
+  ms: number,
+  now: Pick<Snapshot, "day" | "hold">,
+): string {
+  return t(locale, needsDay(ms, now) ? `${key}.day` : key, {
+    time: formatTime(locale, ms),
+    day: new Intl.DateTimeFormat(locale, { weekday: "long" }).format(new Date(ms)),
+    dayShort: shortWeekday(locale, ms),
+  });
 }
 
 export function formatMinutes(minutes: number): string {

@@ -4,7 +4,7 @@ export type Ms = number;
 export type Day = string;
 export type Kind = "water" | "other";
 export type Mode = "active" | "noGoal" | "passive";
-export type Hold = "goalMet" | "paused" | "asleep" | "tooFast";
+export type Hold = "goalMet" | "paused" | "asleep" | "dayOff" | "tooFast";
 export type Level = 1 | 2 | 3 | 4;
 export type Locale = "en" | "pt-BR";
 export type PauseFor = "1h" | "2h" | "tomorrow" | "forever" | "off";
@@ -93,10 +93,17 @@ export interface Profile {
   professionalMl: number | null;
 }
 
+/** Waking hours on Saturday and Sunday. */
+export type Weekend =
+  | { mode: "same" }
+  | { mode: "own"; wakeMin: number; sleepMin: number }
+  | { mode: "off" };
+
 export interface Preferences {
   /** Minutes after midnight. */
   wakeMin: number;
   sleepMin: number;
+  weekend: Weekend;
   quickMl: number;
   snoozeMin: number;
   initialLevel: Level;

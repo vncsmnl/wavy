@@ -6,6 +6,7 @@ import type {
   FullSettings,
   GoalInput,
   PermissionState,
+  Preferences,
   Profile,
   Snapshot,
 } from "../shared/contract";
@@ -363,6 +364,58 @@ describe("Onboarding & Settings DOM payloads (Finding 13)", () => {
         breaks: { ...settings.preferences.breaks, eyes: { alert: "quiet", everyMin: 90 } },
       },
     });
+  });
+
+  it("offers own hours or silence at the weekend, and keeps the other preferences", async () => {
+    let stored = makeSettings();
+    const saved: Preferences[] = [];
+    let refuse = false;
+    mockCall.mockImplementation(async (name: keyof Commands, args: unknown) => {
+      if (name === "get_settings") return stored;
+      if (name === "save_preferences") {
+        if (refuse) throw "unsafeGoal";
+        const { preferences } = args as Commands["save_preferences"][0];
+        saved.push(preferences);
+        stored = { ...stored, preferences };
+        return makeSnapshot();
+      }
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    const before = stored.preferences;
+    const row = () => app.querySelector<HTMLSelectElement>("#set-weekend")!;
+    const choose = async (mode: string): Promise<void> => {
+      row().value = mode;
+      row().dispatchEvent(new Event("change"));
+      await flush();
+    };
+    expect(row().value).toBe("same");
+    expect(row().selectedOptions[0]!.textContent).toBe("Same as weekdays");
+    expect(app.querySelector("#set-weekend-wake")).toBeNull();
+
+    await choose("own");
+    expect(saved.at(-1)).toEqual({ ...before, weekend: { mode: "own", wakeMin: 420, sleepMin: 1380 } });
+    const wake = app.querySelector<HTMLInputElement>("#set-weekend-wake")!;
+    expect(wake.value).toBe("07:00");
+    expect(app.querySelector('label[for="set-weekend-wake"]')!.textContent).toBe("Wake up at the weekend");
+    wake.value = "10:00";
+    wake.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flush();
+    expect(saved.at(-1)).toEqual({ ...before, weekend: { mode: "own", wakeMin: 600, sleepMin: 1380 } });
+    expect(app.querySelector<HTMLInputElement>("#set-weekend-wake")!.value).toBe("10:00");
+
+    await choose("off");
+    expect(saved.at(-1)).toEqual({ ...before, weekend: { mode: "off" } });
+    expect(app.querySelector("#set-weekend-wake")).toBeNull();
+
+    // A refused choice shows why and goes back to what is stored.
+    refuse = true;
+    await choose("same");
+    expect(row().value).toBe("off");
+    expect(app.querySelector(".panel-error-box")?.textContent).toContain("waking hours");
   });
 
   it("reports a refused break test without changing preferences", async () => {

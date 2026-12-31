@@ -118,7 +118,7 @@ impl<'a> Work<'a> {
         Ok(self.today_stats()?.met)
     }
 
-    fn zoned(&self, at: Ms) -> Result<ZonedDateTime> {
+    pub(crate) fn zoned(&self, at: Ms) -> Result<ZonedDateTime> {
         let instant = Timestamp::from_millisecond(at).map_err(|_| ErrorCode::Internal)?;
         Ok(instant.to_zoned_datetime(self.now.time_zone().clone()))
     }
@@ -263,7 +263,7 @@ impl<'a> Work<'a> {
             return Ok(());
         };
         let preferences = self.preferences()?;
-        let interval = i64::from(schedule::interval_min(&preferences, goal_ml));
+        let interval = i64::from(schedule::interval_at(&self.now, &preferences, goal_ml));
         let tomorrow = if self.goal_met()? {
             Some(self.start_of_tomorrow()?)
         } else {
@@ -531,7 +531,11 @@ impl<'a> Work<'a> {
         } else if flags.paused_forever || flags.paused_until_ms.is_some() {
             Some(Hold::Paused)
         } else if !schedule::is_awake(&self.now, &preferences) {
-            Some(Hold::Asleep)
+            Some(if schedule::is_day_off(&self.now, &preferences) {
+                Hold::DayOff
+            } else {
+                Hold::Asleep
+            })
         } else if storage::volume_between(self.conn, self.now_ms - HOUR_MS, self.now_ms)?
             >= MAX_ML_PER_HOUR
         {
