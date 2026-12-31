@@ -82,14 +82,13 @@ pub fn run() {
         .manage(Windows::default())
         .manage(Opened::default())
         .setup(|app| {
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             start(app.handle())?;
             Ok(())
         })
         .build(tauri::generate_context!());
     // No event loop means no window to explain it in, for example without a display on Linux.
-    let app = match app {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = match app {
         Ok(app) => app,
         // The error may name folders, and the output may end up in a system log.
         Err(_) => {
@@ -97,6 +96,10 @@ pub fn run() {
             std::process::exit(1);
         }
     };
+    // Only the menu bar, never the Dock. `Info.plist` says so for the launch, but the event loop sets
+    // its own policy as it starts, so `setup` would be too late to choose it.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     app.run(|app, event| match event {
         // Without a code, the request comes from the last window closing, not from Quit.
         RunEvent::ExitRequested {
