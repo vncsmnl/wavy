@@ -330,7 +330,7 @@
   "ui.settings.seniorNote": "At 65 or over, consider confirming this reference with a health professional.",
 
   "ui.settings.dataTitle": "Your data",
-  "ui.settings.dataLead": "Everything stays on this computer. Wavy doesn't collect or send anything.",
+  "ui.settings.dataLead": "Your data stays on this computer. Wavy doesn't collect or send it.",
   "ui.settings.backupNow": "Back up now",
   "ui.settings.backupDone": "Backup saved.",
   "ui.settings.exportJson": "Export JSON",
@@ -385,7 +385,7 @@
   "ui.breaks.try": "Try it",
   "ui.breaks.tryLabel": "Try it: {name}",
   "ui.breaks.permission": "System notifications are unavailable. Wavy still shows reminders in the widget and app icon.",
-  "ui.breaks.rules": "Breaks wait up to 5 minutes for you to stop typing. Stepping away already counts as a break. With water reminders included, you get at most two notifications an hour.",
+  "ui.breaks.rules": "Reminders wait up to 5 minutes for you to stop typing. Stepping away already counts as a break. With water reminders included, you get at most two notifications an hour.",
   "ui.breaks.comfort": "These comfort reminders aren’t medical advice. Adjust or turn off anything that doesn’t suit you.",
   "ui.breaks.onboarding": "Want a nudge for anything else?",
   "ui.breaks.onboarding.eyes": "Rest my eyes",

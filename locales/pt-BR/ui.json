@@ -330,7 +330,7 @@
   "ui.settings.seniorNote": "A partir de 65 anos, vale confirmar esta referência com um profissional de saúde.",
 
   "ui.settings.dataTitle": "Seus dados",
-  "ui.settings.dataLead": "Tudo fica neste computador. O Wavy não coleta nem envia nada.",
+  "ui.settings.dataLead": "Seus dados ficam neste computador. O Wavy não coleta nem envia nenhum deles.",
   "ui.settings.backupNow": "Fazer backup agora",
   "ui.settings.backupDone": "Backup salvo.",
   "ui.settings.exportJson": "Exportar JSON",
@@ -385,7 +385,7 @@
   "ui.breaks.try": "Testar",
   "ui.breaks.tryLabel": "Testar: {name}",
   "ui.breaks.permission": "As notificações do sistema não estão disponíveis. O Wavy ainda mostra os lembretes no ícone e no widget.",
-  "ui.breaks.rules": "As pausas esperam você parar de digitar, por até 5 minutos. Sair da frente do computador já conta como pausa. Com os avisos de água, são no máximo duas notificações por hora.",
+  "ui.breaks.rules": "Os lembretes esperam você parar de digitar, por até 5 minutos. Sair da frente do computador já conta como pausa. Com os avisos de água, são no máximo duas notificações por hora.",
   "ui.breaks.comfort": "Lembretes de conforto não substituem orientação médica. Ajuste ou desligue o que não funcionar para você.",
   "ui.breaks.onboarding": "Quer um lembrete para mais alguma coisa?",
   "ui.breaks.onboarding.eyes": "Descansar os olhos",

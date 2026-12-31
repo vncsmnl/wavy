@@ -115,7 +115,7 @@ Target is WCAG 2.2 AA: full keyboard use, visible focus, live region after loggi
 
 ## Privacy statement
 
-> Everything stays on this computer. Wavy doesn't collect or send anything.
+> Your data stays on this computer. Wavy doesn't collect or send it.
 > On Windows, the interface uses Microsoft Edge WebView2, a system component with Microsoft's own privacy policy.
 >
 > Once a day, Wavy asks GitHub for the latest version. It sends no personal data. GitHub sees your IP address, as on any website.
