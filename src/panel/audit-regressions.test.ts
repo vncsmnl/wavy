@@ -203,7 +203,7 @@ describe("Adding an entry in History", () => {
     const view = new HistoryView(document.getElementById("app")!, store);
     store.subscribe(() => view.onSnapshot());
     await view.mount();
-    return { clock, push, snap };
+    return { clock, push, snap, entries };
   }
 
   it.each(["week", "cal"])("adds one glass to an empty %s day and refreshes totals", async (range) => {
@@ -296,6 +296,52 @@ describe("Adding an entry in History", () => {
     button("Save").click();
     expect(adds()).toHaveLength(0);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("Check the entered values");
+  });
+
+  it.each([
+    [5 * 60_000, true],
+    [5 * 60_000 + 1, false],
+    [4 * 3_600_000, false],
+  ])("logs an untouched time as now only while it is fresh (%i ms)", async (age, isNow) => {
+    const opened = new Date(2026, 11, 30, 10, 0, 20).getTime();
+    const { clock } = await open(new Date(opened));
+    button("Add entry").click();
+    clock.mockReturnValue(opened + age);
+    button("Save").click();
+    await flush();
+    expect(adds()[0]![1].entry.occurredMs).toBe(isNow ? null : opened);
+  });
+
+  it.each(["add", "edit"])("shows a drink logged elsewhere after cancelling %s", async (form) => {
+    const { entries, push, snap } = await open();
+    const glass = (id: string, ml: number) => ({
+      id, day: "2026-12-30", occurredMs: Date.now(), zone: "UTC", kind: "water" as const, ml, label: null,
+    });
+    entries.push(glass("old", 200));
+    push({ ...snap });
+    await flush();
+    if (form === "add") button("Add entry").click();
+    else key("entry-old").click();
+    entries.push(glass("tray", 330));
+    push({ ...snap });
+    await flush();
+    button("Cancel").click();
+    expect(key("entry-old")).not.toBeNull();
+    const heading = () => document.querySelector("h1");
+    expect(document.activeElement).toBe(heading());
+    await flush();
+    expect(key("entry-tray")).not.toBeNull();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("does not redraw a form opened while Cancel reloads", async () => {
+    await open();
+    button("Add entry").click();
+    button("Cancel").click();
+    button("Add entry").click();
+    const form = document.querySelector("main");
+    await flush();
+    expect(document.querySelector("main")).toBe(form);
   });
 });
 
@@ -1815,5 +1861,219 @@ describe("Panel motion", () => {
     expect(toast()?.classList.contains("panel-message-enter")).toBe(false);
     push({ ...snap });
     expect(toast()?.classList.contains("panel-message-enter")).toBe(false);
+  });
+});
+
+describe("Settings edits and restore", () => {
+  const app = () => document.getElementById("app")!;
+  const key = (name: string) => app().querySelector<HTMLButtonElement>(`[data-focus-key="${name}"]`)!;
+  const button = (text: string) =>
+    [...app().querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+  const saves = () => mockCall.mock.calls.filter(([name]) => name === "save_preferences")
+    .map(([, args]) => args.preferences);
+
+  async function open(commands: Partial<Record<CommandName, (args: any, settings: FullSettings) => unknown>>) {
+    const settings = makeSettings();
+    settings.preferences.checkUpdates = true;
+    mockCall.mockImplementation(async (name: CommandName, args) => {
+      if (commands[name]) return commands[name](args, settings);
+      if (name === "get_settings") return structuredClone(settings);
+      if (name === "save_preferences") settings.preferences = args.preferences;
+      return makeSnapshot();
+    });
+    const { store, push } = makeStore(makeSnapshot());
+    await store.start();
+    const view = new SettingsView(app(), store);
+    store.subscribe(() => view.onSnapshot());
+    await view.mount();
+    return { view, settings, push };
+  }
+
+  it("saves an edit while a check for updates runs", async () => {
+    const check = deferred<null>();
+    const { view } = await open({ check_updates: () => check.promise });
+    key("check-now").click();
+    key("check-now").click();
+    expect(key("check-now").getAttribute("aria-disabled")).toBe("true");
+    key("settings-updates").click();
+    view.dispose();
+    await flush();
+    expect(saves()).toEqual([expect.objectContaining({ checkUpdates: false })]);
+    expect(mockCall.mock.calls.filter(([name]) => name === "check_updates")).toHaveLength(1);
+  });
+
+  it.each([false, true])("sends queued edits after the view is gone (first save fails: %s)", async (fails) => {
+    const gate = deferred<void>();
+    let first = true;
+    const { view, settings } = await open({
+      save_preferences: async ({ preferences }) => {
+        if (first) {
+          first = false;
+          await gate.promise;
+          if (fails) throw "storage";
+        }
+        settings.preferences = preferences;
+        return makeSnapshot();
+      },
+    });
+    key("settings-sound").click();
+    key("settings-updates").click();
+    view.dispose();
+    app().textContent = "History";
+    gate.resolve();
+    await flush();
+    expect(saves()).toHaveLength(2);
+    expect(settings.preferences).toMatchObject({ sound: fails, checkUpdates: false });
+    expect(app().textContent).toBe("History");
+  });
+
+  it("keeps a finished save under a queued edit when the read after it fails", async () => {
+    const gate = deferred<void>();
+    let failRead = false;
+    await open({
+      get_settings: (_args, settings) => {
+        if (failRead) {
+          failRead = false;
+          throw "storage";
+        }
+        return structuredClone(settings);
+      },
+      save_preferences: async ({ preferences }, settings) => {
+        if (!saves()[1]) {
+          await gate.promise;
+          failRead = true;
+        }
+        settings.preferences = preferences;
+        return makeSnapshot();
+      },
+    });
+    key("settings-sound").click();
+    key("settings-updates").click();
+    gate.resolve();
+    await flush();
+    expect(saves()[1]).toMatchObject({ sound: false, checkUpdates: false });
+  });
+
+  it("bases an edit queued behind another task on what is stored by then", async () => {
+    const gate = deferred<string>();
+    const { view, settings } = await open({ request_notifications: () => gate.promise });
+    settings.notifications = "unknown";
+    await view.mount();
+    key("notif-allow").click();
+    key("settings-updates").click();
+    view.dispose();
+    settings.preferences = { ...settings.preferences, snoozeMin: 30 };
+    gate.resolve("granted");
+    await flush();
+    expect(settings.preferences).toMatchObject({ snoozeMin: 30, checkUpdates: false });
+  });
+
+  it("retires a restore that succeeded even when the settings cannot be read", async () => {
+    let broken = false;
+    const { settings, push } = await open({
+      preview_import: () => ({ token: "test", schemaVersion: 4, entries: 2 }),
+      apply_import: () => {
+        settings.preferences = { ...settings.preferences, snoozeMin: 30 };
+        broken = true;
+        return makeSnapshot();
+      },
+      get_settings: (_args, settings) => {
+        if (broken) throw "storage";
+        return structuredClone(settings);
+      },
+    });
+    key("nav-data").click();
+    button("Restore from JSON")!.click();
+    await flush();
+    button("Replace data")!.click();
+    button("Replace data")!.click();
+    await flush();
+    push(makeSnapshot());
+    expect(mockCall.mock.calls.filter(([name]) => name === "apply_import")).toHaveLength(1);
+    expect(button("Replace data")).toBeUndefined();
+    expect(app().querySelector(".back-btn")).toBeNull();
+    broken = false;
+    button("Try again")!.click();
+    await flush();
+    expect(button("Replace data")).toBeUndefined();
+    app().querySelector<HTMLButtonElement>(".back-btn")!.click();
+    key("settings-sound").click();
+    await flush();
+    expect(saves()).toEqual([expect.objectContaining({ snoozeMin: 30, sound: false })]);
+  });
+
+  it("shows no error while the restored settings load", async () => {
+    const load = deferred<FullSettings>();
+    let restored = false;
+    const { settings, push } = await open({
+      preview_import: () => ({ token: "test", schemaVersion: 4, entries: 2 }),
+      apply_import: () => {
+        restored = true;
+        return makeSnapshot();
+      },
+      get_settings: (_args, settings) => restored ? load.promise : structuredClone(settings),
+    });
+    key("nav-data").click();
+    button("Restore from JSON")!.click();
+    await flush();
+    button("Replace data")!.click();
+    await flush();
+    push(makeSnapshot());
+    expect(button("Try again")).toBeUndefined();
+    expect(button("Replace data")).toBeUndefined();
+    load.resolve(settings);
+    await flush();
+    expect(app().textContent).toContain("Data restored");
+  });
+});
+
+describe("Setup estimate", () => {
+  it("offers no old goal after a new estimate fails, and can try again", async () => {
+    const settings = makeSettings();
+    let broken = false;
+    mockCall.mockImplementation(async (name: CommandName) => {
+      if (name === "get_settings") return settings;
+      if (broken) throw "storage";
+      return settings.evaluation;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new OnboardingView(app, store).mount();
+    const key = (name: string) => app.querySelector<HTMLButtonElement>(`[data-focus-key="${name}"]`)!;
+    const goal = () => app.querySelector(".goal-display__num")!.textContent;
+    key("health-none").click();
+    key("onb-continue").click();
+    await flush();
+    expect(goal()).toBe("2,000");
+
+    broken = true;
+    key("onb-drinks-row").click();
+    const drinks = app.querySelector<HTMLInputElement>("#onb-edit-drinks")!;
+    drinks.value = "300";
+    drinks.dispatchEvent(new Event("input"));
+    drinks.dispatchEvent(new Event("change"));
+    const expectNone = () => {
+      expect(goal()).toBe("—");
+      expect(key("onb-use-estimate").disabled).toBe(true);
+      expect(key("onb-use-estimate").textContent).toBe("Use goal");
+    };
+    expectNone();
+    await flush();
+    expectNone();
+    expect(app.querySelector('[role="alert"]')).not.toBeNull();
+
+    key("onb-retry-estimate").focus();
+    key("onb-retry-estimate").click();
+    await flush();
+    expectNone();
+    expect(document.activeElement).toBe(key("onb-retry-estimate"));
+    broken = false;
+    key("onb-retry-estimate").click();
+    await flush();
+    expect(goal()).toBe("2,000");
+    expect(key("onb-retry-estimate")).toBeNull();
+    expect(document.activeElement).toBe(key("onb-use-estimate"));
+    expect(key("onb-use-estimate").disabled).toBe(false);
   });
 });

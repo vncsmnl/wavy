@@ -1,6 +1,23 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { pauseDeadline, pauseEditor } from "./pause";
+
+const machineZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+// Removing TZ may keep the last zone, so name the one the machine had.
+afterEach(() => void vi.stubEnv("TZ", machineZone));
+
+it("offers a time tomorrow that the spring clock change skips today", () => {
+  vi.stubEnv("TZ", "America/New_York");
+  // The test means nothing in a zone without the change.
+  expect(new Date(2027, 2, 14, 2, 30).getHours()).toBe(3);
+  const tomorrow = { tomorrow: true, untilMs: Date.UTC(2027, 2, 15, 6, 30) };
+  expect(pauseDeadline("02:30", new Date(2027, 2, 14, 12))).toEqual(tomorrow);
+  expect(pauseDeadline("02:30", new Date(2027, 2, 14, 3, 10))).toEqual(tomorrow);
+  // Skipped today, and more than 24 hours away tomorrow.
+  expect(pauseDeadline("02:30", new Date(2027, 2, 14, 1))).toBeNull();
+  // Skipped tomorrow.
+  expect(pauseDeadline("02:30", new Date(2027, 2, 13, 12))).toBeNull();
+});
 
 it("uses local clock time and rolls a passed time into the next year", () => {
   const now = new Date(2026, 11, 31, 13, 30);
