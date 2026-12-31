@@ -368,3 +368,29 @@ fn test_snapshot() -> Snapshot {
         theme: wavy_core::Theme::System,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// A command missing from either list compiles, and then every call to it is refused.
+    #[test]
+    fn every_command_is_declared_and_allowed() {
+        let source = include_str!("lib.rs");
+        let (_, list) = source.split_once("generate_handler![").unwrap();
+        let (list, _) = list.split_once(']').unwrap();
+        let build = include_str!("../build.rs");
+        let allowed = concat!(
+            include_str!("../capabilities/panel.json"),
+            include_str!("../capabilities/widget.json")
+        );
+        let names: Vec<_> = list
+            .split(',')
+            .filter_map(|item| item.trim().strip_prefix("commands::"))
+            .collect();
+        assert!(names.len() > 20);
+        for name in names {
+            assert!(build.contains(&format!("\"{name}\"")), "{name} in build.rs");
+            let permission = format!("\"allow-{}\"", name.replace('_', "-"));
+            assert!(allowed.contains(&permission), "{name} in capabilities");
+        }
+    }
+}

@@ -23,6 +23,8 @@ const COMMANDS: &[&str] = &[
     "apply_import",
     "discard_import",
     "erase_all",
+    "check_updates",
+    "open_update",
     "open_panel",
     "resize_widget",
     "start_dragging",

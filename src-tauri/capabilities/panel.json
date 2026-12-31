@@ -26,6 +26,8 @@
     "allow-apply-import",
     "allow-discard-import",
     "allow-erase-all",
+    "allow-check-updates",
+    "allow-open-update",
     "allow-open-panel",
     "allow-close-window",
     "allow-quit"
