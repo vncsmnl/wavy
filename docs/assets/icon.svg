@@ -1,7 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <title>Wavy</title>
-  <rect x="80" y="80" width="864" height="864" rx="200" fill="#2374d6"/>
-  <g fill="#fff" transform="translate(512 508) scale(2.7) translate(-128 -141)">
+  <linearGradient id="water" gradientUnits="userSpaceOnUse" x1="28" y1="0" x2="228" y2="0">
+    <stop offset="0" stop-color="#14a4f2"/>
+    <stop offset="0.125" stop-color="#1caaf4"/>
+    <stop offset="0.25" stop-color="#2fb9f8"/>
+    <stop offset="0.375" stop-color="#42c8fb"/>
+    <stop offset="0.5" stop-color="#4acefd"/>
+    <stop offset="0.625" stop-color="#42c8fb"/>
+    <stop offset="0.75" stop-color="#2fb9f8"/>
+    <stop offset="0.875" stop-color="#1caaf4"/>
+    <stop offset="1" stop-color="#14a4f2"/>
+  </linearGradient>
+  <g fill="url(#water)" transform="translate(512 512) scale(4.8) translate(-128 -141)">
     <path d="M28 132C28 102 50 83 78 83C122 83 124 142 168 142C184 142 196 133 205 118C212 106 226 110 227.7 124A100 100 0 1 1 28 132Z"/>
     <circle cx="172" cy="78" r="28"/>
   </g>
