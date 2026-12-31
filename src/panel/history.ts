@@ -45,6 +45,7 @@ import {
   msg,
   parseTimeInput,
   plural,
+  readTyped,
   t,
   toErrorCode,
 } from "../shared/i18n";
@@ -52,6 +53,15 @@ import type { SnapshotStore } from "../shared/store";
 import { renderSegmentSelection } from "./segment-arrival";
 
 type HistoryTab = "week" | "month" | "notices";
+
+// The engine accepts a rolling window, including part of the oldest local day.
+const MAX_AGE_MS = 366 * 24 * 60 * 60 * 1000;
+
+function newEntryId(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `h-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
 
 export class HistoryView {
   private readonly container: HTMLElement;
@@ -71,7 +81,7 @@ export class HistoryView {
   private weekError: ErrorCode | null = null;
   private monthError: ErrorCode | null = null;
   private actionError: ErrorCode | null = null;
-  private editingEntry: Entry | null = null;
+  private editingEntry: Entry | { id: string; day: Day; occurredMs: null; nowMs: number | null } | null = null;
   private editKind: Kind = "water";
   private editMlDraft = "";
   private editLabelDraft = "";
@@ -167,6 +177,11 @@ export class HistoryView {
     if (snap && snap.day !== this.lastToday) {
       // Advance default selection and current month across midnight; preserve explicit older choices.
       this.lastToday = snap.day;
+      if (this.editingEntry?.occurredMs === null) {
+        // Keep the chosen date if midnight passes while adding an entry.
+        this.followingTodayDay = false;
+        this.followingTodayMonth = false;
+      }
       if (this.followingTodayDay) this.selectedDay = snap.day;
       if (this.followingTodayMonth) {
         const parts = parseDay(snap.day);
@@ -215,15 +230,20 @@ export class HistoryView {
     }
   }
 
-  private startEdit(entry: Entry): void {
-    this.editingEntry = entry;
-    this.editKind = entry.kind;
-    this.editMlDraft = String(entry.ml);
-    this.editLabelDraft = entry.label ?? "";
-    const timeStr = extractLocalTimeInput(entry.occurredMs);
+  private startEdit(entry?: Entry): void {
+    const snap = this.store.snapshot;
+    if (!snap || this.pending) return;
+    const now = Date.now();
+    const nowMs = this.selectedDay === localDayOf(now) ? now : null;
+    this.editingEntry = entry ?? { id: newEntryId(), day: this.selectedDay, occurredMs: null, nowMs };
+    this.editKind = entry?.kind ?? "water";
+    this.editMlDraft = String(entry?.ml ?? snap.quickMl);
+    this.editLabelDraft = entry?.label ?? "";
+    const initialMs = entry?.occurredMs ?? nowMs;
+    const timeStr = initialMs === null ? "12:00" : extractLocalTimeInput(initialMs);
     this.editOriginalTimeDraft = timeStr;
     this.editTimeDraft = timeStr;
-    this.editTimeOpen = false;
+    this.editTimeOpen = !entry;
     this.actionError = null;
     this.validationMessage = null;
     this.render();
@@ -254,11 +274,22 @@ export class HistoryView {
       return;
     }
 
-    // Preserve exact original timestamp when the time field was not edited.
-    let occurredMs = entry.occurredMs;
-    if (this.editTimeDraft !== this.editOriginalTimeDraft) {
-      const combined = combineDayAndTime(localDayOf(entry.occurredMs), this.editTimeDraft);
-      if (combined === null) {
+    // A programmatic click can skip blur.
+    const field = this.container.querySelector<HTMLInputElement>("#edit-entry-time");
+    if (field) this.editTimeDraft = readTyped(field.value) ?? this.editTimeDraft;
+    // Keep the actual instant for an unchanged time, including the second occurrence of a repeated hour.
+    let occurredMs = entry.occurredMs === null ? entry.nowMs : entry.occurredMs;
+    if (occurredMs === null || this.editTimeDraft !== this.editOriginalTimeDraft) {
+      const day = entry.occurredMs === null ? entry.day : localDayOf(entry.occurredMs);
+      const combined = combineDayAndTime(day, this.editTimeDraft);
+      const now = Date.now();
+      // Date moves a skipped local time forward during a daylight saving change.
+      if (
+        combined === null ||
+        localDayOf(combined) !== day ||
+        extractLocalTimeInput(combined) !== this.editTimeDraft ||
+        (entry.occurredMs === null && (combined > now || combined < now - MAX_AGE_MS))
+      ) {
         this.validationMessage = t(this.locale, "ui.error.invalidInput");
         this.syncError();
         return;
@@ -266,24 +297,28 @@ export class HistoryView {
       occurredMs = combined;
     }
 
+    this.validationMessage = null;
     void this.mutateEntry(async () => {
       const startGen = this.store.generation;
       const label =
         this.editKind === "other" && this.editLabelDraft.trim() ? this.editLabelDraft.trim() : null;
-      const snap = await call("edit_entry", {
-        edit: { id: entry.id, kind: this.editKind, ml, label, occurredMs },
-      });
+      const values = { id: entry.id, kind: this.editKind, ml, label, occurredMs };
+      const snap = entry.occurredMs === null
+        // Without a time it is logged now, which also answers an open reminder.
+        ? await call("add_entry", { entry: occurredMs === entry.nowMs && entry.day === localDayOf(Date.now())
+          ? { ...values, occurredMs: null } : values })
+        : await call("edit_entry", { edit: values });
       if (!this.isAlive()) return;
       this.store.applyMutationResult(snap, startGen);
       this.editingEntry = null;
-      announce(t(this.locale, "ui.history.saved"));
+      announce(t(this.locale, entry.occurredMs === null ? "ui.history.added" : "ui.history.saved"));
       await this.loadData();
     });
   }
 
   private deleteEditing(): void {
     const entry = this.editingEntry;
-    if (!entry || this.pending) return;
+    if (!entry || entry.occurredMs === null || this.pending) return;
     void this.mutateEntry(async () => {
       const startGen = this.store.generation;
       const snap = await call("delete_entry", { id: entry.id });
@@ -298,10 +333,7 @@ export class HistoryView {
   private logQuickFromEmpty(): void {
     const snap = this.store.snapshot;
     if (!snap || this.pending) return;
-    const id =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `h-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    const id = newEntryId();
     void this.mutateEntry(async () => {
       const startGen = this.store.generation;
       const next = await call("add_entry", {
@@ -360,6 +392,7 @@ export class HistoryView {
       !this.userSwitchedTab &&
       this.tab === "week" &&
       this.weekHistory !== null &&
+      this.weekHistory.averageMl === null &&
       this.weekHistory.entries.length === 0 &&
       this.weekHistory.notices.length === 0;
 
@@ -376,6 +409,17 @@ export class HistoryView {
             text: t(loc, "ui.history.emptyAction", { ml: formatNumber(loc, snap.quickMl) }),
             attrs: { type: "button", disabled: this.pending || undefined },
             on: { click: () => this.logQuickFromEmpty() },
+          }),
+          el("button", {
+            className: "btn btn--secondary",
+            text: t(loc, "ui.history.chooseDay"),
+            attrs: { type: "button" },
+            on: {
+              click: () => {
+                this.userSwitchedTab = true;
+                this.render();
+              },
+            },
           }),
         ]),
       );
@@ -519,8 +563,8 @@ export class HistoryView {
       );
     }
 
-    const dayEntries = history.entries.filter((e) => e.day === this.selectedDay);
-    body.append(chart, el("div", { className: "gap-12" }), this.renderEntryList(dayEntries, loc));
+    body.appendChild(chart);
+    if (history.days.some((day) => day.day === this.selectedDay)) this.renderDay(body, history, loc);
   }
 
   private renderMonth(body: HTMLElement, loc: Locale, snap: Snapshot | null): void {
@@ -702,9 +746,24 @@ export class HistoryView {
       );
     }
 
-    const dayEntries = (history?.entries ?? []).filter((e) => e.day === this.selectedDay);
-    if (dayEntries.length > 0) {
-      body.append(el("div", { className: "gap-12" }), this.renderEntryList(dayEntries, loc));
+    if (history && days.includes(this.selectedDay)) this.renderDay(body, history, loc);
+  }
+
+  private addButton(loc: Locale): HTMLButtonElement {
+    return el("button", {
+      className: "btn btn--secondary btn--fill",
+      text: t(loc, "ui.history.addEntry"),
+      attrs: { type: "button", "data-focus-key": "history-add", disabled: this.pending || undefined },
+      on: { click: () => this.startEdit() },
+    });
+  }
+
+  private renderDay(body: HTMLElement, history: History, loc: Locale): void {
+    if (this.selectedDay > this.today) return;
+    const entries = history.entries.filter((e) => e.day === this.selectedDay);
+    body.append(el("div", { className: "gap-12" }), this.renderEntryList(entries, loc));
+    if (this.selectedDay >= localDayOf(Date.now() - MAX_AGE_MS)) {
+      body.append(el("div", { className: "gap-12" }), this.addButton(loc));
     }
   }
 
@@ -828,8 +887,11 @@ export class HistoryView {
     });
     labelInput.value = this.editLabelDraft;
 
-    const localDay = localDayOf(entry.occurredMs);
-    const dayLabel = formatEntryDayLabel(loc, localDay, this.today);
+    const adding = entry.occurredMs === null;
+    const localDay = adding ? entry.day : localDayOf(entry.occurredMs);
+    const dayLabel = adding
+      ? new Intl.DateTimeFormat(loc, { dateStyle: "medium" }).format(new Date(localDay + "T12:00"))
+      : formatEntryDayLabel(loc, localDay, this.today);
     const timeRows = el("div", { className: "rows" }, [
       createActionRow({
         label: t(loc, "ui.history.timeLabel"),
@@ -844,7 +906,7 @@ export class HistoryView {
     ]);
 
     if (this.editTimeOpen) {
-      const currentZone = Intl.DateTimeFormat().resolvedOptions().timeZone || entry.zone;
+      const currentZone = Intl.DateTimeFormat().resolvedOptions().timeZone || (adding ? "UTC" : entry.zone);
       const timeInput = createTimeInput("edit-entry-time", this.editTimeDraft);
       timeInput.addEventListener("input", () => {
         if (parseTimeInput(timeInput.value) !== null) this.editTimeDraft = timeInput.value;
@@ -873,7 +935,7 @@ export class HistoryView {
 
     const body = el("div", { className: "panel-body" }, [
       this.errorBanner.el,
-      el("h1", { className: "panel-title", text: t(loc, "ui.history.editTitle") }),
+      el("h1", { className: "panel-title", text: t(loc, adding ? "ui.history.addEntry" : "ui.history.editTitle") }),
       el("div", { className: "gap-16" }),
       createSegmented({
         ariaLabel: t(loc, "ui.history.entryType"),
@@ -895,12 +957,12 @@ export class HistoryView {
       el("div", { className: "gap-10" }),
       timeRows,
       el("div", { className: "gap-8" }),
-      el("p", { className: "note", text: t(loc, "ui.history.editNote") }),
+      !adding && el("p", { className: "note", text: t(loc, "ui.history.editNote") }),
       el("div", { className: "panel-spacer" }),
     ]);
 
     const footer = el("div", { className: "panel-footer" }, [
-      el("button", {
+      !adding && el("button", {
         className: "btn btn--danger-soft btn--fill",
         text: t(loc, "ui.history.deleteEntry"),
         attrs: { type: "button", disabled: this.pending || undefined },
@@ -914,6 +976,9 @@ export class HistoryView {
           on: {
             click: () => {
               this.editingEntry = null;
+              if (adding && this.weekHistory?.days.at(-1)?.day !== this.today) {
+                void this.loadData().then(() => this.render());
+              }
               this.actionError = null;
               this.validationMessage = null;
               this.render();

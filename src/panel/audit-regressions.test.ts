@@ -1,5 +1,6 @@
 import { preferences as defaultPreferences } from "../shared/fixtures";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as dom from "../shared/dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Commands,
   Evaluation,
@@ -38,6 +39,19 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 12; i += 1) {
     await Promise.resolve();
   }
+}
+
+async function clickAfterTyping(input: HTMLInputElement, button: HTMLButtonElement) {
+  input.focus();
+  input.value = "730";
+  input.dispatchEvent(new Event("input"));
+  button.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  input.blur();
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(button.isConnected).toBe(true);
+  button.dispatchEvent(new Event("pointerup", { bubbles: true }));
+  button.click();
+  await new Promise((resolve) => setTimeout(resolve));
 }
 
 function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
@@ -152,6 +166,134 @@ beforeEach(() => {
   mockOn.mockImplementation(async () => () => {});
   document.body.innerHTML = `<div id="app"></div><div id="live"></div>`;
   window.history.replaceState(null, "", "/panel.html#settings");
+});
+
+describe("Adding an entry in History", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const key = (name: string) => document.querySelector<HTMLButtonElement>(`[data-focus-key="${name}"]`)!;
+  const button = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === text)!;
+  const time = () => document.querySelector<HTMLInputElement>("#edit-entry-time")!;
+  const adds = () => mockCall.mock.calls.filter(([name]) => name === "add_entry");
+
+  async function open(now = new Date(2026, 11, 30, 16, 25)) {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now.getTime());
+    const snap = makeSnapshot({ day: dom.localDayOf(now.getTime()), quickMl: 350 });
+    const { store, push } = makeStore(snap);
+    const entries: History["entries"] = [];
+    mockCall.mockImplementation(async (name: CommandName, args) => {
+      if (name === "get_history") {
+        const result = makeHistory(args.from, args.to, { entries: [...entries] });
+        for (const day of result.days) {
+          day.pureMl = entries.filter((e) => e.day === day.day && e.kind === "water")
+            .reduce((sum, e) => sum + e.ml, 0);
+        }
+        return result;
+      }
+      if (name === "add_entry") {
+        entries.push({ ...args.entry, day: dom.localDayOf(args.entry.occurredMs), zone: "UTC" });
+        return snap;
+      }
+      return null;
+    });
+    await store.start();
+    const view = new HistoryView(document.getElementById("app")!, store);
+    store.subscribe(() => view.onSnapshot());
+    await view.mount();
+    return { clock, push, snap };
+  }
+
+  it.each(["week", "cal"])("adds one glass to an empty %s day and refreshes totals", async (range) => {
+    await open();
+    if (range === "cal") button("Month").click();
+    const day = `${range}-2026-12-29`;
+    key(day).click();
+    button("Add entry").click();
+    expect(time().value).toBe("12:00");
+    expect(key("edit-time-toggle").textContent).toContain("Dec 29, 2026");
+    expect(document.querySelector<HTMLInputElement>("#edit-entry-ml")!.value).toBe("350");
+    expect(document.querySelector(".btn--danger-soft")).toBeNull();
+    button("Cancel").click();
+    expect(key(day).classList.contains("is-selected")).toBe(true);
+    button("Add entry").click();
+    const save = button("Save");
+    save.click();
+    save.click();
+    await flush();
+    expect(adds()).toHaveLength(1);
+    expect(adds()[0]![1].entry).toMatchObject({
+      kind: "water", ml: 350, label: null, occurredMs: new Date(2026, 11, 29, 12).getTime(),
+    });
+    expect(key(day).classList.contains("is-selected")).toBe(true);
+    expect(key(day).getAttribute("aria-label")).toContain("350");
+    expect(document.querySelector(".entry-row")?.textContent).toContain("350");
+  });
+
+  it("logs now when the time of today is left alone", async () => {
+    const now = new Date("2026-11-01T01:30:45-05:00");
+    await open(now);
+    button("Add entry").click();
+    expect(time().value).toBe(dom.extractLocalTimeInput(now.getTime()));
+    key("history-entry-kind-other").click();
+    button("Save").click();
+    await flush();
+    expect(adds()[0]![1].entry).toMatchObject({ kind: "other", label: null, occurredMs: null });
+  });
+
+  it("keeps the date across midnight and saves a named drink at 00:00", async () => {
+    const { clock, push, snap } = await open(new Date(2026, 11, 31, 23, 59));
+    button("Add entry").click();
+    expect(time().value).toBe("23:59");
+    clock.mockReturnValue(new Date(2027, 0, 1, 0, 1).getTime());
+    push({ ...snap, day: "2027-01-01" });
+    key("history-entry-kind-other").click();
+    const label = document.querySelector<HTMLInputElement>("#edit-entry-label")!;
+    label.value = " Tea ";
+    label.dispatchEvent(new Event("input"));
+    time().value = "00:00";
+    button("Save").click();
+    await flush();
+    expect(adds()[0]![1].entry).toMatchObject({
+      kind: "other", label: "Tea", occurredMs: new Date(2026, 11, 31).getTime(),
+    });
+    expect(key("week-2026-12-31").classList.contains("is-selected")).toBe(true);
+  });
+
+  it("rejects future times and hides Add on future and expired dates", async () => {
+    await open();
+    button("Add entry").click();
+    time().value = "16:26";
+    button("Save").click();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Check the entered values");
+    expect(adds()).toHaveLength(0);
+    button("Cancel").click();
+    button("Month").click();
+    key("cal-2026-12-31").click();
+    expect(key("history-add")).toBeNull();
+    for (let i = 0; i < 12; i++) key("month-prev").click();
+    await flush();
+    key("cal-2025-12-01").click();
+    expect(key("history-add")).toBeNull();
+    key("cal-2025-12-29").click();
+    button("Add entry").click();
+    button("Save").click();
+    expect(adds()).toHaveLength(0);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("rejects a skipped daylight saving time instead of saving the next hour", async () => {
+    await open(new Date(2026, 2, 9, 10));
+    key("week-2026-03-08").click();
+    button("Add entry").click();
+    time().value = "02:30";
+    // Model the spring clock change even when the test machine has no daylight saving.
+    if (new Date(2026, 2, 8, 2, 30).getHours() === 2) {
+      vi.spyOn(dom, "combineDayAndTime").mockReturnValueOnce(new Date(2026, 2, 8, 3, 30).getTime());
+    }
+    button("Save").click();
+    expect(adds()).toHaveLength(0);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Check the entered values");
+  });
 });
 
 describe("Audit regressions — panel (Findings 1-7, 9)", () => {
@@ -272,7 +414,76 @@ describe("Audit regressions — panel (Findings 1-7, 9)", () => {
     expect(saveAfter.disabled).toBe(true);
   });
 
-  it("Finding 3: preserves exact occurredMs on volume-only edit and uses local day on travel time edit", async () => {
+  it.each([null, 0])("shows History tabs for an empty week with average %s only after tracking", async (averageMl) => {
+    mockCall.mockImplementation(async (name: CommandName, args: { from: string; to: string }) =>
+      name === "get_history" ? makeHistory(args.from, args.to, { averageMl }) : null);
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new HistoryView(app, store).mount();
+    expect(!!app.querySelector(".empty-state")).toBe(averageMl === null);
+    expect(!!app.querySelector('[role="tablist"]')).toBe(averageMl !== null);
+    if (averageMl === null) {
+      [...app.querySelectorAll("button")].find((b) => b.textContent === "Choose a day")!.click();
+      expect(app.querySelector('[role="tablist"]')).not.toBeNull();
+      expect(app.querySelector('[data-focus-key="week-2026-12-29"]')).not.toBeNull();
+    }
+  });
+
+  it.each([true, false])("keeps Sound and hours together when Sound is pending: %s", async (pending) => {
+    const settings = makeSettings();
+    const gate = deferred<void>();
+    mockCall.mockImplementation(async (name: CommandName, args: FullSettings) => {
+      if (name === "get_settings") return structuredClone(settings);
+      if (name === "save_preferences") {
+        if (pending) await gate.promise;
+        settings.preferences = args.preferences;
+        return makeSnapshot();
+      }
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    await new SettingsView(app, store).mount();
+    app.querySelector<HTMLButtonElement>('[data-focus-key="set-wake-toggle"]')!.click();
+    await clickAfterTyping(app.querySelector("#set-wake")!, app.querySelector('[role="switch"][aria-label="Sound"]')!);
+    gate.resolve();
+    await flush();
+    await flush();
+    expect(settings.preferences).toMatchObject({ wakeMin: 450, sound: false });
+  });
+
+  it.each(["set", "onb"])("restores refused hours and shows errors in %s", async (prefix) => {
+    mockCall.mockImplementation(async (name: CommandName, args: FullSettings) => {
+      if (name === "get_settings") return makeSettings();
+      if (name === "save_preferences") {
+        throw { code: args.preferences.wakeMin === 1200 ? "unsafeGoal" : "invalidInput" };
+      }
+      return null;
+    });
+    const app = document.getElementById("app")!;
+    const { store } = makeStore(makeSnapshot());
+    await store.start();
+    if (prefix === "set") await new SettingsView(app, store).mount();
+    else {
+      await new OnboardingView(app, store).mount();
+      [...app.querySelectorAll("button")].find((b) => b.textContent?.trim() === "None of these")!.click();
+    }
+    app.querySelector<HTMLButtonElement>(`[data-focus-key="${prefix}-wake-toggle"]`)!.click();
+    for (const time of ["23:00", "22:00", "20:00"]) {
+      const wake = () => app.querySelector<HTMLInputElement>(`#${prefix}-wake`)!;
+      wake().value = time;
+      wake().dispatchEvent(new Event("change"));
+      await flush();
+      expect(wake().value).toBe("07:00");
+      expect(app.querySelector('[role="alert"]')?.textContent).toContain(
+        time === "20:00" ? "above the limit" : "Check the entered values",
+      );
+    }
+  });
+
+  it.each(["pointer", "programmatic"])("preserves exact volume-only timestamps and saves travel time by %s click", async (click) => {
     const exactMs = new Date(2026, 11, 30, 14, 22, 43, 789).getTime();
     const travelMs = new Date(2026, 11, 30, 1, 10, 0, 0).getTime();
     const entry1 = {
@@ -337,17 +548,21 @@ describe("Audit regressions — panel (Findings 1-7, 9)", () => {
     const timeInput = app.querySelector("#edit-entry-time") as HTMLInputElement;
     const expectedZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     expect(app.textContent).toContain(expectedZone);
-    timeInput.value = "01:15";
-    timeInput.dispatchEvent(new Event("change"));
 
     const saveBtn2 = [...app.querySelectorAll("button")].find(
       (b) => b.textContent === "Save",
     ) as HTMLButtonElement;
-    saveBtn2.click();
+    if (click === "pointer") await clickAfterTyping(timeInput, saveBtn2);
+    else {
+      timeInput.focus();
+      timeInput.value = "730";
+      timeInput.dispatchEvent(new Event("input"));
+      saveBtn2.click();
+    }
     await flush();
 
     const editCall2 = mockCall.mock.calls.find((c) => c[0] === "edit_entry")?.[1];
-    expect(editCall2.edit.occurredMs).toBe(new Date(2026, 11, 30, 1, 15, 0, 0).getTime());
+    expect(editCall2.edit.occurredMs).toBe(new Date(2026, 11, 30, 7, 30, 0, 0).getTime());
   });
 
   it("Finding 4: renders null screening as Not answered instead of Not sure", async () => {

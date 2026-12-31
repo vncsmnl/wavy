@@ -89,6 +89,7 @@ export class SettingsView {
   private shownImportPreview: ImportPreview | null = null;
   private shownEvalReason: Evaluation["reason"] | null = null;
   private pending = false;
+  private queuedHours: Pick<Preferences, "wakeMin" | "sleepMin"> | null = null;
   private disposed = false;
 
   constructor(container: HTMLElement, store: SnapshotStore) {
@@ -144,6 +145,12 @@ export class SettingsView {
       .finally(() => {
         if (opts.lock) this.pending = false;
         if (!this.isAlive()) return;
+        if (opts.lock && this.queuedHours) {
+          const hours = this.queuedHours;
+          this.queuedHours = null;
+          this.saveHours(hours);
+          return;
+        }
         if (opts.segmentArrival) {
           renderSegmentSelection(this.container, opts.segmentArrival, () => this.render());
         } else this.render();
@@ -226,12 +233,27 @@ export class SettingsView {
     return p.screening === "yes" || p.screening === "unsure" || (p.age !== null && p.age < 18);
   }
 
+  private saveHours(hours: Pick<Preferences, "wakeMin" | "sleepMin">): void {
+    if (!this.settings) return;
+    if (this.pending) {
+      this.queuedHours = hours;
+      return;
+    }
+    this.savePrefs({ ...this.settings.preferences, ...hours });
+  }
+
   private savePrefs(next: Preferences, segmentArrival?: string): void {
     if (!this.settings) return;
     this.runTask(
       async () => {
         const startGen = this.store.generation;
-        const snap = await call("save_preferences", { preferences: next });
+        const snap = await call("save_preferences", { preferences: next }).catch((err) => {
+          if (this.settings) {
+            this.wakeDraft = formatMinutes(this.settings.preferences.wakeMin);
+            this.sleepDraft = formatMinutes(this.settings.preferences.sleepMin);
+          }
+          throw err;
+        });
         if (!this.isAlive()) return;
         this.store.applyMutationResult(snap, startGen);
         const updated = await call("get_settings");
@@ -591,7 +613,7 @@ export class SettingsView {
           this.wakeDraft = wake;
           this.sleepDraft = sleep;
         },
-        onCommit: (w, s) => this.savePrefs({ ...preferences, wakeMin: w, sleepMin: s }),
+        onCommit: (w, s) => this.saveHours({ wakeMin: w, sleepMin: s }),
       }),
       createSelectRow({
         id: "set-lang",
