@@ -10,6 +10,7 @@ import {
 import { createUnitField } from "../shared/fields";
 import { createIcon, type IconName } from "../shared/icons";
 import { errorText, formatNumber, formatTime, msg, t } from "../shared/i18n";
+import { Swell } from "./swell";
 import { secondaryVolumes, type DrawerMode, type WidgetController } from "./state";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -59,6 +60,7 @@ export class WidgetView {
   private countFrame = 0;
   private splash: HTMLElement | undefined;
   private waterMotion: Animation | undefined;
+  private readonly swell: Swell;
 
   constructor(container: HTMLElement, controller: WidgetController) {
     this.controller = controller;
@@ -67,6 +69,8 @@ export class WidgetView {
       createWaveSvg("water__wave--front", FRONT_WAVE_PATH),
       el("div", { className: "water__body" }),
     ]);
+
+    this.swell = new Swell(this.waterLevelEl);
 
     this.waterEl = el(
       "div",
@@ -115,6 +119,7 @@ export class WidgetView {
     this.lastDrawer = "closed";
     delete this.drawerEl.dataset.entrance;
     this.waterMotion?.cancel();
+    this.swell.cancel();
     this.waterEl.hidden = true;
     this.drawerEl.hidden = true;
     clear(this.contentEl);
@@ -133,6 +138,7 @@ export class WidgetView {
     this.lastDrawer = "closed";
     delete this.drawerEl.dataset.entrance;
     this.waterMotion?.cancel();
+    this.swell.cancel();
     this.waterEl.hidden = true;
     this.drawerEl.hidden = true;
     const message = errorText(locale, code) ?? t(locale, "ui.error.internal");
@@ -194,8 +200,10 @@ export class WidgetView {
       (pureMl !== previous.pureMl || reachedGoal) &&
       !reduced &&
       typeof this.waterLevelEl.animate === "function";
-    const from = canMove ? getComputedStyle(this.waterLevelEl).transform : "";
-    const oldWaterY = from.startsWith("matrix") ? new DOMMatrix(from).m42 : null;
+    const from = !canMove ? ""
+      : this.swell.surface !== null ? new DOMMatrix().translate(0, this.swell.surface).toString()
+      : getComputedStyle(this.waterLevelEl).transform;
+    const oldWaterY = from && typeof DOMMatrix !== "undefined" ? new DOMMatrix(from).m42 : null;
 
     // Progressbar lives on a non-interactive sibling so buttons never nest inside it.
     if (showWater) {
@@ -484,7 +492,7 @@ export class WidgetView {
     if (oldAmount?.textContent !== amountText || (sameDay && pureMl !== previous.pureMl)) {
       cancelAnimationFrame(this.countFrame);
       const amount = el("h1", {
-        className: grew ? "widget-amount widget-amount--pop" : "widget-amount",
+        className: "widget-amount",
         text: amountText,
         attrs: { "aria-label": amountText },
       });
@@ -496,8 +504,10 @@ export class WidgetView {
         const initial = this.displayedMl;
         const tick = (now: number): void => {
           start ??= now;
-          const t = Math.min(1, (now - start) / (grew ? 600 : 520));
-          this.displayedMl = Math.round(initial + (pureMl - initial) * (1 - (1 - t) ** 3));
+          // Up with the wave, once the drop has landed. Down at once, for an undo.
+          const t = Math.min(1, Math.max(0, grew ? (now - start - 230) / 1050 : (now - start) / 520));
+          const part = grew ? t * t * (3 - 2 * t) : 1 - (1 - t) ** 3;
+          this.displayedMl = Math.round(initial + (pureMl - initial) * part);
           if (t < 1) {
             amount.dataset.digits = formatNumber(document.documentElement.lang as Locale, this.displayedMl);
             this.countFrame = requestAnimationFrame(tick);
@@ -555,6 +565,7 @@ export class WidgetView {
     if (waterChanged) {
       this.waterMotion?.cancel();
       this.waterMotion = undefined;
+      const interrupted = this.swell.cancel();
       this.waterEl.hidden = !showWater;
       this.waterLevelEl.style.setProperty("--water-offset", offset);
       this.waterLevelEl.toggleAttribute("data-filled", ratio > 0);
@@ -562,26 +573,19 @@ export class WidgetView {
         const style = getComputedStyle(this.waterLevelEl);
         const to = style.transform;
         if (from !== to || reachedGoal) {
-          const shift = (base: string, px: number) =>
-            `translateY(clamp(var(--water-min), calc(${base} + ${px}px), var(--water-max)))`;
           const easeOut = style.getPropertyValue("--ease-out").trim() || "linear";
-          this.waterMotion = grew || reachedGoal
-            ? this.waterLevelEl.animate(
-                [
-                  { transform: from, easing: easeOut },
-                  { transform: `translateY(${(oldWaterY ?? 0) + 4}px)`, offset: reachedGoal ? 0.16 : 0.23, easing: easeOut },
-                  { transform: shift(offset, reachedGoal ? -25 : -12), offset: reachedGoal ? 0.38 : 0.48, easing: easeOut },
-                  { transform: shift(offset, reachedGoal ? 52 : 6), offset: reachedGoal ? 0.55 : 0.66, easing: easeOut },
-                  { transform: shift(offset, reachedGoal ? 47 : -4), offset: reachedGoal ? 0.72 : 0.8, easing: easeOut },
-                  { transform: shift(offset, 2), offset: 0.91, easing: easeOut },
-                  { transform: to },
-                ],
-                reachedGoal ? 1760 : 1140,
-              )
-            : this.waterLevelEl.animate(
+          // High contrast hides the waves and leaves a flat line.
+          const flat = window.matchMedia?.("(forced-colors: active)").matches;
+          if ((grew || reachedGoal) && oldWaterY !== null && !flat) {
+            this.swell.rise(interrupted ?? oldWaterY, new DOMMatrix(to).m42, reachedGoal ? 30 : null);
+          } else if (interrupted && !flat) {
+            this.swell.fall(interrupted, new DOMMatrix(to).m42);
+          } else {
+            this.waterMotion = this.waterLevelEl.animate(
                 [{ transform: from }, { transform: to }],
                 { duration: 520, easing: easeOut },
               );
+          }
         }
       }
     }

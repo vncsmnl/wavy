@@ -12,6 +12,7 @@ vi.mock("../shared/api", () => ({
 import { SnapshotStore } from "../shared/store";
 import { WidgetController } from "./state";
 import { WidgetView } from "./view";
+import { Swell } from "./swell";
 
 function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   return {
@@ -296,7 +297,7 @@ describe("Keyboard accessibility — widget", () => {
     expect(document.activeElement?.textContent).toContain("250");
   });
 });
-it("animates only same-day water growth and preserves the pop on an identical snapshot", () => {
+it("animates only same-day water growth and keeps it going on an identical snapshot", () => {
   const app = document.getElementById("app")!;
   const controller = new WidgetController(new SnapshotStore(), {
     addEntry: vi.fn(),
@@ -314,41 +315,44 @@ it("animates only same-day water growth and preserves the pop on an identical sn
   Object.defineProperty(level, "animate", { value: animate });
   // jsdom does not load the widget stylesheet in these view tests.
   level.style.transform = "translateY(var(--water-offset))";
+  const rise = vi.spyOn(Swell.prototype, "rise").mockImplementation(() => {});
+  vi.stubGlobal("DOMMatrix", class { m42 = 60; });
 
   view.render(makeSnapshot({ pureMl: 0 }));
   expect(animate).not.toHaveBeenCalled();
   const logged = makeSnapshot({ pureMl: 250 });
   controller.ui.justLogged = { id: "first", ml: 250 };
   view.render(logged);
-  const amount = app.querySelector(".widget-amount--pop");
+  const amount = app.querySelector(".widget-amount");
   const message = app.querySelector(".widget-msg--logged");
   expect(amount).not.toBeNull();
   expect(message).not.toBeNull();
-  expect(animate).toHaveBeenCalledTimes(1);
-  expect(animate.mock.calls[0]?.[1]).toBe(1140);
+  expect(rise).toHaveBeenCalledTimes(1);
+  expect(animate).not.toHaveBeenCalled();
   expect(app.querySelector(".pour")?.getAttribute("aria-hidden")).toBe("true");
 
   view.render({ ...logged });
   view.render({ ...logged, ignored: 1 });
   expect(app.querySelector(".widget-amount")).toBe(amount);
   expect(app.querySelector(".widget-msg")).toBe(message);
-  expect(animate).toHaveBeenCalledTimes(1);
+  expect(rise).toHaveBeenCalledTimes(1);
 
   controller.ui.justLogged = null;
   level.style.setProperty("--dur-move", ".52s");
   view.render(makeSnapshot({ pureMl: 0 }));
-  expect(app.querySelector(".widget-amount--pop")).toBeNull();
   expect(app.querySelector(".widget-msg--logged")).toBeNull();
-  expect(animate).toHaveBeenCalledTimes(2);
+  expect(animate).toHaveBeenCalledTimes(1);
 
   view.render(makeSnapshot({ day: "2026-12-31", pureMl: 250, locale: "pt-BR" }));
-  expect(app.querySelector(".widget-amount--pop")).toBeNull();
-  expect(animate).toHaveBeenCalledTimes(2);
+  expect(animate).toHaveBeenCalledTimes(1);
   expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 520 });
 
   level.style.setProperty("--dur-move", "520ms");
   view.render(makeSnapshot({ day: "2026-12-31", pureMl: 0 }));
   expect(animate.mock.lastCall?.[1]).toMatchObject({ duration: 520 });
+  expect(rise).toHaveBeenCalledTimes(1);
+  rise.mockRestore();
+  vi.unstubAllGlobals();
 });
 
 it("keeps the approved resting levels from empty to full", () => {
@@ -459,15 +463,15 @@ it.each([true, false])("keeps counting through log renders (event first: %s)", (
   expect(heading.getAttribute("aria-label")).toBe("500");
   frame(1);
   expect(heading.dataset.digits).toBe("250");
-  frame(201);
+  frame(700);
   const middle = Number(heading.dataset.digits);
   expect(middle).toBeGreaterThan(250);
   expect(middle).toBeLessThan(500);
   view.render({ ...after });
   expect(app.querySelector("h1")).toBe(heading);
-  frame(600);
+  frame(1280);
   expect(heading.dataset.digits).toBeDefined();
-  frame(601);
+  frame(1281);
   expect(heading.dataset.digits).toBeUndefined();
   expect(heading.textContent).toBe("500");
 });

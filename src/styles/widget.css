@@ -70,6 +70,7 @@
   width: 660px;
   height: 22px;
   display: block;
+  overflow: visible;
   transform: translateX(0);
 }
 
@@ -313,11 +314,6 @@
   inset: -3px;
 }
 
-.widget-amount--pop {
-  transform-origin: left center;
-  animation: widget-amount-pop var(--dur-move) var(--ease-settle);
-}
-
 .widget-status[data-arrival] > svg {
   animation: widget-check-arrive var(--dur-move) var(--ease-settle);
 }
@@ -332,10 +328,6 @@
 
 .widget-drawer[data-entrance="back"] {
   --drawer-inset: -14px;
-}
-
-@keyframes widget-amount-pop {
-  40% { transform: scale(1.12); }
 }
 
 @keyframes widget-check-arrive {
