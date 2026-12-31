@@ -1,7 +1,7 @@
 import type { Locale } from "./contract";
 import { el } from "./dom";
 import { createTimeInput } from "./fields";
-import { parseTimeInput, t } from "./i18n";
+import { parseTimeInput, readTyped, t } from "./i18n";
 
 export function pauseDeadline(value: string, now = new Date()) {
   const minutes = parseTimeInput(value);
@@ -21,11 +21,12 @@ export function pauseEditor(locale: Locale, pause: (value: { untilMs: number }) 
   input.dataset.focusKey = "pause-time";
   const button = el("button", { className: "btn btn--primary", attrs: { type: "submit" } });
   const update = () => {
-    const deadline = pauseDeadline(input.value);
+    const time = readTyped(input.value) ?? "";
+    const deadline = pauseDeadline(time);
     button.disabled = !deadline;
     button.textContent = deadline?.tomorrow
-      ? t(locale, "ui.settings.tomorrowAt", { time: input.value })
-      : t(locale, "ui.settings.pause");
+      ? t(locale, "ui.settings.tomorrowAt", { time })
+      : t(locale, "ui.widget.pause");
     return deadline;
   };
   input.addEventListener("input", update);

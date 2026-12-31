@@ -25,3 +25,19 @@ it("shows tomorrow before committing a chosen pause", () => {
   form.dispatchEvent(new Event("submit"));
   expect(pause).toHaveBeenCalledWith({ untilMs: expect.any(Number) });
 });
+
+it("accepts short times before blur and uses the Portuguese action verb", () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(2026, 11, 31, 10));
+    const { form, input } = pauseEditor("pt-BR", vi.fn());
+    for (const value of ["730", "7:30", "14"]) {
+      input.value = value;
+      input.dispatchEvent(new Event("input"));
+      expect(form.querySelector("button")!.disabled).toBe(false);
+      expect(form.textContent).toBe(value === "14" ? "Pausar" : "Até amanhã às 07:30");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
