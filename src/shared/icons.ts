@@ -15,7 +15,7 @@ export type IconName =
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-// Exact paths from docs/design/build_nivel.py (24x24 viewBox).
+// Drawn in a 24x24 viewBox.
 const ICON_PATHS: Record<IconName, string> = {
   plus: "M12 5V19M5 12H19",
   check: "M5 12.5L9.5 17L19 7.5",

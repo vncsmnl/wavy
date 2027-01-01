@@ -259,7 +259,7 @@ button[aria-disabled="true"] {
   flex: none;
 }
 
-/* Buttons matching docs/design/build_nivel.py */
+/* Buttons */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -561,7 +561,7 @@ button[aria-disabled="true"] {
   to { opacity: 0; }
 }
 
-/* Field box matching build_nivel.py */
+/* Field box */
 .field {
   display: flex;
   align-items: center;
