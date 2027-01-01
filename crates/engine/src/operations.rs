@@ -18,14 +18,13 @@ use wavy_core::{
 };
 
 use crate::storage::{self, EntryRow, Flags};
-use crate::work::{MINUTE_MS, Work};
+use crate::work::{MINUTE_MS, TEST_PAUSE_MS, Work};
 use crate::{
     Caller, Clock, Config, Engine, Notifier, OnChange, Outbox, PendingImport, Presence, Result,
     State, backup, lock,
 };
 
 const MAX_AGE_MS: Ms = 366 * 24 * 60 * MINUTE_MS;
-const TEST_PAUSE_MS: Ms = 3_000;
 const MAX_HISTORY_DAYS: i64 = 62;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

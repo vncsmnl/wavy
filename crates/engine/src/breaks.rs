@@ -6,14 +6,12 @@ use wavy_core::{
 };
 
 use crate::storage;
-use crate::work::{JITTER_MS, MINUTE_MS, Work};
+use crate::work::{HOUR_MS, INPUT_LIMIT_MS, JITTER_MS, MINUTE_MS, SPACING_MS, TEST_PAUSE_MS, Work};
 use crate::{Reminder, ReminderAction, Result};
 
 const AWAY: Duration = Duration::from_secs(180);
-pub(crate) const SPACING: Ms = 10 * MINUTE_MS;
 const COMBINE: Ms = 5 * MINUTE_MS;
-const HOUR: Ms = 60 * MINUTE_MS;
-const BACKOFF: Ms = 2 * HOUR;
+const BACKOFF: Ms = 2 * HOUR_MS;
 pub(crate) const INPUT_GAP: Duration = Duration::from_secs(5);
 const EXPIRE: Ms = 2 * MINUTE_MS;
 
@@ -123,7 +121,7 @@ impl Breaks {
         self.sent
             .iter()
             .flatten()
-            .map(|sent| sent.at.min(now) + SPACING)
+            .map(|sent| sent.at.min(now) + SPACING_MS)
             .max()
     }
 
@@ -255,7 +253,7 @@ impl Work<'_> {
             Alert::Notify => {
                 can_notify
                     && (self.breaks.idle.is_none_or(|idle| idle >= INPUT_GAP)
-                        || now >= due.at + COMBINE)
+                        || now >= due.at + INPUT_LIMIT_MS)
             }
         };
         let has_due = BreakKind::PRIORITY.into_iter().any(|kind| {
@@ -326,14 +324,16 @@ impl Work<'_> {
 
     pub(crate) fn notification_budget(&self, preferences: &Preferences) -> Result<bool> {
         let now = self.now_ms;
-        let water = storage::sent_water(self.conn, now - HOUR, now + SPACING)?;
+        let water = storage::sent_water(self.conn, now - HOUR_MS, now + SPACING_MS)?;
         let recent = water
             .iter()
             .copied()
             .chain(self.breaks.sent.iter().flatten().map(|sent| sent.at))
             .chain(self.breaks.releases.iter().flatten().copied());
-        let count_at = |at: Ms| recent.clone().filter(|&sent| sent > at - HOUR).count();
-        if recent.clone().any(|sent| sent > now - SPACING) || count_at(now) >= 2 {
+        let count_at = |at: Ms| recent.clone().filter(|&sent| sent > at - HOUR_MS).count();
+        if recent.clone().any(|sent| sent > now - SPACING_MS)
+            || count_at(now) >= schedule::MAX_ATTEMPTS_PER_HOUR
+        {
             return Ok(false);
         }
         if let Some(next) = self
@@ -341,10 +341,13 @@ impl Work<'_> {
             .due_ms
             .filter(|_| preferences.water_alert == Alert::Notify)
         {
-            if next < now + SPACING || (next < now + HOUR && count_at(next + JITTER_MS) >= 1) {
+            if next < now + SPACING_MS
+                || (next < now + HOUR_MS
+                    && count_at(next + JITTER_MS) + 1 >= schedule::MAX_ATTEMPTS_PER_HOUR)
+            {
                 return Ok(false);
             }
-            if next < now + HOUR
+            if next < now + HOUR_MS
                 && let Some((_, goal_ml)) = self.reminder_goal()?
                 && next
                     + i64::from(schedule::interval_at(
@@ -352,7 +355,7 @@ impl Work<'_> {
                         preferences,
                         goal_ml,
                     )) * MINUTE_MS
-                    < now + HOUR
+                    < now + HOUR_MS
             {
                 return Ok(false);
             }
@@ -364,7 +367,7 @@ impl Work<'_> {
         if self
             .breaks
             .last_test
-            .is_some_and(|at| at <= self.now_ms && self.now_ms - at < 3_000)
+            .is_some_and(|at| at <= self.now_ms && self.now_ms - at < TEST_PAUSE_MS)
         {
             return Err(wavy_core::ErrorCode::InvalidInput);
         }

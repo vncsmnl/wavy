@@ -1,4 +1,4 @@
-use crate::{Caller, Engine, Result, breaks::SPACING, lock, storage};
+use crate::{Caller, Engine, Result, lock, storage, work::SPACING_MS};
 use wavy_core::{ErrorCode, Locale, Ms, schedule};
 
 const DAY: Ms = 86_400_000;
@@ -112,8 +112,8 @@ impl Engine {
                 || s.open_notice_id.is_some()
                 || s.open_break.is_some()
                 || s.water_due_now
-                || s.next_ms.is_some_and(|at| at < now + SPACING)
-                || s.next_break.is_some_and(|b| b.at_ms < now + SPACING)
+                || s.next_ms.is_some_and(|at| at < now + SPACING_MS)
+                || s.next_break.is_some_and(|b| b.at_ms < now + SPACING_MS)
                 || w.breaks.water_wait.is_some()
                 || !w.notification_budget(&prefs)?
             {

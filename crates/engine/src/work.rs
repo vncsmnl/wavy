@@ -19,7 +19,10 @@ use crate::storage::{self, DaySum, Flags, NoticeRow, Schedule};
 use crate::{Reminder, Result};
 
 pub const MINUTE_MS: Ms = 60_000;
-const HOUR_MS: Ms = 60 * MINUTE_MS;
+pub(crate) const HOUR_MS: Ms = 60 * MINUTE_MS;
+pub(crate) const SPACING_MS: Ms = schedule::COOLDOWN_MIN * MINUTE_MS;
+pub(crate) const INPUT_LIMIT_MS: Ms = 5 * MINUTE_MS;
+pub(crate) const TEST_PAUSE_MS: Ms = 3_000;
 /// The loop runs at least every 30 s, so a longer silence means the computer was suspended.
 const GAP_MS: Ms = 90_000;
 /// Time synchronisation moves the clock back by a few milliseconds. That is not a clock change.
@@ -419,7 +422,7 @@ impl<'a> Work<'a> {
             .idle
             .is_some_and(|idle| idle < crate::breaks::INPUT_GAP);
         // Keep the original slot in storage. A return takes priority over typing.
-        let end = effective + 5 * MINUTE_MS;
+        let end = effective + INPUT_LIMIT_MS;
         if self.breaks.away {
             self.breaks.water_wait = Some(WaterWait::Away);
             return Ok(None);
@@ -440,7 +443,7 @@ impl<'a> Work<'a> {
             if self
                 .schedule
                 .due_ms
-                .is_some_and(|next| next - self.now_ms < schedule::COOLDOWN_MIN * MINUTE_MS)
+                .is_some_and(|next| next - self.now_ms < SPACING_MS)
             {
                 return Ok(None);
             }
