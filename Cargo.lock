@@ -4181,7 +4181,7 @@ dependencies = [
 
 [[package]]
 name = "wavy"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "auto-launch",
  "gtk",
@@ -4211,7 +4211,7 @@ dependencies = [
 
 [[package]]
 name = "wavy-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "jiff",
  "serde",
@@ -4220,7 +4220,7 @@ dependencies = [
 
 [[package]]
 name = "wavy-engine"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "jiff",
  "rusqlite",
