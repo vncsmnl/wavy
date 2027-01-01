@@ -3,19 +3,16 @@ import type { ErrorCode, Evaluation, FullSettings, GoalInput, Locale, Profile } 
 import { append, createSegmented, el } from "../shared/dom";
 import {
   createActionRow,
-  createDeductionDraft,
   createDeductionRows,
   createSelectRow,
   createUnitField,
   parseDeduction,
-  seedDeductionDraft,
   setDeductionDraft,
-  validateDeductions,
-  type DeductionDraft,
   type ErrorBanner,
 } from "../shared/fields";
 import { formatNumber, msg, plural, t, toErrorCode } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
+import { EstimateDraft } from "./estimate";
 import { renderSegmentSelection } from "./segment-arrival";
 
 /** What the form needs from the settings panel around it. */
@@ -51,14 +48,11 @@ export class GoalForm {
   private draftManualMl = "";
   private draftAgeText = "";
   private draftProfText = "";
-  private foodDraft: DeductionDraft = createDeductionDraft(null);
-  private drinksDraft: DeductionDraft = createDeductionDraft(0);
-  private lastTotalMl = 2500;
-  private evalKey: string | null = null;
+  private readonly estimate = new EstimateDraft((profile, foodMl, drinksMl) =>
+    call("evaluate_profile", { profile, foodMl, drinksMl }),
+  );
   private draftWeightText = "";
   private draftHeightText = "";
-  private draftEval: Evaluation | null = null;
-  private evalSeq = 0;
   private evalPending = false;
   private bodyOpen = false;
   private drinksOpen = false;
@@ -68,14 +62,6 @@ export class GoalForm {
 
   constructor(host: GoalHost) {
     this.host = host;
-  }
-
-  private makeEvalKey(profile: Profile, foodMl: number | null, drinksMl: number): string {
-    return JSON.stringify([profile, foodMl, drinksMl]);
-  }
-
-  private maxDeductionMl(): number {
-    return this.draftEval?.totalMl ?? this.lastTotalMl;
   }
 
   /** Drops every edit and starts again from what is saved. */
@@ -94,15 +80,9 @@ export class GoalForm {
     this.draftProfText = profile.professionalMl !== null ? String(profile.professionalMl) : "";
     const initFood = goal?.foodMl ?? evaluation.foodMl;
     const initDrinks = goal?.drinksMl ?? evaluation.drinksMl ?? 0;
-    this.foodDraft = createDeductionDraft(initFood);
-    this.drinksDraft = createDeductionDraft(initDrinks);
-    this.lastTotalMl = evaluation.totalMl ?? 2500;
+    this.estimate.reset(profile, evaluation, initFood, initDrinks);
     this.draftWeightText = profile.weightG !== null ? String(Math.round(profile.weightG / 1000)) : "";
     this.draftHeightText = profile.heightMm !== null ? String(Math.round(profile.heightMm / 10)) : "";
-    this.draftEval = evaluation;
-    this.evalKey =
-      evaluation.pureMl !== null ? this.makeEvalKey(profile, initFood, initDrinks) : null;
-    this.evalSeq += 1;
     this.evalPending = false;
     this.drinksOpen = false;
     this.foodOpen = false;
@@ -117,36 +97,18 @@ export class GoalForm {
 
   private async refreshDraftEval(): Promise<void> {
     if (!this.draftProfile) return;
-    const seq = ++this.evalSeq;
-    const maxMl = this.maxDeductionMl();
-    const parsedFood = parseDeduction(this.foodDraft, maxMl);
-    const parsedDrinks = parseDeduction(this.drinksDraft, maxMl);
-    const reqFood = parsedFood.ok ? parsedFood.value : null;
-    const reqDrinks = parsedDrinks.ok ? parsedDrinks.value : 0;
-    const profileSnapshot = { ...this.draftProfile };
-    // Clear previous estimate immediately so stale values are never shown or saved.
-    this.draftEval = null;
-    this.evalKey = null;
+    const refresh = this.estimate.refresh(this.draftProfile);
     this.evalPending = true;
     this.host.errorCode = null;
     this.host.render();
     try {
-      const ev = await call("evaluate_profile", {
-        profile: profileSnapshot,
-        foodMl: reqFood,
-        drinksMl: reqDrinks,
-      });
-      if (!this.host.isAlive() || seq !== this.evalSeq) return;
-      this.draftEval = ev;
-      if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
-      seedDeductionDraft(this.foodDraft, ev.foodMl);
-      this.evalKey = ev.pureMl !== null ? this.makeEvalKey(profileSnapshot, reqFood, reqDrinks) : null;
-      this.evalPending = false;
+      // A newer request ends the wait itself.
+      if (!(await refresh)) return;
     } catch (err) {
-      if (!this.host.isAlive() || seq !== this.evalSeq) return;
+      if (!this.host.isAlive()) return;
       this.host.errorCode = toErrorCode(err);
-      this.evalPending = false;
     }
+    this.evalPending = false;
     this.host.render();
   }
 
@@ -174,7 +136,7 @@ export class GoalForm {
       goal = { method: "off" };
     } else if (this.draftGoalMode === "calc") {
       if (this.evalPending) return;
-      const valid = validateDeductions(this.foodDraft, this.drinksDraft, this.maxDeductionMl());
+      const valid = this.estimate.validate();
       if (!valid.ok) {
         this.host.errorCode = "invalidInput";
         this.host.syncError();
@@ -185,8 +147,7 @@ export class GoalForm {
         foodMl: valid.foodMl,
         drinksMl: valid.drinksMl,
       };
-      const targetKey = this.makeEvalKey(profile, valid.foodMl, valid.drinksMl);
-      needsEval = !this.draftEval || this.draftEval.pureMl === null || this.evalKey !== targetKey;
+      needsEval = !this.estimate.isFor(profile, valid.foodMl, valid.drinksMl);
     } else {
       const trimmed = this.draftManualMl.trim();
       if (trimmed === "") {
@@ -205,30 +166,8 @@ export class GoalForm {
     this.host.runTask(
       async () => {
         if (needsEval && goal.method === "efsa2010-v1") {
-          const ev = await call("evaluate_profile", {
-            profile,
-            foodMl: goal.foodMl,
-            drinksMl: goal.drinksMl,
-          });
-          if (!this.host.isAlive()) return;
-          this.draftEval = ev;
-          if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
-          this.evalKey =
-            ev.pureMl !== null ? this.makeEvalKey(profile, goal.foodMl, goal.drinksMl) : null;
-          const recheck = validateDeductions(
-            this.foodDraft,
-            this.drinksDraft,
-            this.maxDeductionMl(),
-          );
-          if (
-            !recheck.ok ||
-            recheck.foodMl !== goal.foodMl ||
-            recheck.drinksMl !== goal.drinksMl ||
-            ev.pureMl === null
-          ) {
-            if (!recheck.ok) this.host.errorCode = "invalidInput";
-            return;
-          }
+          const confirmed = await this.estimate.confirm(profile, goal.foodMl, goal.drinksMl);
+          if (!confirmed || !this.host.isAlive()) return;
         }
         const startGen = this.host.store.generation;
         const snap = await call("save_profile", { profile, goal });
@@ -243,7 +182,7 @@ export class GoalForm {
   }
 
   private formatDrinksSummary(loc: Locale): string {
-    const parsed = parseDeduction(this.drinksDraft, this.maxDeductionMl());
+    const parsed = parseDeduction(this.estimate.drinks, this.estimate.maxMl());
     if (!parsed.ok) return "—";
     if (parsed.value === 0) return t(loc, "ui.settings.drinksNone");
     if (parsed.value === 300) return t(loc, "ui.settings.drinksModerate");
@@ -254,9 +193,10 @@ export class GoalForm {
   render(shell: HTMLElement, loc: Locale): void {
     const profile = this.draftProfile!;
     const passive = this.isPassiveDraft();
-    const totalMl = this.maxDeductionMl();
-    const parsedFood = parseDeduction(this.foodDraft, totalMl);
-    const parsedDrinks = parseDeduction(this.drinksDraft, totalMl);
+    const { evaluation } = this.estimate;
+    const totalMl = this.estimate.maxMl();
+    const parsedFood = parseDeduction(this.estimate.food, totalMl);
+    const parsedDrinks = parseDeduction(this.estimate.drinks, totalMl);
     const foodSummary = parsedFood.ok
       ? t(loc, "ui.settings.foodMl", { ml: formatNumber(loc, parsedFood.value) })
       : "—";
@@ -321,15 +261,15 @@ export class GoalForm {
 
       if (this.draftGoalMode === "calc") {
         const numText =
-          !this.evalPending && this.draftEval?.pureMl !== null && this.draftEval?.pureMl !== undefined
-            ? formatNumber(loc, this.draftEval.pureMl)
+          !this.evalPending && evaluation?.pureMl !== null && evaluation?.pureMl !== undefined
+            ? formatNumber(loc, evaluation.pureMl)
             : "—";
         const reasonNote =
           !this.evalPending &&
-          this.draftEval &&
-          this.draftEval.pureMl === null &&
-          this.draftEval.reason !== "ready"
-            ? msg(loc, `evaluation.${this.draftEval.reason}`)
+          evaluation &&
+          evaluation.pureMl === null &&
+          evaluation.reason !== "ready"
+            ? msg(loc, `evaluation.${evaluation.reason}`)
             : null;
         append(
           body,
@@ -338,14 +278,14 @@ export class GoalForm {
             el("span", { className: "goal-display__unit", text: t(loc, "ui.settings.mlPerDay") }),
           ]),
           !this.evalPending &&
-            this.draftEval?.totalMl !== null &&
-            this.draftEval?.totalMl !== undefined &&
-            this.draftEval?.foodMl !== null &&
-            this.draftEval?.foodMl !== undefined
+            evaluation?.totalMl !== null &&
+            evaluation?.totalMl !== undefined &&
+            evaluation?.foodMl !== null &&
+            evaluation?.foodMl !== undefined
             ? el("p", {
                 className: "note",
                 text: t(loc, "ui.settings.efsaEstimateLabel", {
-                  total: formatNumber(loc, this.draftEval.totalMl),
+                  total: formatNumber(loc, evaluation.totalMl),
                   food: parsedFood.ok ? formatNumber(loc, parsedFood.value) : "—",
                   drinks: !parsedDrinks.ok
                     ? "—"
@@ -357,7 +297,7 @@ export class GoalForm {
             : false,
           reasonNote
             ? el("p", {
-                className: this.shownEvalReason === undefined || this.draftEval?.reason === this.shownEvalReason
+                className: this.shownEvalReason === undefined || evaluation?.reason === this.shownEvalReason
                   ? "note settings-eval-reason"
                   : "note settings-eval-reason panel-message-enter",
                 text: reasonNote,
@@ -365,7 +305,7 @@ export class GoalForm {
             : false,
           el("div", { className: "gap-8" }),
         );
-        shownReason = reasonNote ? this.draftEval!.reason : null;
+        shownReason = reasonNote ? evaluation!.reason : null;
       } else {
         const { field: manualField } = createUnitField({
           id: "set-manual-ml",
@@ -440,7 +380,7 @@ export class GoalForm {
         rowLabel: t(loc, "ui.settings.otherDrinks"),
         valueText: this.formatDrinksSummary(loc),
         inputId: "set-drinks-ml",
-        draft: this.drinksDraft,
+        draft: this.estimate.drinks,
         ariaLabel: t(loc, "ui.settings.drinksCustomLabel"),
         maxMl: totalMl,
         open: this.drinksOpen,
@@ -461,7 +401,7 @@ export class GoalForm {
             { value: "600", label: t(loc, "ui.settings.drinksHigh") },
           ],
           onSelect: (val) => {
-            setDeductionDraft(this.drinksDraft, val);
+            setDeductionDraft(this.estimate.drinks, val);
             renderSegmentSelection(this.host.container, `set-drinks-ml-${val}`, () => {
               void this.refreshDraftEval();
             });
@@ -490,7 +430,7 @@ export class GoalForm {
           rowLabel: t(loc, "ui.settings.foodRow"),
           valueText: foodSummary,
           inputId: "set-food-ml",
-          draft: this.foodDraft,
+          draft: this.estimate.food,
           ariaLabel: t(loc, "ui.onboarding.editFoodAria"),
           maxMl: totalMl,
           open: this.foodOpen,
@@ -643,7 +583,7 @@ export class GoalForm {
     const calcSaveBlocked =
       !passive &&
       this.draftGoalMode === "calc" &&
-      (this.evalPending || !this.draftEval || this.draftEval.pureMl === null);
+      (this.evalPending || !evaluation || evaluation.pureMl === null);
 
     const footer = el("div", { className: "panel-footer" }, [
       el("div", { className: "actions-row" }, [
