@@ -18,7 +18,7 @@ use wavy_core::i18n::text;
 use wavy_core::{Locale, Theme as Appearance};
 
 use crate::lock;
-use crate::tray::Tray;
+use crate::tray::{self, Tray};
 
 const PANEL: &str = "panel";
 
@@ -32,6 +32,8 @@ const GAP: f64 = 8.0;
 /// focus too, and has to arrive within this time to still find the widget open.
 const FOCUS_SETTLES: Duration = Duration::from_millis(100);
 const DRAG_STARTS: Duration = Duration::from_millis(250);
+/// How long a closed panel stays hidden before it goes, so its page can send the last changes.
+const PANEL_LINGERS: Duration = Duration::from_secs(1);
 /// `--bg-tile` of each appearance, so opening or resizing the panel does not flash the other one.
 const PANEL_DARK: Color = Color(0x1b, 0x1b, 0x1d, 0xff);
 const PANEL_LIGHT: Color = Color(0xff, 0xff, 0xff, 0xff);
@@ -63,6 +65,8 @@ pub struct Windows {
     icon: Mutex<Option<Area>>,
     widget: Mutex<Widget>,
     panel: Mutex<Option<Panel>>,
+    /// The user closed the panel, and its page is finishing. Opening a panel again keeps it.
+    panel_closing: AtomicBool,
     /// Onboarding just finished, so the widget opens when its panel is gone.
     first_look: AtomicBool,
 }
@@ -402,6 +406,7 @@ fn inside(x: f64, y: f64, width: f64, height: f64, work: Area) -> Area {
 pub fn show_widget(app: &AppHandle) {
     // Before the wait for another thread, so a reminder answered meanwhile does not close it.
     app.state::<Windows>().widget(Widget::claim);
+    tray::end_water_test(app, None);
     let app = app.clone();
     spawn_blocking(move || {
         if open_widget(&app, None).is_err() {
@@ -612,6 +617,7 @@ pub fn icon_released(app: &AppHandle) {
     match windows.widget(Widget::release) {
         None => show_widget(app),
         Some(label) => {
+            tray::end_water_test(app, None);
             windows.widget(|widget| widget.close(&label));
             destroy(app, Some(label));
         }
@@ -635,6 +641,7 @@ pub fn open_panel(app: &AppHandle, panel: Panel) -> tauri::Result<()> {
     // The widget stays on top, so it would cover the panel.
     let widget = windows.widget(Widget::close_any);
     *lock(&windows.panel) = Some(panel);
+    windows.panel_closing.store(false, Relaxed);
     let title = panel_title(crate::locale(app), panel);
 
     if let Some(window) = app.get_webview_window(PANEL) {
@@ -745,6 +752,26 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         WindowEvent::Focused(focused) => {
             let loss = windows.widget(|widget| widget.focus(window.label(), *focused));
             settle(window.app_handle(), loss);
+            // A widget that stands in for the test notification is opened by touching it.
+            if *focused && window.label() != PANEL {
+                tray::end_water_test(window.app_handle(), None);
+            }
+        }
+        WindowEvent::CloseRequested { api, .. } if window.label() == PANEL => {
+            // A change made during an earlier save waits in the page, which still has to send it.
+            if window.hide().is_ok() {
+                api.prevent_close();
+                windows.panel_closing.store(true, Relaxed);
+                let app = window.app_handle().clone();
+                spawn_blocking(move || {
+                    std::thread::sleep(PANEL_LINGERS);
+                    let windows = app.state::<Windows>();
+                    let _opening = lock(&windows.opening);
+                    if windows.panel_closing.swap(false, Relaxed) {
+                        destroy(&app, Some(PANEL.to_owned()));
+                    }
+                });
+            }
         }
         WindowEvent::Destroyed if window.label() == PANEL => {
             if let Some(shell) = window.try_state::<crate::Shell>() {
@@ -932,17 +959,19 @@ mod tests {
     }
 
     #[test]
-    fn the_widget_opens_when_a_tick_delays_the_news_of_onboarding() {
+    fn the_widget_opens_once_after_setup_and_autostart_is_set_once() {
         let windows = Windows::default();
         *lock(&windows.panel) = Some(Panel::Onboarding);
         let done = AtomicBool::new(false);
         // The command marks it before it answers, so the panel cannot close first.
         assert!(crate::finish_onboarding(&done, &windows, true));
         assert!(windows.panel_closed());
-        // The delayed snapshots arrive with the panel gone: an older one, then the newest.
-        assert!(!crate::finish_onboarding(&done, &windows, false));
-        crate::finish_onboarding(&done, &windows, true);
+        // A backup restored later does not count as a new setup.
+        assert!(!crate::finish_onboarding(&done, &windows, true));
         assert!(!windows.panel_closed());
+        // After an erase, setup starts over.
+        assert!(!crate::finish_onboarding(&done, &windows, false));
+        assert!(crate::finish_onboarding(&done, &windows, true));
     }
 
     #[test]

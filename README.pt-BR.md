@@ -36,7 +36,7 @@
 
   <img width="380" src="docs/images/history.pt-BR.png" alt="O histórico: sete dias como copos enchendo e as bebidas de hoje">
 
-- **Fazer pausas curtas, se quiser.** Ligue lembretes para descansar os olhos, se alongar ou se mexer um pouco. Cada um começa desligado e pode mandar uma notificação ou só dar vida ao ponto do ícone: ele pinga, olha para os lados, se estica ou rola. A pausa para os olhos tem uma contagem de 20 segundos, que pode terminar com um som suave para você saber a hora de voltar.
+- **Fazer pausas curtas, se quiser.** Ligue lembretes para descansar os olhos, se alongar ou se mexer um pouco. Cada um começa desligado e pode mandar uma notificação ou só dar vida ao ponto do ícone: ele balança como uma gota, olha para os lados, se estica ou rola. A pausa para os olhos tem uma contagem de 20 segundos, que pode terminar com um som suave para você saber a hora de voltar.
 - **Trabalhar sem apito o dia todo.** Os lembretes esperam você parar de digitar, mas só por alguns minutos. Se você sair da frente do computador, o da água espera a sua volta, e o tempo fora já conta como pausa. Água e pausas, juntas, ficam em até duas notificações por hora, fora um aviso de água que você adiar.
 - **Claro ou escuro.** O Wavy segue o seu computador, ou você escolhe nos Ajustes.
 - **Ter uma meta que faz sentido.** Responda a poucas perguntas para receber uma sugestão ou escolha a sua própria meta.

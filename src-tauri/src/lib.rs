@@ -219,14 +219,13 @@ fn finish_onboarding(done: &AtomicBool, windows: &Windows, onboarded: bool) -> b
     !done.swap(onboarded, AcqRel) && onboarded
 }
 
-fn note_onboarded(app: &AppHandle, shell: &Shell, snapshot: &Snapshot) {
+/// Called by the commands that change it: the end of setup, a restore and an erase. The snapshots in
+/// `publish` cannot do it: one from before the command may still arrive after it.
+fn note_onboarded(app: &AppHandle, shell: &Shell, onboarded: bool) {
     // Only here, never at start: repeating it would undo a choice made in the system's settings.
     // A development build must not register itself.
-    if finish_onboarding(
-        &shell.onboarded,
-        &app.state::<Windows>(),
-        snapshot.onboarded,
-    ) && !cfg!(debug_assertions)
+    if finish_onboarding(&shell.onboarded, &app.state::<Windows>(), onboarded)
+        && !cfg!(debug_assertions)
     {
         autostart::set(true);
     }
@@ -237,7 +236,6 @@ fn publish(app: &AppHandle, snapshot: &Snapshot) {
     let Some(shell) = app.try_state::<Shell>() else {
         return;
     };
-    note_onboarded(app, &shell, snapshot);
     let old_locale = std::mem::replace(&mut *lock(&shell.locale), snapshot.locale);
     if old_locale != snapshot.locale {
         windows::retitle_panel(app, snapshot.locale);

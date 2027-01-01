@@ -4,6 +4,24 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-31
+
+### Changed
+
+- The dot on the tray icon keeps moving for as long as a reminder is open. Before, it stopped after about ten seconds. It still stands still when your system reduces motion.
+- The water reminder has a new sign: a drop that hangs from its tip and swings.
+
+### Fixed
+
+- The sign of a test water reminder stays on the icon until you answer it, log a drink, open the widget or pause. Before, it disappeared after about ten seconds.
+- A change made in **Settings** just before closing the window is saved, even while an earlier one is still being saved.
+- On Linux without a tray icon, Wavy no longer closes by itself now and then at the end of setup.
+
+### Known limits
+
+- Quitting Wavy from the menu right after a change in **Settings**, while an earlier one is still being saved, can lose the last change.
+- macOS and Linux were tested by the automatic checks only, not by hand.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

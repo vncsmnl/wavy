@@ -8,7 +8,7 @@ use wavy_core::{BreakResponse, ErrorCode};
 use wavy_engine::{Notifier, Reminder, ReminderAction};
 
 use crate::platform::notify::{Answer, Message, Notifications};
-use crate::{act, windows};
+use crate::{act, tray, windows};
 
 pub struct Reminders {
     app: AppHandle,
@@ -22,6 +22,9 @@ impl Reminders {
             if let Some(version) = id.strip_prefix("update:") {
                 let _ = crate::updates::open(version);
                 return;
+            }
+            if matches!(answer, Answer::Log(_) | Answer::Snooze) {
+                tray::end_water_test(&handle, Some(id));
             }
             let id = id.to_owned();
             match answer {
