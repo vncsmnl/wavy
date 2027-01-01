@@ -32,6 +32,8 @@ const GAP: f64 = 8.0;
 /// focus too, and has to arrive within this time to still find the widget open.
 const FOCUS_SETTLES: Duration = Duration::from_millis(100);
 const DRAG_STARTS: Duration = Duration::from_millis(250);
+/// How long a closed panel stays hidden before it goes, so its page can send the last changes.
+const PANEL_LINGERS: Duration = Duration::from_secs(1);
 /// `--bg-tile` of each appearance, so opening or resizing the panel does not flash the other one.
 const PANEL_DARK: Color = Color(0x1b, 0x1b, 0x1d, 0xff);
 const PANEL_LIGHT: Color = Color(0xff, 0xff, 0xff, 0xff);
@@ -63,6 +65,8 @@ pub struct Windows {
     icon: Mutex<Option<Area>>,
     widget: Mutex<Widget>,
     panel: Mutex<Option<Panel>>,
+    /// The user closed the panel, and its page is finishing. Opening a panel again keeps it.
+    panel_closing: AtomicBool,
     /// Onboarding just finished, so the widget opens when its panel is gone.
     first_look: AtomicBool,
 }
@@ -635,6 +639,7 @@ pub fn open_panel(app: &AppHandle, panel: Panel) -> tauri::Result<()> {
     // The widget stays on top, so it would cover the panel.
     let widget = windows.widget(Widget::close_any);
     *lock(&windows.panel) = Some(panel);
+    windows.panel_closing.store(false, Relaxed);
     let title = panel_title(crate::locale(app), panel);
 
     if let Some(window) = app.get_webview_window(PANEL) {
@@ -745,6 +750,22 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         WindowEvent::Focused(focused) => {
             let loss = windows.widget(|widget| widget.focus(window.label(), *focused));
             settle(window.app_handle(), loss);
+        }
+        WindowEvent::CloseRequested { api, .. } if window.label() == PANEL => {
+            // A change made during an earlier save waits in the page, which still has to send it.
+            if window.hide().is_ok() {
+                api.prevent_close();
+                windows.panel_closing.store(true, Relaxed);
+                let app = window.app_handle().clone();
+                spawn_blocking(move || {
+                    std::thread::sleep(PANEL_LINGERS);
+                    let windows = app.state::<Windows>();
+                    let _opening = lock(&windows.opening);
+                    if windows.panel_closing.swap(false, Relaxed) {
+                        destroy(&app, Some(PANEL.to_owned()));
+                    }
+                });
+            }
         }
         WindowEvent::Destroyed if window.label() == PANEL => {
             if let Some(shell) = window.try_state::<crate::Shell>() {
