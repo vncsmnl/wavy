@@ -812,7 +812,9 @@ export async function mockCall<K extends keyof Commands>(
         screening: null,
         professionalMl: null,
       };
-      return publish() as CommandResult<K>;
+      const snap = publish();
+      emit("wavy://panel", "onboarding");
+      return snap as CommandResult<K>;
     }
 
     case "open_panel": {

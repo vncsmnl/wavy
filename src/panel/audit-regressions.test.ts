@@ -1791,6 +1791,21 @@ describe("Panel motion", () => {
   });
 });
 
+it("erases once and leaves opening the setup panel to the engine", async () => {
+  window.history.replaceState(null, "", "/panel.html?screen=erase#settings");
+  const erased = makeSnapshot({ onboarded: false, pureMl: 0 });
+  mockCall.mockImplementation(async (name: CommandName) =>
+    name === "get_settings" ? makeSettings() : name === "erase_all" ? erased : null,
+  );
+  const { store } = makeStore(makeSnapshot());
+  await store.start();
+  await new SettingsView(document.getElementById("app")!, store).mount();
+  document.querySelector<HTMLButtonElement>(".btn--danger-solid")!.click();
+  await flush();
+  expect(mockCall.mock.calls.slice(1)).toEqual([["erase_all", { confirmed: true }]]);
+  expect(store.snapshot).toEqual(erased);
+});
+
 describe("Settings edits and restore", () => {
   const app = () => document.getElementById("app")!;
   const key = (name: string) => app().querySelector<HTMLButtonElement>(`[data-focus-key="${name}"]`)!;

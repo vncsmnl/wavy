@@ -1639,8 +1639,8 @@ export class SettingsView {
                 const startGen = this.store.generation;
                 const snap = await call("erase_all", { confirmed: true });
                 if (!this.isAlive()) return;
+                // Erasing opens the setup panel by itself.
                 this.store.applyMutationResult(snap, startGen);
-                await call("open_panel", { panel: "onboarding" });
               },
               { lock: true },
             ),
