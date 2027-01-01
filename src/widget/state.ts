@@ -7,6 +7,7 @@ import type {
   PauseFor,
   Snapshot,
 } from "../shared/contract";
+import { newEntryId } from "../shared/dom";
 import { toErrorCode } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
 
@@ -38,13 +39,6 @@ export interface WidgetUiState {
 
 const DEFAULT_UNDO_MS = 10_000;
 
-function defaultMakeId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `w-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-}
-
 /** Pure preset list excluding the quick volume (falls back to 5 values if quick is custom). */
 export function secondaryVolumes(quickMl: number): number[] {
   const all = [150, 250, 350, 500, 750, 1000];
@@ -75,7 +69,7 @@ export class WidgetController {
   constructor(store: SnapshotStore, deps: WidgetDeps) {
     this.store = store;
     this.deps = deps;
-    this.makeId = deps.makeId ?? defaultMakeId;
+    this.makeId = deps.makeId ?? newEntryId;
     this.undoMs = deps.undoMs ?? DEFAULT_UNDO_MS;
   }
 

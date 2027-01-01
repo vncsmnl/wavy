@@ -22,6 +22,7 @@ import {
   extractLocalTimeInput,
   localDayOf,
   monthRange,
+  newEntryId,
   parseDay,
   shiftMonth,
 } from "../shared/dom";
@@ -57,12 +58,6 @@ type HistoryTab = "week" | "month" | "notices";
 // The engine accepts a rolling window, including part of the oldest local day.
 const MAX_AGE_MS = 366 * 24 * 60 * 60 * 1000;
 const NOW_MS = 5 * 60 * 1000;
-
-function newEntryId(): string {
-  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `h-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-}
 
 export class HistoryView {
   private readonly container: HTMLElement;
