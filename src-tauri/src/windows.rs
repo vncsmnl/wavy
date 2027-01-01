@@ -18,7 +18,7 @@ use wavy_core::i18n::text;
 use wavy_core::{Locale, Theme as Appearance};
 
 use crate::lock;
-use crate::tray::Tray;
+use crate::tray::{self, Tray};
 
 const PANEL: &str = "panel";
 
@@ -402,6 +402,7 @@ fn inside(x: f64, y: f64, width: f64, height: f64, work: Area) -> Area {
 pub fn show_widget(app: &AppHandle) {
     // Before the wait for another thread, so a reminder answered meanwhile does not close it.
     app.state::<Windows>().widget(Widget::claim);
+    tray::end_water_test(app, None);
     let app = app.clone();
     spawn_blocking(move || {
         if open_widget(&app, None).is_err() {
@@ -612,6 +613,7 @@ pub fn icon_released(app: &AppHandle) {
     match windows.widget(Widget::release) {
         None => show_widget(app),
         Some(label) => {
+            tray::end_water_test(app, None);
             windows.widget(|widget| widget.close(&label));
             destroy(app, Some(label));
         }
@@ -745,6 +747,10 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
         WindowEvent::Focused(focused) => {
             let loss = windows.widget(|widget| widget.focus(window.label(), *focused));
             settle(window.app_handle(), loss);
+            // A widget that stands in for the test notification is opened by touching it.
+            if *focused && window.label() != PANEL {
+                tray::end_water_test(window.app_handle(), None);
+            }
         }
         WindowEvent::Destroyed if window.label() == PANEL => {
             if let Some(shell) = window.try_state::<crate::Shell>() {

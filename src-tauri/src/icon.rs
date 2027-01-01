@@ -9,7 +9,7 @@ use wavy_core::{BreakKind, Mode, Snapshot};
 pub const LEVELS: u32 = 5;
 const FRAMES: usize = 16;
 /// Signs move slowly enough to follow.
-pub const SIGN_FRAMES: usize = 32;
+const SIGN_FRAMES: usize = 32;
 const SIZE: usize = 32;
 /// See-through pixels around the drawing. macOS stretches the image to the 22 points of the menu bar,
 /// where its own icons are about 16 points tall.
@@ -92,40 +92,32 @@ impl Icon {
         }
     }
 
-    /// One loop with the sign moving. Empty when nothing moves.
+    /// One loop. Empty when nothing moves.
     pub fn frames(self) -> Vec<Image<'static>> {
         let count = match self {
             Self::Water(1..=LEVELS) => FRAMES,
             Self::Reminder(..) => SIGN_FRAMES,
             Self::Water(_) | Self::Paused => 0,
         };
-        (0..count).map(|i| self.shown(i, i)).collect()
-    }
-
-    /// One loop with the sign at rest, where only the water moves.
-    pub fn resting_frames(self) -> Vec<Image<'static>> {
-        match self {
-            Self::Reminder(1..=LEVELS, _) => (0..FRAMES).map(|i| self.shown(i, 0)).collect(),
-            _ => Vec::new(),
-        }
+        (0..count).map(|i| self.shown(i)).collect()
     }
 
     pub fn image(self) -> Image<'static> {
-        self.shown(0, 0)
+        self.shown(0)
     }
 
     /// One frame the way this system needs it.
-    fn shown(self, water_index: usize, sign_index: usize) -> Image<'static> {
-        with_margin(&self.draw(water_index, sign_index, OPACITY_ONLY), MARGIN)
+    fn shown(self, index: usize) -> Image<'static> {
+        with_margin(&self.draw(index, OPACITY_ONLY), MARGIN)
     }
 
-    fn draw(self, water_index: usize, sign_index: usize, opacity_only: bool) -> Image<'static> {
+    fn draw(self, index: usize, opacity_only: bool) -> Image<'static> {
         let (level, dot) = match self {
             Self::Water(level) => (level.min(LEVELS), None),
-            Self::Reminder(level, sign) => (level.min(LEVELS), Some(Dot::new(sign, sign_index))),
+            Self::Reminder(level, sign) => (level.min(LEVELS), Some(Dot::new(sign, index))),
             Self::Paused => (0, None),
         };
-        let phase = (water_index % FRAMES) as f32 / FRAMES as f32;
+        let phase = (index % FRAMES) as f32 / FRAMES as f32;
         let empty_alpha = if opacity_only { EMPTY_ALPHA } else { 255 };
         let mut rgba = Vec::with_capacity(SIZE * SIZE * 4);
         for (i, pixel) in MASK.iter().enumerate() {
@@ -234,10 +226,6 @@ impl Dot {
                 let x = DOT.0 - 0.6 + 4.2 * turn.sin();
                 Self {
                     x,
-        let (x, y) = match self.drop {
-            Some(angle) => turned_back(x, y, angle),
-            None => (x, y),
-        };
                     y: 9.7 - 0.2 * (x - DOT.0 + 0.6).powi(2),
                     ..rest
                 }
@@ -246,25 +234,29 @@ impl Dot {
     }
 
     fn covers(&self, x: f32, y: f32) -> bool {
+        let (x, y) = match self.drop {
+            Some(angle) => turned_back(x, y, angle),
+            None => (x, y),
+        };
         let (dx, dy) = (x - self.x, y - self.y);
         let (width, height) = self.size;
         let round = distance_squared(dx / width, dy / height) <= 1.0;
         // The sides of the point touch the circle.
         let point = self.drop.is_some()
             && (-1.75 * width..-0.57 * width).contains(&dy)
-/// Undoes a turn around `PIVOT`.
-fn turned_back(x: f32, y: f32, angle: f32) -> (f32, f32) {
-    let (sin, cos) = angle.sin_cos();
-    let (dx, dy) = (x - PIVOT.0, y - PIVOT.1);
-    (PIVOT.0 + cos * dx + sin * dy, PIVOT.1 - sin * dx + cos * dy)
-}
-
             && dx.abs() <= (dy + 1.75 * width) * 0.696;
         let pupil = self
             .pupil
             .is_some_and(|look| distance_squared(dx - look, dy) <= 1.75 * 1.75);
         (round || point) && !pupil
     }
+}
+
+/// Undoes a turn around `PIVOT`.
+fn turned_back(x: f32, y: f32, angle: f32) -> (f32, f32) {
+    let (sin, cos) = angle.sin_cos();
+    let (dx, dy) = (x - PIVOT.0, y - PIVOT.1);
+    (PIVOT.0 + cos * dx + sin * dy, PIVOT.1 - sin * dx + cos * dy)
 }
 
 struct Coverage {
@@ -417,19 +409,27 @@ mod tests {
         for sign in SIGNS {
             let icon = Icon::Reminder(3, sign);
             assert_eq!(icon.frames().len(), SIGN_FRAMES);
-            assert_eq!(icon.resting_frames().len(), FRAMES);
-            assert_eq!(icon.resting_frames()[0].rgba(), icon.frames()[0].rgba());
-            assert!(Icon::Reminder(0, sign).resting_frames().is_empty());
             for opacity_only in [false, true] {
-                let draw = |index| icon.draw(0, index, opacity_only);
+                let draw = |index| icon.draw(index, opacity_only);
                 assert_eq!(draw(0).rgba(), draw(SIGN_FRAMES).rgba());
-                assert!((1..SIGN_FRAMES).any(|i| draw(i).rgba() != draw(0).rgba()));
-                let water = Icon::Water(3).draw(0, 0, opacity_only);
-                let solid = Icon::Water(3).draw(0, 0, false);
+                let solid = Icon::Water(3).draw(0, false);
+                let mut moves = false;
                 for index in 0..SIGN_FRAMES {
+                    let water = Icon::Water(3).draw(index, opacity_only);
                     // The dot never covers the logo. Only at the edge do they share pixels.
                     let frame = draw(index);
                     let pixels = water.rgba().chunks(4).zip(frame.rgba().chunks(4));
+                    let mut inside = pixels.zip(solid.rgba().chunks(4));
+                    assert!(inside.all(|((water, frame), solid)| solid[3] < 255 || water == frame));
+                    // Without water only the sign can move.
+                    let sign_only = |i| Icon::Reminder(0, sign).draw(i, opacity_only);
+                    moves |= sign_only(index).rgba() != sign_only(0).rgba();
+                }
+                assert!(moves);
+            }
+        }
+    }
+
     #[test]
     fn the_drop_swings_whole_between_the_edges_and_the_wave() {
         let count = (SIZE * SAMPLES) as i32;
@@ -472,13 +472,6 @@ mod tests {
         assert!((middles[16] - PIVOT.0).abs() < 0.1);
     }
 
-                    let mut inside = pixels.zip(solid.rgba().chunks(4));
-                    assert!(inside.all(|((water, frame), solid)| solid[3] < 255 || water == frame));
-                }
-            }
-        }
-    }
-
     #[test]
     fn a_passive_diary_shows_no_progress() {
         let passive = Snapshot {
@@ -498,7 +491,7 @@ mod tests {
             .chain([Icon::Paused])
             .chain(SIGNS.map(|sign| Icon::Reminder(0, sign)))
             .map(|icon| {
-                icon.draw(0, 0, true)
+                icon.draw(0, true)
                     .rgba()
                     .iter()
                     .skip(3)
@@ -513,14 +506,14 @@ mod tests {
     #[test]
     fn corners_are_transparent_and_empty_water_is_weaker() {
         for icon in (0..=LEVELS).map(Icon::Water).chain([Icon::Paused]) {
-            let image = icon.draw(0, 0, OPACITY_ONLY);
+            let image = icon.draw(0, OPACITY_ONLY);
             for (x, y) in [(0, 0), (SIZE - 1, 0), (0, SIZE - 1), (SIZE - 1, SIZE - 1)] {
                 let at = (y * SIZE + x) * 4;
                 assert_eq!(&image.rgba()[at..at + 4], &[0; 4]);
             }
         }
-        let empty = Icon::Water(0).draw(0, 0, true);
-        let full = Icon::Water(LEVELS).draw(0, 0, true);
+        let empty = Icon::Water(0).draw(0, true);
+        let full = Icon::Water(LEVELS).draw(0, true);
         let center = (18 * SIZE + 16) * 4 + 3;
         assert_eq!(empty.rgba()[center], EMPTY_ALPHA as u8);
         assert!(full.rgba()[center] >= 200);
@@ -528,7 +521,7 @@ mod tests {
 
     #[test]
     fn a_margin_surrounds_the_drawing_without_changing_it() {
-        let drawing = Icon::Water(3).draw(0, 0, true);
+        let drawing = Icon::Water(3).draw(0, true);
         assert_eq!(with_margin(&drawing, 0).rgba(), drawing.rgba());
         let framed = with_margin(&drawing, 4);
         assert_eq!((framed.width(), framed.height()), (40, 40));
@@ -546,15 +539,15 @@ mod tests {
     #[test]
     fn in_color_the_body_is_solid_and_the_water_rises_inside_it() {
         let at = (18 * SIZE + 16) * 4;
-        let pixel = |level| Icon::Water(level).draw(0, 0, false).rgba()[at..at + 4].to_vec();
+        let pixel = |level| Icon::Water(level).draw(0, false).rgba()[at..at + 4].to_vec();
         assert_eq!(pixel(0)[..], [0x4a, 0xce, 0xfd, 255]);
         assert_eq!(pixel(LEVELS)[..], [0x0a, 0x82, 0xfc, 255]);
         let images: std::collections::HashSet<Vec<u8>> = (0..=LEVELS)
-            .map(|level| Icon::Water(level).draw(0, 0, false).rgba().to_vec())
+            .map(|level| Icon::Water(level).draw(0, false).rgba().to_vec())
             .collect();
         assert_eq!(images.len(), LEVELS as usize + 1);
         let frames: std::collections::HashSet<Vec<u8>> = (0..FRAMES)
-            .map(|i| Icon::Water(1).draw(i, 0, false).rgba().to_vec())
+            .map(|i| Icon::Water(1).draw(i, false).rgba().to_vec())
             .collect();
         assert_eq!(frames.len(), FRAMES);
     }
@@ -566,7 +559,7 @@ mod tests {
         }
         for icon in (1..=LEVELS).map(Icon::Water) {
             assert_eq!(icon.frames().len(), FRAMES);
-            let frames: Vec<_> = (0..=FRAMES).map(|i| icon.draw(i, 0, true)).collect();
+            let frames: Vec<_> = (0..=FRAMES).map(|i| icon.draw(i, true)).collect();
             assert_eq!(frames[FRAMES].rgba(), frames[0].rgba());
             for (i, frame) in frames[..FRAMES].iter().enumerate() {
                 assert!(frames[..i].iter().all(|other| other.rgba() != frame.rgba()));

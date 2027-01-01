@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use wavy_core::{
     BreakKind, BreakResponse, EntryEdit, ErrorCode, Evaluation, GoalInput, History, ImportPreview,
-    NewEntry, Notice, PauseRequest, Preferences, Profile, Settings, Snapshot,
+    NewEntry, Notice, NoticeStatus, PauseRequest, Preferences, Profile, Settings, Snapshot,
 };
 use wavy_engine::{Engine, ExportFormat, Result};
 
@@ -169,7 +169,10 @@ pub async fn request_notifications(app: AppHandle) -> Result<Permission> {
 #[tauri::command]
 pub async fn test_notification(app: AppHandle) -> Result<Notice> {
     let notice = engine(app.clone(), |engine| engine.test_notification()).await?;
-    tray::show_water_test(&app);
+    // Without a notification there is nothing to answer, and a quick answer may have come already.
+    if notice.status == NoticeStatus::Accepted && notice.response.is_none() {
+        tray::begin_water_test(&app, notice.id.clone());
+    }
     Ok(notice)
 }
 
