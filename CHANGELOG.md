@@ -16,6 +16,7 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 - The sign of a test water reminder stays on the icon until you answer it, log a drink, open the widget or pause. Before, it disappeared after about ten seconds.
 - A change made in **Settings** just before closing the window is saved, even while an earlier one is still being saved.
 - On Linux without a tray icon, Wavy no longer closes by itself now and then at the end of setup.
+- On Linux, the library that talks to the desktop is up to date, with a fix for a fault that could make a program stop answering.
 
 ### Known limits
 
