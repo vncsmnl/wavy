@@ -10,43 +10,13 @@ vi.mock("../shared/api", () => ({
 }));
 
 import { SnapshotStore } from "../shared/store";
+import { flush, makeSnapshot as makeDaySnapshot } from "../shared/testing";
 import { WidgetController } from "./state";
 import { WidgetView } from "./view";
 import { Swell } from "./swell";
 
 function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
-  return {
-    day: "2026-12-30",
-    pureMl: 1000,
-    otherMl: 0,
-    goalMl: 2000,
-    mode: "active",
-    hold: null,
-    nextMs: new Date(2026, 11, 30, 18, 0, 0, 0).getTime(),
-    paused: null,
-    level: 3,
-    ignored: 0,
-    messageId: "widget.normal.1",
-    openNoticeId: "n-1",
-    waterDueNow: false,
-    nextBreak: null,
-    openBreak: null,
-    intervalMin: 120,
-    quickMl: 250,
-    snoozeMin: 10,
-    breakSound: false,
-    availableUpdate: null,
-    onboarded: true,
-    locale: "en",
-    theme: "system",
-    ...overrides,
-  };
-}
-
-async function flush(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) {
-    await Promise.resolve();
-  }
+  return makeDaySnapshot({ openNoticeId: "n-1", ...overrides });
 }
 
 beforeEach(() => {

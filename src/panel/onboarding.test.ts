@@ -2,42 +2,15 @@ import { preferences as defaultPreferences } from "../shared/fixtures";
 import { describe, expect, it, vi } from "vitest";
 import type { Evaluation, GoalInput, Preferences, Profile, Snapshot } from "../shared/contract";
 import { t } from "../shared/i18n";
+import { makeNoGoalSnapshot } from "../shared/testing";
 import { homeKey, OnboardingFlow } from "./onboarding";
 
-function makeSnap(): Snapshot {
-  return {
-    day: "2026-12-30",
-    pureMl: 0,
-    otherMl: 0,
-    goalMl: null,
-    mode: "noGoal",
-    hold: null,
-    nextMs: null,
-    paused: null,
-    level: 3,
-    ignored: 0,
-    messageId: "widget.noGoal.1",
-    openNoticeId: null,
-    waterDueNow: false,
-    nextBreak: null,
-    openBreak: null,
-    intervalMin: 120,
-    quickMl: 250,
-    snoozeMin: 10,
-    breakSound: false,
-    availableUpdate: null,
-    onboarded: true,
-    locale: "en",
-    theme: "system",
-  };
-}
-
 function makeDeps(evalResult: Evaluation) {
-  const saveProfile = vi.fn<(p: Profile, g: GoalInput) => Promise<Snapshot>>(async () => makeSnap());
+  const saveProfile = vi.fn<(p: Profile, g: GoalInput) => Promise<Snapshot>>(async () => makeNoGoalSnapshot());
   const requestNotifications = vi.fn(async () => "granted");
   const closeWindow = vi.fn(async () => null);
   const evaluateProfile = vi.fn(async () => evalResult);
-  const savePreferences = vi.fn(async (_preferences: Preferences) => makeSnap());
+  const savePreferences = vi.fn(async (_preferences: Preferences) => makeNoGoalSnapshot());
   return {
     deps: { evaluateProfile, savePreferences, saveProfile, requestNotifications, closeWindow },
     saveProfile,

@@ -504,21 +504,86 @@ fn interval_and_post_entry_grid() {
 #[test]
 fn cooldown_and_rolling_window() {
     let timestamp = |ms| Timestamp::from_millisecond(ms).unwrap();
-    for (minutes, allowed) in [
-        (vec![-9], false),
-        (vec![-10], true),
-        (vec![-59, -10], false),
-        (vec![-10, -60], true),
-        (vec![60], false),
-        (vec![61], true),
-        (vec![0, -61], false),
+    for (kind, minutes, allowed) in [
+        (NoticeKind::Normal, vec![-9], false),
+        (NoticeKind::Normal, vec![-10], true),
+        (NoticeKind::Normal, vec![-59, -10], false),
+        (NoticeKind::Normal, vec![-10, -60], true),
+        (NoticeKind::Normal, vec![60], false),
+        (NoticeKind::Normal, vec![61], true),
+        (NoticeKind::Normal, vec![0, -61], false),
+        (NoticeKind::Snooze, vec![-9], false),
+        (NoticeKind::Snooze, vec![-59, -10], true),
+        (NoticeKind::Snooze, vec![-59, -20, -10], true),
+        (NoticeKind::Snooze, vec![-59, -9], false),
+        (NoticeKind::Snooze, vec![30, -10], false),
     ] {
         let attempts: Vec<_> = minutes
             .iter()
             .map(|minute| timestamp(minute * 60_000))
             .collect();
-        assert_eq!(may_attempt(timestamp(0), &attempts), allowed, "{minutes:?}");
+        assert_eq!(
+            may_attempt(timestamp(0), kind, &attempts),
+            allowed,
+            "{kind:?} {minutes:?}"
+        );
     }
+}
+
+#[test]
+fn ids_labels_and_goal_inputs() {
+    assert!(valid_id("a-1B"));
+    assert!(valid_id(&"a".repeat(64)));
+    assert!(!valid_id(""));
+    assert!(!valid_id(&"a".repeat(65)));
+    assert!(!valid_id("a_b"));
+
+    assert_eq!(clean_label(None), Ok(None));
+    assert_eq!(clean_label(Some("   ".into())), Ok(None));
+    assert_eq!(clean_label(Some(" tea ".into())), Ok(Some("tea".into())));
+    assert_eq!(clean_label(Some("a".repeat(80))), Ok(Some("a".repeat(80))));
+    assert_eq!(
+        clean_label(Some("a".repeat(81))),
+        Err(ErrorCode::InvalidInput)
+    );
+    assert_eq!(
+        clean_label(Some("a\nb".into())),
+        Err(ErrorCode::InvalidInput)
+    );
+
+    let base = Goal {
+        id: "g".into(),
+        effective_day: "2026-12-30".parse().unwrap(),
+        method: Method::Off,
+        pure_ml: None,
+        total_ml: None,
+        food_ml: None,
+        drinks_ml: None,
+        created_ms: 0,
+    };
+    assert_eq!(goal_input(&base), GoalInput::Off);
+    assert_eq!(
+        goal_input(&Goal {
+            method: Method::Manual,
+            pure_ml: Some(2000),
+            ..base.clone()
+        }),
+        GoalInput::Manual { pure_ml: 2000 }
+    );
+    assert_eq!(
+        goal_input(&Goal {
+            method: Method::Efsa,
+            pure_ml: Some(1800),
+            total_ml: Some(2500),
+            food_ml: Some(500),
+            drinks_ml: Some(200),
+            ..base
+        }),
+        GoalInput::Efsa {
+            food_ml: 500,
+            drinks_ml: 200,
+        }
+    );
 }
 
 #[test]

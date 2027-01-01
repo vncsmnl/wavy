@@ -16,17 +16,6 @@ const MESSAGE_CATALOGUES: Record<Locale, Catalogue> = {
   "pt-BR": ptBrMessages,
 };
 
-const fallbackMessages: Record<Locale, Catalogue> = {
-  en: {},
-  "pt-BR": {},
-};
-
-/** Used only by the dev/mock module so scenes stay readable if messages.json is incomplete. */
-export function registerFallbackMessages(map: Record<Locale, Catalogue>): void {
-  Object.assign(fallbackMessages.en, map.en);
-  Object.assign(fallbackMessages["pt-BR"], map["pt-BR"]);
-}
-
 function interpolate(template: string, params?: Record<string, string | number>): string {
   if (!params) return template;
   return template.replace(/\{(\w+)\}/g, (_match, name: string) => {
@@ -76,8 +65,6 @@ export function msg(locale: Locale, key: string, fallback = ""): string {
   if (primary !== undefined && primary !== "") return primary;
   const enPrimary = MESSAGE_CATALOGUES.en[key];
   if (enPrimary !== undefined && enPrimary !== "") return enPrimary;
-  const devFallback = fallbackMessages[locale][key] ?? fallbackMessages.en[key];
-  if (devFallback !== undefined && devFallback !== "") return devFallback;
   return fallback;
 }
 

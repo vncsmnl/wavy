@@ -93,10 +93,11 @@ fn a_pause_between_the_reservation_and_the_show_wins() {
     let target: Arc<Mutex<Option<Arc<Engine>>>> = Arc::default();
     let inside = target.clone();
     let notifier = Arc::new(FakeNotifier::default());
-    let engine = Engine::open(
+    let engine = Engine::open_with_presence(
         config(&rig.dir),
         rig.clock.clone(),
         notifier.clone(),
+        Arc::new(|| None),
         Arc::new(move |snapshot| {
             let engine = lock(&inside).clone();
             if let Some(engine) = engine.filter(|_| snapshot.open_notice_id.is_some()) {
@@ -213,10 +214,11 @@ fn the_callback_may_use_the_engine_and_may_panic() {
     let engine: Arc<Mutex<Option<Arc<Engine>>>> = Arc::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let (inside, counted) = (engine.clone(), calls.clone());
-    let opened = Engine::open(
+    let opened = Engine::open_with_presence(
         config(&dir),
         Arc::new(FakeClock(Mutex::new(at("2026-12-30 09:00")))),
         Arc::new(FakeNotifier::default()),
+        Arc::new(|| None),
         Arc::new(move |_| {
             let engine = lock(&inside).clone().unwrap();
             match counted.fetch_add(1, Ordering::SeqCst) {

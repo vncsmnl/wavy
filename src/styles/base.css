@@ -532,7 +532,7 @@ button[aria-disabled="true"] {
 
 @keyframes switch-slide {
   from {
-    transform: var(--knob-from, translateX(var(--knob-start)));
+    transform: translateX(var(--knob-start));
     animation-timing-function: var(--ease-in-out);
   }
   38% { transform: translateX(var(--knob-overshoot)); }
@@ -632,11 +632,6 @@ button[aria-disabled="true"] {
 
 .chip:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--bg-el-hover);
-}
-
-.chip.is-active {
-  background: var(--blue);
-  color: #ffffff;
 }
 
 /* Hairline rows */
@@ -788,7 +783,6 @@ button[aria-disabled="true"] {
 
   .btn--primary,
   .btn--primary:hover:not(:disabled, [aria-disabled="true"]),
-  .chip.is-active,
   .segmented__btn.is-active {
     forced-color-adjust: none;
     background: Highlight;

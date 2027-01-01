@@ -1,7 +1,7 @@
 //! Profile evaluation and goal rules. See docs/SCIENTIFIC_REFERENCES.md.
 use crate::{
-    Activity, ErrorCode, Evaluation, EvaluationStatus, GoalInput, Heat, Mode, Preferences, Profile,
-    Reason, Screening, Sex, schedule,
+    Activity, ErrorCode, Evaluation, EvaluationStatus, Goal, GoalInput, Heat, Method, Mode,
+    Preferences, Profile, Reason, Screening, Sex, schedule,
 };
 
 /// Logged volume in 60 minutes, or goal per waking hour, that stops reminders.
@@ -10,6 +10,7 @@ pub const MAX_ML_PER_HOUR: u32 = 700;
 pub const MAX_ENTRY_ML: u32 = 5_000;
 /// Largest goal accepted. A typing guard, not a safe amount.
 pub const MAX_GOAL_ML: u32 = 10_000;
+const MAX_LABEL_CHARS: usize = 80;
 
 fn blocked_reason(profile: &Profile) -> Option<Reason> {
     if profile.screening == Some(Screening::Yes) {
@@ -193,5 +194,33 @@ pub fn validate_volume(ml: u32) -> Result<(), ErrorCode> {
         Ok(())
     } else {
         Err(ErrorCode::InvalidInput)
+    }
+}
+
+pub fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// Trims, and turns an empty label into none.
+pub fn clean_label(label: Option<String>) -> Result<Option<String>, ErrorCode> {
+    let label = label.map(|text| text.trim().to_owned()).unwrap_or_default();
+    if label.chars().count() > MAX_LABEL_CHARS || label.chars().any(char::is_control) {
+        return Err(ErrorCode::InvalidInput);
+    }
+    Ok(Some(label).filter(|text| !text.is_empty()))
+}
+
+/// The input that would produce this stored goal.
+pub fn goal_input(goal: &Goal) -> GoalInput {
+    match (goal.method, goal.pure_ml) {
+        (Method::Off, _) | (_, None) => GoalInput::Off,
+        (Method::Manual, Some(pure_ml)) => GoalInput::Manual { pure_ml },
+        (Method::Efsa, Some(_)) => GoalInput::Efsa {
+            food_ml: goal.food_ml.unwrap_or(0),
+            drinks_ml: goal.drinks_ml.unwrap_or(0),
+        },
     }
 }

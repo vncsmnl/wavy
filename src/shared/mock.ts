@@ -20,44 +20,9 @@ import type {
   Snapshot,
 } from "./contract";
 import { addDays, formatDay, parseDay } from "./dom";
-import { registerFallbackMessages } from "./i18n";
 
 type CommandArgs<K extends keyof Commands> = Commands[K][0];
 type CommandResult<K extends keyof Commands> = Commands[K][1];
-
-// Dev/preview-only fallback lines matching docs/design/png/ in case messages.json lacks a key.
-registerFallbackMessages({
-  "pt-BR": {
-    "widget.normal.1": "O copo tirou férias?",
-    "widget.ignored.1": "Avisos sem registro.",
-    "widget.goalMet.1": "Meta batida. Vai viver.",
-    "widget.paused.1": "Fora do expediente.",
-    "widget.asleep.1": "Até amanhã. Sem culpa.",
-    "widget.zero.1": "Começamos do zero.",
-    "widget.noGoal.1": "Sem meta ainda.",
-    "widget.passive.1": "Só registro, sem avisos.",
-    "widget.tooFast.1": "Avisos em espera.",
-    "notice.2.2": "O copo tirou férias ou você esqueceu de me avisar?",
-    "notice.3.2": "O botão de registrar não morde. Eu, talvez.",
-    "notice.1.4": "Hora de uma pausa. Se já bebeu, é só registrar.",
-    "notice.4.2": "Sem registro no sistema, para fins de auditoria, este copo não existiu.",
-  },
-  en: {
-    "widget.normal.1": "Did the glass quit?",
-    "widget.ignored.1": "No entry on file.",
-    "widget.goalMet.1": "Goal met. Go live.",
-    "widget.paused.1": "Off the clock.",
-    "widget.asleep.1": "See you tomorrow.",
-    "widget.zero.1": "A clean slate.",
-    "widget.noGoal.1": "No goal yet.",
-    "widget.passive.1": "Log only.",
-    "widget.tooFast.1": "Reminders on hold.",
-    "notice.2.2": "Did the glass quit, or did you forget to tell me?",
-    "notice.3.2": "The log button doesn't bite. I might.",
-    "notice.1.4": "Time for a break. Already had some? Just log it.",
-    "notice.4.2": "With no entry on file, for audit purposes this glass never existed.",
-  },
-});
 
 interface MockState {
   scene: string;
@@ -847,7 +812,9 @@ export async function mockCall<K extends keyof Commands>(
         screening: null,
         professionalMl: null,
       };
-      return publish() as CommandResult<K>;
+      const snap = publish();
+      emit("wavy://panel", "onboarding");
+      return snap as CommandResult<K>;
     }
 
     case "open_panel": {

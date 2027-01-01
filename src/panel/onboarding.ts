@@ -20,7 +20,6 @@ import {
   el,
 } from "../shared/dom";
 import {
-  createDeductionDraft,
   createDeductionRows,
   createTimeRangeRows,
   createUnitField,
@@ -30,8 +29,6 @@ import {
   restoreViewFocus,
   seedDeductionDraft,
   setDeductionDraft,
-  validateDeductions,
-  type DeductionDraft,
 } from "../shared/fields";
 import { createIcon } from "../shared/icons";
 import {
@@ -45,6 +42,7 @@ import {
 } from "../shared/i18n";
 import type { SnapshotStore } from "../shared/store";
 import { breakKinds } from "../shared/breaks";
+import { EstimateDraft } from "./estimate";
 import { renderSegmentSelection } from "./segment-arrival";
 
 export type OnboardingStep =
@@ -112,22 +110,18 @@ export class OnboardingFlow {
   private breakOrigin: OnboardingStep = "health";
   private breakBack: OnboardingStep = "health";
   heatAnswer: "no" | "yes" | null = null;
-  foodDraft: DeductionDraft = createDeductionDraft(null);
-  drinksDraft: DeductionDraft = createDeductionDraft(0);
-  lastTotalMl = 2500;
-  evaluation: Evaluation | null = null;
+  readonly estimate: EstimateDraft;
   manualOrigin: "profile" | "estimate" = "profile";
   errorCode: ErrorCode | null = null;
   validationMessage: string | null = null;
   pending = false;
   private disposed = false;
-  private evalSeq = 0;
-  private evalKey: string | null = null;
   private savePrefsQueue: Promise<void> = Promise.resolve();
   private readonly deps: OnboardingDeps;
 
   constructor(deps: OnboardingDeps = defaultDeps) {
     this.deps = deps;
+    this.estimate = new EstimateDraft(deps.evaluateProfile);
   }
 
   dispose(): void {
@@ -172,14 +166,6 @@ export class OnboardingFlow {
         : { ...this.profile, heat: "hot", activity: "high" };
   }
 
-  private makeEvalKey(profile: Profile, foodMl: number | null, drinksMl: number): string {
-    return JSON.stringify([profile, foodMl, drinksMl]);
-  }
-
-  maxDeductionMl(): number {
-    return this.evaluation?.totalMl ?? this.lastTotalMl;
-  }
-
   async proceedFromProfile(): Promise<void> {
     if (this.pending || !this.alive()) return;
     this.errorCode = null;
@@ -190,60 +176,45 @@ export class OnboardingFlow {
       return;
     }
     this.pending = true;
-    const seq = ++this.evalSeq;
-    const parsedDrinks = parseDeduction(this.drinksDraft, this.maxDeductionMl());
+    const { estimate } = this;
+    const parsedDrinks = parseDeduction(estimate.drinks, estimate.maxMl());
     const reqDrinks = parsedDrinks.ok ? parsedDrinks.value : 0;
-    const profileSnap = { ...this.profile };
+    const profile = { ...this.profile };
     try {
-      const ev = await this.deps.evaluateProfile(profileSnap, null, reqDrinks);
-      if (!this.alive() || seq !== this.evalSeq) return;
-      this.evaluation = ev;
-      if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
-      if ((ev.status === "complete" || ev.status === "partial") && ev.pureMl !== null) {
-        const drinksMl = ev.drinksMl ?? reqDrinks;
-        setDeductionDraft(this.foodDraft, ev.foodMl);
-        setDeductionDraft(this.drinksDraft, drinksMl);
-        this.evalKey = this.makeEvalKey(profileSnap, ev.foodMl, drinksMl);
-        this.step = "estimate";
-      } else {
-        this.evalKey = null;
-        this.manualOrigin = "profile";
-        this.step = "manual";
+      const ev = await estimate.request(profile, null, reqDrinks);
+      // A newer request ends the wait itself.
+      if (!ev) return;
+      if (this.alive()) {
+        if ((ev.status === "complete" || ev.status === "partial") && ev.pureMl !== null) {
+          const drinksMl = ev.drinksMl ?? reqDrinks;
+          setDeductionDraft(estimate.food, ev.foodMl);
+          setDeductionDraft(estimate.drinks, drinksMl);
+          estimate.accept(ev, profile, ev.foodMl, drinksMl);
+          this.step = "estimate";
+        } else {
+          this.manualOrigin = "profile";
+          this.step = "manual";
+        }
       }
     } catch (err) {
-      if (this.alive() && seq === this.evalSeq) this.errorCode = toErrorCode(err);
-    } finally {
-      if (seq === this.evalSeq) this.pending = false;
+      if (this.alive()) this.errorCode = toErrorCode(err);
     }
+    this.pending = false;
   }
 
   async refreshEstimate(): Promise<void> {
     if (!this.alive()) return;
-    const seq = ++this.evalSeq;
-    const maxMl = this.maxDeductionMl();
-    const parsedFood = parseDeduction(this.foodDraft, maxMl);
-    const parsedDrinks = parseDeduction(this.drinksDraft, maxMl);
-    const reqFood = parsedFood.ok ? parsedFood.value : null;
-    const reqDrinks = parsedDrinks.ok ? parsedDrinks.value : 0;
-    const profileSnap = { ...this.profile };
     this.pending = true;
     this.errorCode = null;
-    // Clear the old estimate now: a failure must not leave it beside the new amount.
-    this.evaluation = null;
-    this.evalKey = null;
     try {
-      const ev = await this.deps.evaluateProfile(profileSnap, reqFood, reqDrinks);
-      if (!this.alive() || seq !== this.evalSeq) return;
-      this.evaluation = ev;
-      if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
-      seedDeductionDraft(this.foodDraft, ev.foodMl);
-      seedDeductionDraft(this.drinksDraft, ev.drinksMl);
-      this.evalKey = ev.pureMl !== null ? this.makeEvalKey(profileSnap, reqFood, reqDrinks) : null;
+      const ev = await this.estimate.refresh(this.profile);
+      // A newer request ends the wait itself.
+      if (!ev) return;
+      seedDeductionDraft(this.estimate.drinks, ev.drinksMl);
     } catch (err) {
-      if (this.alive() && seq === this.evalSeq) this.errorCode = toErrorCode(err);
-    } finally {
-      if (seq === this.evalSeq) this.pending = false;
+      if (this.alive()) this.errorCode = toErrorCode(err);
     }
+    this.pending = false;
   }
 
   saveWakeSleep(wakeMin: number, sleepMin: number): Promise<void> {
@@ -364,36 +335,18 @@ export class OnboardingFlow {
 
   async finishCalculated(): Promise<boolean> {
     if (this.pending || !this.alive()) return false;
-    const valid = validateDeductions(this.foodDraft, this.drinksDraft, this.maxDeductionMl());
+    const valid = this.estimate.validate();
     if (!valid.ok) {
       this.errorCode = "invalidInput";
       return false;
     }
-    const targetKey = this.makeEvalKey(this.profile, valid.foodMl, valid.drinksMl);
-    if (!this.evaluation || this.evaluation.pureMl === null || this.evalKey !== targetKey) {
+    if (!this.estimate.isFor(this.profile, valid.foodMl, valid.drinksMl)) {
       this.pending = true;
       this.errorCode = null;
-      this.evaluation = null;
+      this.estimate.clear();
       try {
-        const ev = await this.deps.evaluateProfile(this.profile, valid.foodMl, valid.drinksMl);
-        if (!this.alive()) return false;
-        this.evaluation = ev;
-        if (ev.totalMl !== null) this.lastTotalMl = ev.totalMl;
-        this.evalKey = ev.pureMl !== null ? targetKey : null;
-        const recheck = validateDeductions(
-          this.foodDraft,
-          this.drinksDraft,
-          this.maxDeductionMl(),
-        );
-        if (
-          !recheck.ok ||
-          recheck.foodMl !== valid.foodMl ||
-          recheck.drinksMl !== valid.drinksMl ||
-          ev.pureMl === null
-        ) {
-          if (!recheck.ok) this.errorCode = "invalidInput";
-          return false;
-        }
+        const confirmed = await this.estimate.confirm(this.profile, valid.foodMl, valid.drinksMl);
+        if (!confirmed || !this.alive()) return false;
       } catch (err) {
         if (this.alive()) this.errorCode = toErrorCode(err);
         return false;
@@ -541,7 +494,7 @@ export class OnboardingView {
       };
       this.ageDraft = "30";
       this.flow.heatAnswer = "no";
-      setDeductionDraft(this.flow.drinksDraft, 0);
+      setDeductionDraft(this.flow.estimate.drinks, 0);
       if (step === "profile") this.flow.step = "profile";
       else await this.flow.proceedFromProfile();
     } else if (step === "manual") {
@@ -844,7 +797,7 @@ export class OnboardingView {
 
     const sexValue: "f" | "m" | "skip" =
       this.flow.profile.sex === "f" ? "f" : this.flow.profile.sex === "m" ? "m" : "skip";
-    const parsedDrinks = parseDeduction(this.flow.drinksDraft, this.flow.maxDeductionMl());
+    const parsedDrinks = parseDeduction(this.flow.estimate.drinks, this.flow.estimate.maxMl());
     const drinksMl = parsedDrinks.ok ? parsedDrinks.value : 0;
     const drinksValue: "0" | "300" | "600" =
       drinksMl >= 600 ? "600" : drinksMl >= 300 ? "300" : "0";
@@ -888,7 +841,7 @@ export class OnboardingView {
           { value: "600", label: t(loc, "ui.onboarding.drinksHigh") },
         ],
         onSelect: (val) => {
-          setDeductionDraft(this.flow.drinksDraft, val);
+          setDeductionDraft(this.flow.estimate.drinks, val);
           renderSegmentSelection(this.container, `onboarding-other-drinks-${val}`, () => this.render());
         },
       }),
@@ -954,11 +907,11 @@ export class OnboardingView {
   }
 
   private renderEstimate(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
-    const ev = this.flow.evaluation;
+    const ev = this.flow.estimate.evaluation;
     const pureMl = ev?.pureMl ?? 0;
-    const totalMl = this.flow.maxDeductionMl();
-    const parsedFood = parseDeduction(this.flow.foodDraft, totalMl);
-    const parsedDrinks = parseDeduction(this.flow.drinksDraft, totalMl);
+    const totalMl = this.flow.estimate.maxMl();
+    const parsedFood = parseDeduction(this.flow.estimate.food, totalMl);
+    const parsedDrinks = parseDeduction(this.flow.estimate.drinks, totalMl);
     const foodValueText = parsedFood.ok
       ? t(loc, "ui.onboarding.minusMlValue", { ml: formatNumber(loc, parsedFood.value) })
       : "—";
@@ -979,7 +932,7 @@ export class OnboardingView {
         rowLabel: t(loc, "ui.onboarding.fromFood"),
         valueText: foodValueText,
         inputId: "onb-edit-food",
-        draft: this.flow.foodDraft,
+        draft: this.flow.estimate.food,
         ariaLabel: t(loc, "ui.onboarding.editFoodAria"),
         maxMl: totalMl,
         open: this.editFoodOpen,
@@ -1006,7 +959,7 @@ export class OnboardingView {
         rowLabel: t(loc, "ui.onboarding.otherDrinksRow"),
         valueText: drinksValueText,
         inputId: "onb-edit-drinks",
-        draft: this.flow.drinksDraft,
+        draft: this.flow.estimate.drinks,
         ariaLabel: t(loc, "ui.onboarding.editDrinksAria"),
         maxMl: totalMl,
         open: this.editDrinksOpen,
@@ -1105,7 +1058,7 @@ export class OnboardingView {
   }
 
   private renderManual(body: HTMLElement, footer: HTMLElement, loc: Locale): void {
-    const reason = this.flow.evaluation?.reason;
+    const reason = this.flow.estimate.evaluation?.reason;
     const subText =
       reason && reason !== "ready" && reason !== "missingDrinks"
         ? msg(loc, `evaluation.${reason}`, t(loc, "ui.onboarding.manualSub"))

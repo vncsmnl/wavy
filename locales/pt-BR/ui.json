@@ -120,7 +120,6 @@
   "ui.onboarding.continue": "Continuar",
   "ui.onboarding.notifDeniedTitle": "Avisos desligados",
   "ui.onboarding.notifDeniedBody": "Os avisos do sistema não foram permitidos. O Wavy vai abrir o próprio widget perto do ícone no lugar. Você pode mudar isso nos ajustes do sistema.",
-  "ui.onboarding.done": "Concluir",
 
   "ui.onboarding.estimateTitle": "Sua meta de água",
   "ui.onboarding.mlPerDay": "ml por dia",

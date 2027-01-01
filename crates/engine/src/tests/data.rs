@@ -73,10 +73,11 @@ fn a_newer_database_is_left_untouched() {
         .unwrap();
     let before = fs::read(&path).unwrap();
 
-    let opened = Engine::open(
+    let opened = Engine::open_with_presence(
         config(&dir),
         rig.clock.clone(),
         rig.notifier.clone(),
+        Arc::new(|| None),
         Arc::new(|_| {}),
     );
     assert_eq!(opened.err(), Some(ErrorCode::NewerSchema));
@@ -92,10 +93,11 @@ fn a_newer_version_still_in_the_log_is_noticed() {
     // The engine is still open, so this change stays in the `-wal` file.
     rig.sql("PRAGMA user_version = 99");
     assert_eq!(fs::read(rig.database()).unwrap(), before);
-    let opened = Engine::open(
+    let opened = Engine::open_with_presence(
         config(&rig.dir),
         rig.clock.clone(),
         rig.notifier.clone(),
+        Arc::new(|| None),
         Arc::new(|_| {}),
     );
     assert_eq!(opened.err(), Some(ErrorCode::NewerSchema));
@@ -110,10 +112,11 @@ fn a_damaged_file_is_an_error_and_not_a_fresh_start() {
     fs::write(&path, "not a database".repeat(100)).unwrap();
     let before = fs::read(&path).unwrap();
     let clock = Arc::new(FakeClock(Mutex::new(at("2026-12-30 09:00"))));
-    let opened = Engine::open(
+    let opened = Engine::open_with_presence(
         config(&dir),
         clock,
         Arc::new(FakeNotifier::default()),
+        Arc::new(|| None),
         Arc::new(|_| {}),
     );
     assert_eq!(opened.err(), Some(ErrorCode::Storage));

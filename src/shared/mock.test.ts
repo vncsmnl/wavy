@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Profile } from "./contract";
-import { mockCall } from "./mock";
+import { mockCall, mockOn } from "./mock";
 
 function adult(overrides: Partial<Profile> = {}): Profile {
   return {
@@ -117,4 +117,13 @@ describe("mock goal evaluation parity with crates/core/src/hydration.rs", () => 
       intervalMin: 192,
     });
   });
+});
+
+it("opens the setup panel after an erase, as Rust does", async () => {
+  const panels: string[] = [];
+  const stop = await mockOn("wavy://panel", (panel) => panels.push(panel));
+  const snap = await mockCall("erase_all", { confirmed: true });
+  stop();
+  expect(snap.onboarded).toBe(false);
+  expect(panels).toEqual(["onboarding"]);
 });
