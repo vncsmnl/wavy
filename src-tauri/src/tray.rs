@@ -15,7 +15,7 @@ use tauri::{AppHandle, Manager, Rect, Wry};
 use wavy_core::i18n::{number, text};
 use wavy_core::{Hold, Kind, Locale, Mode, Ms, NewEntry, PauseFor, Snapshot};
 
-use crate::icon::{Icon, SIGN_FRAMES, Sign};
+use crate::icon::{Icon, Sign};
 use crate::platform::motion;
 use crate::windows::{self, Panel};
 use crate::{Shell, act, lock, quit};
@@ -45,6 +45,7 @@ pub struct Tray {
     history: MenuItem<Wry>,
     settings: MenuItem<Wry>,
     quit: MenuItem<Wry>,
+    signs: Mutex<Signs>,
     shown: Mutex<Shown>,
     /// The last update did not reach the system, and a thread is trying again.
     failing: AtomicBool,
@@ -168,6 +169,7 @@ impl Tray {
             history,
             settings,
             quit,
+            signs: Mutex::default(),
             shown: Mutex::new(shown),
             failing: AtomicBool::new(false),
         })
@@ -179,7 +181,7 @@ impl Tray {
     }
 
     /// Call on the main thread, which owns the menu.
-    pub fn update(&self, snapshot: &Snapshot) -> tauri::Result<()> {
+    fn update(&self, snapshot: &Snapshot, icon: Icon) -> tauri::Result<()> {
         let locale = snapshot.locale;
         let say = |key: &str| text(locale, key, &[]);
         let ml = |key: &str, ml: u32| text(locale, key, &[("amount", &number(locale, ml))]);
@@ -252,39 +254,93 @@ impl Tray {
             self.menu.insert(new, PAUSE_POSITION)?;
             shown.paused = paused;
         }
-        let icon = Icon::of(snapshot);
         if icon != shown.icon {
             self.animation.change(&self.icon, icon)?;
             shown.icon = icon;
         }
         Ok(())
     }
+}
 
-    /// Shows the water sign until the next update.
-    fn play_water(&self) -> tauri::Result<()> {
-        let mut shown = lock(&self.shown);
-        let icon = shown.icon.with_sign(Sign::Water);
-        self.animation.change(&self.icon, icon)?;
-        shown.icon = icon;
-        Ok(())
+/// What the icon has to show. It makes no tray calls, so tests can try every order of events.
+#[derive(Default)]
+struct Signs {
+    snapshot: Option<Snapshot>,
+    /// The water test that waits for an answer. The engine keeps no open notice for it, so its sign
+    /// lives here. It covers a break sign that was already there; the latest sign wins.
+    test: Option<String>,
+}
+
+impl Signs {
+    fn refresh(&mut self, now: Snapshot) {
+        if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|before| ends_test(before, &now))
+        {
+            self.test = None;
+        }
+        self.snapshot = Some(now);
+    }
+
+    fn begin_test(&mut self, id: String) {
+        let paused = |snapshot: &Snapshot| snapshot.paused.is_some();
+        if !self.snapshot.as_ref().is_some_and(paused) {
+            self.test = Some(id);
+        }
+    }
+
+    /// With an id, ends only that test: an old notification can be answered during a newer one.
+    /// Returns whether a test ended.
+    fn end_test(&mut self, id: Option<&str>) -> bool {
+        let ends = self.test.is_some() && (id.is_none() || self.test.as_deref() == id);
+        if ends {
+            self.test = None;
+        }
+        ends
     }
 }
 
-/// A water test leaves no trace in the snapshot, so its sign is played here and then taken away.
-pub fn show_water_test(app: &AppHandle) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(tray) = handle.try_state::<Tray>() {
-            let _ = tray.play_water();
-        }
+/// The user paused, recorded an entry or erased the diary, or a real reminder began. Volumes of
+/// other days do not count, as they do not answer a real reminder either.
+fn ends_test(before: &Snapshot, now: &Snapshot) -> bool {
+    let total = |snapshot: &Snapshot| snapshot.pure_ml + snapshot.other_ml;
+    let break_id = |snapshot: &Snapshot| snapshot.open_break.as_ref().map(|open| open.id.clone());
+    let begins = |before: Option<String>, now: Option<String>| now.is_some() && now != before;
+    let earlier = if before.day == now.day {
+        total(before)
+    } else {
+        0
+    };
+    now.paused.is_some()
+        || total(now) > earlier
+        || (before.onboarded && !now.onboarded)
+        || begins(before.open_notice_id.clone(), now.open_notice_id.clone())
+        || begins(break_id(before), break_id(now))
+        || (now.water_due_now && !before.water_due_now)
+}
+
+fn icon_for(snapshot: &Snapshot, testing: bool) -> Icon {
+    let icon = Icon::of(snapshot);
+    if testing {
+        icon.with_sign(Sign::Water)
+    } else {
+        icon
+    }
+}
+
+/// Shows the water sign until the test is answered or something else ends it.
+pub fn begin_water_test(app: &AppHandle, notice_id: String) {
+    redraw(app, move |signs| {
+        signs.begin_test(notice_id);
+        true
     });
-    let app = app.clone();
-    thread::spawn(move || {
-        thread::sleep(FRAME_TIME * (SIGN_FRAMES * REMINDER_LOOPS) as u32);
-        if let Ok(snapshot) = app.state::<Shell>().engine.snapshot() {
-            refresh(&app, &snapshot);
-        }
-    });
+}
+
+/// Without an id, ends any water test. Works from any thread.
+pub fn end_water_test(app: &AppHandle, notice_id: Option<&str>) {
+    let id = notice_id.map(str::to_owned);
+    redraw(app, move |signs| signs.end_test(id.as_deref()));
 }
 
 // On Linux each icon change writes a temporary PNG for AppIndicator.
@@ -295,20 +351,35 @@ const FRAME_TIME: Duration = Duration::from_millis(100);
 
 const RETRY_TIME: Duration = Duration::from_secs(2);
 
-/// A reminder may wait for hours. Its sign moves for about ten seconds and then holds still.
-const REMINDER_LOOPS: usize = 3;
-
 #[derive(Default)]
 struct AnimState {
-    /// Loops still to play. `None` never stops.
-    loops: Option<usize>,
+    /// One loop, played for as long as the icon stays. Empty when nothing moves.
     frames: Vec<Image<'static>>,
-    /// Replace `frames` after the last loop.
-    resting: Vec<Image<'static>>,
     generation: u64,
     index: usize,
     pending: bool,
     stopped: bool,
+}
+
+impl AnimState {
+    /// Shows the next frame. A refused one is tried again, so reduced motion always stops on the
+    /// first image.
+    fn step(
+        &mut self,
+        show: impl FnOnce(Image<'static>) -> bool,
+        is_reduced: impl FnOnce() -> bool,
+    ) {
+        let next = (self.index + 1) % self.frames.len();
+        if !show(self.frames[next].clone()) {
+            return;
+        }
+        self.index = next;
+        // Checked once per cycle. Without frames the thread sleeps on the first image until the
+        // icon changes.
+        if next == 0 && is_reduced() {
+            self.frames.clear();
+        }
+    }
 }
 
 type Shared = Arc<(Mutex<AnimState>, Condvar)>;
@@ -331,10 +402,10 @@ impl Animation {
     }
 
     fn change(&self, tray: &TrayIcon, icon: Icon) -> tauri::Result<()> {
-        let (frames, resting) = if motion::is_reduced() {
-            (Vec::new(), Vec::new())
+        let frames = if motion::is_reduced() {
+            Vec::new()
         } else {
-            (icon.frames(), icon.resting_frames())
+            icon.frames()
         };
         let first = frames.first().cloned().unwrap_or_else(|| icon.image());
         let (mutex, wake) = &*self.shared;
@@ -345,8 +416,6 @@ impl Animation {
         tray.set_icon_templated(Some(first))?;
         state.generation += 1;
         state.frames = frames;
-        state.resting = resting;
-        state.loops = matches!(icon, Icon::Reminder(..)).then_some(REMINDER_LOOPS);
         state.index = 0;
         state.pending = false;
         drop(state);
@@ -409,24 +478,10 @@ fn animate(shared: Shared, icon: Weak<TrayIcon>) {
                 return;
             }
             if let Some(tray) = target.upgrade() {
-                let next = (state.index + 1) % state.frames.len();
-                let frame = state.frames[next].clone();
-                // A refused frame is tried again: the last one stays on screen for hours.
-                let accepted = tray.set_icon_templated(Some(frame)).is_ok();
-                if accepted {
-                    state.index = next;
-                }
-                // Checked once per cycle. Without frames the thread sleeps on the first image
-                // until the icon changes.
-                if accepted && next == 0 {
-                    state.loops = state.loops.map(|left| left.saturating_sub(1));
-                    if motion::is_reduced() {
-                        state.frames.clear();
-                    } else if state.loops == Some(0) {
-                        state.loops = None;
-                        state.frames = std::mem::take(&mut state.resting);
-                    }
-                }
+                state.step(
+                    |frame| tray.set_icon_templated(Some(frame)).is_ok(),
+                    motion::is_reduced,
+                );
             }
             state.pending = false;
             drop(state);
@@ -496,13 +551,33 @@ fn on_click(app: &AppHandle, event: &TrayIconEvent) {
 
 /// Sends a snapshot to the menu, from any thread.
 pub fn refresh(app: &AppHandle, snapshot: &Snapshot) {
-    let handle = app.clone();
     let snapshot = snapshot.clone();
+    redraw(app, move |signs| {
+        signs.refresh(snapshot);
+        true
+    });
+}
+
+/// Applies a change on the main thread, then shows the result if the change returns true.
+fn redraw(app: &AppHandle, change: impl FnOnce(&mut Signs) -> bool + Send + 'static) {
+    let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(tray) = handle.try_state::<Tray>() else {
             return;
         };
-        if tray.update(&snapshot).is_ok() {
+        let (snapshot, icon) = {
+            let mut signs = lock(&tray.signs);
+            if !change(&mut signs) {
+                return;
+            }
+            // Missing only before the first refresh, which then shows the change too.
+            let Some(snapshot) = signs.snapshot.clone() else {
+                return;
+            };
+            let icon = icon_for(&snapshot, signs.test.is_some());
+            (snapshot, icon)
+        };
+        if tray.update(&snapshot, icon).is_ok() {
             tray.failing.store(false, Relaxed);
         } else if !tray.failing.swap(true, Relaxed) {
             tracing::warn!("the tray menu could not be updated");
@@ -620,7 +695,7 @@ fn timed(
 
 #[cfg(test)]
 mod tests {
-    use wavy_core::Paused;
+    use wavy_core::{BreakKind, OpenBreak, Paused};
 
     use super::*;
     use crate::test_snapshot;
@@ -634,6 +709,210 @@ mod tests {
 
     fn sao_paulo() -> TimeZone {
         TimeZone::fixed(jiff::tz::offset(-3))
+    }
+
+    fn testing(snapshot: Snapshot) -> Signs {
+        let mut signs = Signs::default();
+        signs.refresh(snapshot);
+        signs.begin_test("test".into());
+        signs
+    }
+
+    fn icon(signs: &Signs) -> Icon {
+        icon_for(signs.snapshot.as_ref().unwrap(), signs.test.is_some())
+    }
+
+    fn with_break(id: &str, kind: BreakKind) -> Snapshot {
+        Snapshot {
+            open_break: Some(OpenBreak {
+                id: id.into(),
+                kind,
+                message_id: String::new(),
+                can_snooze: true,
+            }),
+            ..test_snapshot()
+        }
+    }
+
+    const WATER_SIGN: Icon = Icon::Reminder(0, Sign::Water);
+
+    #[test]
+    fn a_water_test_keeps_its_sign_through_other_refreshes() {
+        let mut signs = testing(Snapshot {
+            pure_ml: 1000,
+            ..test_snapshot()
+        });
+        assert_eq!(icon(&signs), Icon::Reminder(2, Sign::Water));
+        // A saved setting, a new goal, an undone entry and a new day.
+        for (snapshot, level) in [
+            (
+                Snapshot {
+                    pure_ml: 1000,
+                    locale: Locale::En,
+                    ..test_snapshot()
+                },
+                2,
+            ),
+            (
+                Snapshot {
+                    pure_ml: 1000,
+                    goal_ml: Some(1000),
+                    ..test_snapshot()
+                },
+                5,
+            ),
+            (
+                Snapshot {
+                    pure_ml: 400,
+                    ..test_snapshot()
+                },
+                1,
+            ),
+            (
+                Snapshot {
+                    day: jiff::civil::date(2026, 12, 31),
+                    ..test_snapshot()
+                },
+                0,
+            ),
+        ] {
+            signs.refresh(snapshot);
+            assert_eq!(icon(&signs), Icon::Reminder(level, Sign::Water));
+        }
+    }
+
+    #[test]
+    fn an_answer_ends_only_its_own_water_test() {
+        let mut signs = testing(test_snapshot());
+        signs.begin_test("second".into());
+        assert!(!signs.end_test(Some("test")));
+        assert_eq!(icon(&signs), WATER_SIGN);
+        assert!(signs.end_test(Some("second")));
+        assert_eq!(icon(&signs), Icon::Water(0));
+        assert!(!signs.end_test(Some("second")));
+    }
+
+    #[test]
+    fn opening_the_widget_ends_any_water_test() {
+        let mut signs = testing(test_snapshot());
+        assert!(signs.end_test(None));
+        assert_eq!(icon(&signs), Icon::Water(0));
+        assert!(!signs.end_test(None));
+    }
+
+    #[test]
+    fn an_entry_ends_a_water_test() {
+        let day = jiff::civil::date(2026, 12, 31);
+        for entry in [
+            Snapshot {
+                pure_ml: 100,
+                ..test_snapshot()
+            },
+            Snapshot {
+                other_ml: 100,
+                ..test_snapshot()
+            },
+        ] {
+            let mut signs = testing(test_snapshot());
+            signs.refresh(entry);
+            assert_eq!(icon(&signs), Icon::Water(0));
+        }
+        // The first entry of a new day, smaller than the total of the day before.
+        let mut signs = testing(Snapshot {
+            pure_ml: 1000,
+            ..test_snapshot()
+        });
+        signs.refresh(Snapshot {
+            day,
+            pure_ml: 100,
+            ..test_snapshot()
+        });
+        assert_eq!(icon(&signs), Icon::Water(0));
+    }
+
+    #[test]
+    fn a_pause_hides_the_sign_and_ends_a_water_test() {
+        let paused = Snapshot {
+            paused: Some(Paused { until_ms: None }),
+            ..test_snapshot()
+        };
+        let mut signs = testing(test_snapshot());
+        signs.refresh(paused.clone());
+        assert_eq!(icon(&signs), Icon::Paused);
+        signs.refresh(test_snapshot());
+        assert_eq!(icon(&signs), Icon::Water(0));
+
+        let mut signs = testing(paused);
+        assert_eq!(icon(&signs), Icon::Paused);
+        signs.refresh(test_snapshot());
+        assert_eq!(icon(&signs), Icon::Water(0));
+    }
+
+    #[test]
+    fn a_real_water_sign_takes_over_a_water_test() {
+        for water in [
+            Snapshot {
+                open_notice_id: Some("water".into()),
+                ..test_snapshot()
+            },
+            Snapshot {
+                water_due_now: true,
+                ..test_snapshot()
+            },
+        ] {
+            let mut signs = testing(test_snapshot());
+            signs.refresh(water);
+            assert_eq!(icon(&signs), WATER_SIGN);
+            signs.refresh(test_snapshot());
+            assert_eq!(icon(&signs), Icon::Water(0));
+        }
+    }
+
+    #[test]
+    fn the_latest_of_a_water_test_and_a_break_wins() {
+        let mut signs = testing(with_break("break:1", BreakKind::Eyes));
+        signs.refresh(with_break("break:1", BreakKind::Eyes));
+        assert_eq!(icon(&signs), WATER_SIGN);
+        signs.end_test(None);
+        assert_eq!(icon(&signs), Icon::Reminder(0, Sign::Eyes));
+
+        signs.begin_test("second".into());
+        signs.refresh(with_break("break:2", BreakKind::Eyes));
+        assert_eq!(icon(&signs), Icon::Reminder(0, Sign::Eyes));
+    }
+
+    #[test]
+    fn erasing_the_diary_ends_a_water_test() {
+        let mut signs = testing(test_snapshot());
+        signs.refresh(Snapshot {
+            onboarded: false,
+            ..test_snapshot()
+        });
+        assert_eq!(icon(&signs), Icon::Water(0));
+    }
+
+    #[test]
+    fn a_sign_moves_until_motion_is_reduced() {
+        let mut state = AnimState {
+            frames: WATER_SIGN.frames(),
+            ..AnimState::default()
+        };
+        let count = state.frames.len();
+        for step in 1..=count * 100 {
+            state.step(|_| true, || false);
+            assert_eq!(state.index, step % count);
+        }
+        // A refused frame is shown again.
+        state.step(|_| false, || false);
+        assert_eq!(state.index, 0);
+        // The cycle ends first, so the still image is the first one.
+        for _ in 1..count {
+            state.step(|_| true, || true);
+            assert_eq!(state.frames.len(), count);
+        }
+        state.step(|_| true, || true);
+        assert!(state.frames.is_empty());
+        assert_eq!(state.index, 0);
     }
 
     #[test]

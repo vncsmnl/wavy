@@ -83,7 +83,7 @@ reserved ─┬─ accepted ─┬─ logged      live entry within 10 min
 
 - **Snooze** replaces the open reminder with one return, after the snooze time in Settings: 10, 15, 20 or 30 min. It is dropped if it would fall in sleep time. It cannot chain: the returned reminder has no snooze button. A snooze from the widget with no open reminder delays the next point by the same time.
 - **Pause** lasts 30 min, 1 h, 2 h, until the next wake time, until resumed, or until a chosen local time. The chosen time, **Until…**, is the last choice in the widget and in Settings. The tray menu does not have it. A chosen time must be in the future and at most 24 h away. A time already past means tomorrow. It survives restarts.
-- **Test** ignores tone changes and history counts, and has its own 3 s limit. It is allowed at any hour because the user asked for it. Nothing else skips the gates.
+- **Test** ignores tone changes and history counts, and has its own 3 s limit. It is allowed at any hour because the user asked for it. Nothing else skips the gates. Its sign on the tray icon stays until the person answers the test, records a volume for today, opens the widget or pauses, or until a new reminder sign takes over. It covers a break sign that was already there, which returns when the test ends. Only the shell knows this sign, so a restart ends it.
 
 ## Breaks
 
