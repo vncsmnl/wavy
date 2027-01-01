@@ -83,6 +83,13 @@ pub struct DaySum {
     pub ml: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Updates {
+    pub checked_ms: Option<Ms>,
+    pub available: Option<String>,
+    pub notified: Option<String>,
+}
+
 /// Logs the technical code only. SQLite messages can quote values.
 #[allow(clippy::needless_pass_by_value)] // Lets callers write `map_err(sql)`.
 fn sql(error: rusqlite::Error) -> ErrorCode {
@@ -787,6 +794,59 @@ pub fn save_schedule(conn: &Connection, schedule: &Schedule) -> Result<()> {
         },
     )
     .map(drop)
+}
+
+// ---------------------------------------------------------------- updates
+
+pub fn updates(conn: &Connection) -> Result<Updates> {
+    conn.query_row(
+        "SELECT checked_ms, available, notified FROM updates",
+        [],
+        |row| {
+            Ok(Updates {
+                checked_ms: row.get("checked_ms")?,
+                available: row.get("available")?,
+                notified: row.get("notified")?,
+            })
+        },
+    )
+    .map_err(sql)
+}
+
+pub fn begin_update_check(conn: &Connection, now: Ms, manual: bool, cutoff: Ms) -> Result<bool> {
+    run(
+        conn,
+        "UPDATE updates SET checked_ms = ?1
+         WHERE ?2 OR checked_ms IS NULL OR checked_ms > ?1 OR checked_ms <= ?3",
+        params![now, manual, cutoff],
+    )
+    .map(|changed| changed == 1)
+}
+
+pub fn save_available_update(conn: &Connection, started: Ms, version: Option<&str>) -> Result<()> {
+    run(
+        conn,
+        "UPDATE updates SET available = ?1 WHERE checked_ms = ?2",
+        params![version, started],
+    )
+    .map(drop)
+}
+
+pub fn mark_update_notified(conn: &Connection, version: &str) -> Result<()> {
+    run(conn, "UPDATE updates SET notified = ?1", [version]).map(drop)
+}
+
+pub fn revert_update_notified(
+    conn: &Connection,
+    version: &str,
+    previous: Option<&str>,
+) -> Result<bool> {
+    run(
+        conn,
+        "UPDATE updates SET notified = ?1 WHERE notified = ?2",
+        params![previous, version],
+    )
+    .map(|changed| changed == 1)
 }
 
 // ---------------------------------------------------------------- everything

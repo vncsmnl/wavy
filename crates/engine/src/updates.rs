@@ -16,6 +16,14 @@ pub fn version_number(version: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(result)
 }
 
+fn is_newer_than(version: &str, installed: &str) -> Option<bool> {
+    Some(version_number(version)? > version_number(installed)?)
+}
+
+pub(crate) fn is_newer(version: &str) -> bool {
+    is_newer_than(version, env!("CARGO_PKG_VERSION")).unwrap_or(false)
+}
+
 fn release(body: &[u8], installed: &str) -> Option<Option<String>> {
     #[derive(serde::Deserialize)]
     struct Release {
@@ -28,7 +36,7 @@ fn release(body: &[u8], installed: &str) -> Option<Option<String>> {
         return None;
     }
     let v = r.tag_name.strip_prefix('v')?;
-    Some((version_number(v)? > version_number(installed)?).then(|| v.to_owned()))
+    Some(is_newer_than(v, installed)?.then(|| v.to_owned()))
 }
 
 impl Engine {
@@ -58,12 +66,10 @@ impl Engine {
             if !w.flags()?.onboarded || (!manual && !w.preferences()?.check_updates) {
                 return Ok(None);
             }
-            let changed = w.conn.execute(
-                "UPDATE updates SET checked_ms = ?1 WHERE ?2 OR checked_ms IS NULL OR checked_ms > ?1 OR checked_ms <= ?3",
-                (w.now_ms, manual, w.now_ms - DAY),
-            ).map_err(|_| ErrorCode::Internal)?;
-            Ok((changed == 1).then_some(w.now_ms))
-        }).map(|r| r.0)
+            let started = storage::begin_update_check(w.conn, w.now_ms, manual, w.now_ms - DAY)?;
+            Ok(started.then_some(w.now_ms))
+        })
+        .map(|r| r.0)
     }
 
     pub(crate) fn finish_check(
@@ -74,12 +80,7 @@ impl Engine {
     ) -> Result<()> {
         self.run(Caller::Read, |w| {
             if w.flags()?.onboarded && (manual || w.preferences()?.check_updates) {
-                w.conn
-                    .execute(
-                        "UPDATE updates SET available = ?1 WHERE checked_ms = ?2",
-                        (version, started),
-                    )
-                    .map_err(|_| ErrorCode::Internal)?;
+                storage::save_available_update(w.conn, started, version)?;
             }
             Ok(())
         })?;
@@ -89,25 +90,18 @@ impl Engine {
     /// Reserve before handing off to the OS. Only the update worker can claim a notice.
     pub fn claim_update(&self) -> Result<Option<(Locale, String, Option<String>)>> {
         self.run(Caller::Read, |w| {
-            let (available, previous, checked): (Option<String>, Option<String>, Option<Ms>) = w
-                .conn
-                .query_row(
-                    "SELECT available, notified, checked_ms FROM updates",
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .map_err(|_| ErrorCode::Internal)?;
-            if checked.is_some() && checked == *lock(&self.refused_check) {
+            let state = storage::updates(w.conn)?;
+            if state.checked_ms.is_some() && state.checked_ms == *lock(&self.refused_check) {
                 return Ok(None);
             }
-            let Some(version) = available else {
+            let Some(version) = state.available else {
                 return Ok(None);
             };
             let prefs = w.preferences()?;
-            if version_number(&version) <= version_number(env!("CARGO_PKG_VERSION"))
+            if !is_newer(&version)
                 || !prefs.check_updates
                 || !schedule::is_awake(&w.now, &prefs)
-                || previous.as_deref().and_then(version_number) >= version_number(&version)
+                || state.notified.as_deref().and_then(version_number) >= version_number(&version)
             {
                 return Ok(None);
             }
@@ -125,11 +119,9 @@ impl Engine {
             {
                 return Ok(None);
             }
-            w.conn
-                .execute("UPDATE updates SET notified = ?1", [&version])
-                .map_err(|_| ErrorCode::Internal)?;
+            storage::mark_update_notified(w.conn, &version)?;
             w.breaks.releases = [Some(now), w.breaks.releases[0]];
-            Ok(Some((s.locale, version, previous)))
+            Ok(Some((s.locale, version, state.notified)))
         })
         .map(|r| r.0)
     }
@@ -137,18 +129,8 @@ impl Engine {
     /// The system refused the notice. It is offered again after the next check, not every minute.
     pub fn retry_update(&self, version: &str, previous: Option<&str>) -> Result<()> {
         self.run(Caller::Read, |w| {
-            *lock(&self.refused_check) = w
-                .conn
-                .query_row("SELECT checked_ms FROM updates", [], |row| row.get(0))
-                .map_err(|_| ErrorCode::Internal)?;
-            let changed = w
-                .conn
-                .execute(
-                    "UPDATE updates SET notified = ?1 WHERE notified = ?2",
-                    (previous, version),
-                )
-                .map_err(|_| ErrorCode::Internal)?;
-            if changed == 1 {
+            *lock(&self.refused_check) = storage::updates(w.conn)?.checked_ms;
+            if storage::revert_update_notified(w.conn, version, previous)? {
                 w.breaks.releases = [w.breaks.releases[1], None];
             }
             Ok(())

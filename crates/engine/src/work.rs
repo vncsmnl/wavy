@@ -642,15 +642,9 @@ impl<'a> Work<'a> {
             snooze_min: preferences.snooze_min,
             break_sound: preferences.break_sound,
             onboarded: flags.onboarded,
-            available_update: self
-                .conn
-                .query_row("SELECT available FROM updates", [], |row| {
-                    row.get::<_, Option<String>>(0)
-                })
-                .map_err(|_| ErrorCode::Internal)?
-                .filter(|v| {
-                    crate::version_number(v) > crate::version_number(env!("CARGO_PKG_VERSION"))
-                }),
+            available_update: storage::updates(self.conn)?
+                .available
+                .filter(|v| crate::updates::is_newer(v)),
             locale: self.locale(&preferences),
             theme: preferences.theme,
         };
