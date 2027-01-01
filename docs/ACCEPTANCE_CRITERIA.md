@@ -25,7 +25,7 @@ Also required for the MVP:
 |---|---|---|
 | 15 | Next reminder after an entry | 120-min grid: entry at 14:03 → 16:00; at 17:10 → 20:00 |
 | 16 | Language | pt-BR and pt-PT → Portuguese; en, de, fr → English. No missing key |
-| 17 | Privacy | 24 h capture covers Wavy and its child processes. Only the optional GitHub release check is allowed after setup, once a day or on request. List WebView2 connections separately |
+| 17 | Privacy | 24 h capture covers Wavy and its child processes. Only the optional GitHub release check is allowed after setup, once a day, an hour after a failure, or on request. List WebView2 connections separately |
 | 18 | Accessibility | Log, undo, snooze, pause and change goal by keyboard and with a screen reader. AA contrast. Usable at 200% text |
 | 19 | Footprint | Windows: idle under 30 MB with no window, widget under 1 s. Linux loads WebKitGTK at start, so its idle memory is higher |
 | 20 | Delete everything | Database, side files, logs, own backups and autostart are gone. The dialog says exported files remain |

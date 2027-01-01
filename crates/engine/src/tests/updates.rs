@@ -1,6 +1,10 @@
 use super::*;
 use wavy_core::{PauseFor, Weekend};
 
+fn address(tag: &str) -> String {
+    format!("https://github.com/vncsmnl/wavy/releases/tag/{tag}")
+}
+
 #[test]
 fn consent_and_daily_attempts_survive_restart_and_failure() {
     let rig = Rig::empty(at("2027-01-01 09:00"));
@@ -14,24 +18,32 @@ fn consent_and_daily_attempts_survive_restart_and_failure() {
     assert!(e.check_updates(false, |_| None).is_err());
     let rig = rig.restart();
     let e = &rig.engine;
-    rig.jump("2027-01-02 08:59");
+    // No answer: again an hour later, and after an answer only the next day.
+    rig.jump("2027-01-01 09:59");
     assert_eq!(e.begin_check(false).unwrap(), None);
     assert_eq!(e.claim_update().unwrap(), None);
-    rig.jump("2027-01-02 09:00");
+    rig.jump("2027-01-01 10:00");
+    assert_eq!(
+        e.check_updates(false, |_| Some(address("v0.0.1"))),
+        Ok(None)
+    );
+    rig.jump("2027-01-02 09:59");
+    assert_eq!(e.begin_check(false).unwrap(), None);
+    rig.jump("2027-01-02 10:00");
     assert!(e.begin_check(false).unwrap().is_some());
     e.save_preferences(Preferences {
         check_updates: false,
         ..Preferences::default()
     })
     .unwrap();
-    rig.jump("2027-01-03 09:00");
+    rig.jump("2027-01-03 10:00");
     assert!(!e.checking_allowed(false));
     assert_eq!(e.begin_check(false).unwrap(), None);
     assert!(e.check_updates(false, |_| panic!("disabled")).is_err());
     let version = e
         .check_updates(true, |allowed| {
             assert!(allowed());
-            Some(br#"{"tag_name":"v99.0.0","draft":false,"prerelease":false}"#.to_vec())
+            Some(address("v99.0.0"))
         })
         .unwrap();
     assert_eq!(version.as_deref(), Some("99.0.0"));
@@ -60,7 +72,7 @@ fn wait_for_a_quiet_slot_and_remember_delivery() {
     e.pause(PauseFor::Off).unwrap();
     let (_, v, prev) = e.claim_update().unwrap().unwrap();
     e.retry_update(&v, prev.as_deref()).unwrap();
-    // Refused by the system: silent until the next daily check, even one that finds no network.
+    // Refused by the system: silent until the next check, even one that finds no network.
     for time in ["09:01", "11:00"] {
         rig.jump(&format!("2027-01-04 {time}"));
         assert_eq!(e.claim_update().unwrap(), None, "{time}");
@@ -106,10 +118,8 @@ fn a_finished_check_publishes_the_new_version() {
         (true, "v99.1.0", Some("99.1.0")),
         (true, "v0.0.1", None),
     ] {
-        let body = format!(r#"{{"tag_name":"{tag}","draft":false,"prerelease":false}}"#);
         let before = lock(&rig.changes).len();
-        e.check_updates(manual, |_| Some(body.into_bytes()))
-            .unwrap();
+        e.check_updates(manual, |_| Some(address(tag))).unwrap();
         // Read from what was published, because asking for a snapshot would be another action.
         assert_eq!(lock(&rig.changes).len(), before + 1, "{tag}");
         assert_eq!(last().as_deref(), expected);
