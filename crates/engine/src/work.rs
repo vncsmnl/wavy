@@ -503,7 +503,6 @@ impl<'a> Work<'a> {
             locale: self.locale(&preferences),
             message_id: row.notice.message_id,
             action: crate::ReminderAction::Log(preferences.quick_ml),
-            quick_ml: preferences.quick_ml,
             snooze_min: preferences.snooze_min,
             can_snooze: row.notice.kind != NoticeKind::Snooze,
             sound: preferences.sound,

@@ -407,7 +407,6 @@ impl Work<'_> {
             notice_id: id,
             message_id,
             action: ReminderAction::Done,
-            quick_ml: preferences.quick_ml,
             locale: self.locale(preferences),
             snooze_min: preferences.snooze_min,
             can_snooze,

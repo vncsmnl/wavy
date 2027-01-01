@@ -21,7 +21,7 @@ use crate::storage::{self, EntryRow, Flags};
 use crate::work::{MINUTE_MS, Work};
 use crate::{
     Caller, Clock, Config, Engine, Notifier, OnChange, Outbox, PendingImport, Presence, Result,
-    State, UnknownPresence, backup, lock,
+    State, backup, lock,
 };
 
 const MAX_AGE_MS: Ms = 366 * 24 * 60 * MINUTE_MS;
@@ -36,21 +36,6 @@ pub enum ExportFormat {
 
 impl Engine {
     /// Opens or creates the database. `NewerSchema` leaves the file untouched.
-    pub fn open(
-        config: Config,
-        clock: Arc<dyn Clock>,
-        notifier: Arc<dyn Notifier>,
-        on_change: OnChange,
-    ) -> Result<Self> {
-        Self::open_with_presence(
-            config,
-            clock,
-            notifier,
-            Arc::new(UnknownPresence),
-            on_change,
-        )
-    }
-
     pub fn open_with_presence(
         config: Config,
         clock: Arc<dyn Clock>,
@@ -178,7 +163,8 @@ impl Engine {
         Ok(self.run(Caller::Operation, delete)?.1)
     }
 
-    pub fn entry(&self, id: &str) -> Result<Entry> {
+    #[cfg(test)]
+    pub(crate) fn entry(&self, id: &str) -> Result<Entry> {
         let row = storage::entry(self.state()?.conn()?, id)?;
         row.map(|row| row.entry).ok_or(ErrorCode::NotFound)
     }
@@ -219,7 +205,8 @@ impl Engine {
         Ok(self.run(Caller::Operation, save)?.1)
     }
 
-    pub fn save_goal(&self, goal: GoalInput) -> Result<Snapshot> {
+    #[cfg(test)]
+    pub(crate) fn save_goal(&self, goal: GoalInput) -> Result<Snapshot> {
         Ok(self.run(Caller::Operation, |work| set_goal(work, &goal))?.1)
     }
 

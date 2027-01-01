@@ -55,14 +55,6 @@ impl<F: Fn() -> Option<Duration> + Send + Sync> Presence for F {
     }
 }
 
-struct UnknownPresence;
-
-impl Presence for UnknownPresence {
-    fn idle(&self) -> Option<Duration> {
-        None
-    }
-}
-
 /// Shows a reminder. Called without the engine lock held.
 pub trait Notifier: Send + Sync {
     /// `Ok` means the system accepted it, not that anyone saw it.
@@ -77,7 +69,6 @@ pub struct Reminder {
     pub locale: Locale,
     pub message_id: String,
     pub action: ReminderAction,
-    pub quick_ml: u32,
     pub snooze_min: u32,
     /// False when this is already a snoozed return: snoozes do not chain.
     pub can_snooze: bool,
