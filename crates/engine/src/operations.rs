@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use wavy_core::hydration::{
-    self, resolve_goal, validate_preferences, validate_profile, validate_volume,
+    self, clean_label, goal_input, resolve_goal, valid_id, validate_preferences, validate_profile,
+    validate_volume,
 };
 use wavy_core::schedule::next_wake;
 use wavy_core::tone::Tone;
@@ -26,7 +27,6 @@ use crate::{
 const MAX_AGE_MS: Ms = 366 * 24 * 60 * MINUTE_MS;
 const TEST_PAUSE_MS: Ms = 3_000;
 const MAX_HISTORY_DAYS: i64 = 62;
-const MAX_LABEL_CHARS: usize = 80;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
@@ -596,34 +596,6 @@ fn new_id() -> String {
 
 fn count(entries: usize) -> u32 {
     u32::try_from(entries).unwrap_or(u32::MAX)
-}
-
-pub fn valid_id(id: &str) -> bool {
-    (1..=64).contains(&id.len())
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-}
-
-/// Trims, and turns an empty label into none.
-pub fn clean_label(label: Option<String>) -> Result<Option<String>> {
-    let label = label.map(|text| text.trim().to_owned()).unwrap_or_default();
-    if label.chars().count() > MAX_LABEL_CHARS || label.chars().any(char::is_control) {
-        return Err(ErrorCode::InvalidInput);
-    }
-    Ok(Some(label).filter(|text| !text.is_empty()))
-}
-
-/// The input that would produce this stored goal.
-pub fn goal_input(goal: &Goal) -> GoalInput {
-    match (goal.method, goal.pure_ml) {
-        (Method::Off, _) | (_, None) => GoalInput::Off,
-        (Method::Manual, Some(pure_ml)) => GoalInput::Manual { pure_ml },
-        (Method::Efsa, Some(_)) => GoalInput::Efsa {
-            food_ml: goal.food_ml.unwrap_or(0),
-            drinks_ml: goal.drinks_ml.unwrap_or(0),
-        },
-    }
 }
 
 /// Places an entry at `at`, in the zone the computer is in now.

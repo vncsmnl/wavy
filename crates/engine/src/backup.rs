@@ -10,7 +10,8 @@ use jiff::tz::Offset;
 use jiff::{Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use wavy_core::hydration::{
-    MAX_GOAL_ML, resolve_goal, validate_preferences, validate_profile, validate_volume,
+    MAX_GOAL_ML, clean_label, goal_input, resolve_goal, valid_id, validate_preferences,
+    validate_profile, validate_volume,
 };
 use wavy_core::{
     Activity, Alert, BreakPreferences, Entry, ErrorCode, Goal, Heat, Kind, Language, Method, Ms,
@@ -19,7 +20,6 @@ use wavy_core::{
 };
 
 use crate::Result;
-use crate::operations::{clean_label, goal_input, valid_id};
 use crate::storage::{EntryRow, Everything, Flags, NoticeRow};
 
 pub const BACKUP_PREFIX: &str = "wavy-";

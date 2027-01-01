@@ -461,14 +461,8 @@ impl<'a> Work<'a> {
             .map(Timestamp::from_millisecond)
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| ErrorCode::Internal)?;
-        // The user asked for a snooze and was told its time, so only the last attempt counts.
-        let counted = if self.schedule.due_kind == NoticeKind::Snooze {
-            attempts.iter().max().map_or(&[][..], std::slice::from_ref)
-        } else {
-            &attempts
-        };
         Ok(self.hold()?.is_none()
-            && schedule::may_attempt(self.now.timestamp(), counted)
+            && schedule::may_attempt(self.now.timestamp(), self.schedule.due_kind, &attempts)
             && storage::open_notice(self.conn)?.is_none())
     }
 
