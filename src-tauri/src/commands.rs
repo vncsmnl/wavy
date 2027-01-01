@@ -136,8 +136,7 @@ pub async fn evaluate_profile(
 pub async fn save_profile(app: AppHandle, profile: Profile, goal: GoalInput) -> Result<Snapshot> {
     blocking(app, |app, shell| {
         let snapshot = shell.engine.save_profile(profile, goal)?;
-        // Another thread may still be delivering it, and onboarding closes its window next.
-        crate::note_onboarded(app, shell, &snapshot);
+        crate::note_onboarded(app, shell, snapshot.onboarded);
         Ok(snapshot)
     })
     .await
@@ -233,7 +232,12 @@ pub async fn discard_import(app: AppHandle, token: String) -> Result<()> {
 
 #[tauri::command]
 pub async fn apply_import(app: AppHandle, token: String) -> Result<Snapshot> {
-    engine(app, move |engine| engine.apply_import(&token)).await
+    blocking(app, move |app, shell| {
+        let snapshot = shell.engine.apply_import(&token)?;
+        crate::note_onboarded(app, shell, snapshot.onboarded);
+        Ok(snapshot)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -245,6 +249,10 @@ pub async fn erase_all(app: AppHandle, confirmed: bool) -> Result<Snapshot> {
         // Each part runs even when another fails. After a failure the panel stays where it is,
         // so the user can try again.
         let erased = shell.engine.erase_all();
+        // Asked again, because a failed erase may still have left an empty diary.
+        if shell.engine.snapshot().is_ok_and(|now| !now.onboarded) {
+            crate::note_onboarded(app, shell, false);
+        }
         let unregistered = autostart::remove();
         // Last, because the other parts may log.
         let forgotten = match &shell.log {

@@ -932,17 +932,19 @@ mod tests {
     }
 
     #[test]
-    fn the_widget_opens_when_a_tick_delays_the_news_of_onboarding() {
+    fn the_widget_opens_once_after_setup_and_autostart_is_set_once() {
         let windows = Windows::default();
         *lock(&windows.panel) = Some(Panel::Onboarding);
         let done = AtomicBool::new(false);
         // The command marks it before it answers, so the panel cannot close first.
         assert!(crate::finish_onboarding(&done, &windows, true));
         assert!(windows.panel_closed());
-        // The delayed snapshots arrive with the panel gone: an older one, then the newest.
-        assert!(!crate::finish_onboarding(&done, &windows, false));
-        crate::finish_onboarding(&done, &windows, true);
+        // A backup restored later does not count as a new setup.
+        assert!(!crate::finish_onboarding(&done, &windows, true));
         assert!(!windows.panel_closed());
+        // After an erase, setup starts over.
+        assert!(!crate::finish_onboarding(&done, &windows, false));
+        assert!(crate::finish_onboarding(&done, &windows, true));
     }
 
     #[test]
