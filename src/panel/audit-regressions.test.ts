@@ -1,4 +1,3 @@
-import { preferences as defaultPreferences } from "../shared/fixtures";
 import * as dom from "../shared/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -18,28 +17,12 @@ vi.mock("../shared/api", () => ({
   on: (...args: unknown[]) => mockOn(...args),
 }));
 
-import { SnapshotStore } from "../shared/store";
+import { deferred, flush, makeSettings as makeNewSettings, makeSnapshot, makeStore } from "../shared/testing";
 import { HistoryView } from "./history";
 import { OnboardingView } from "./onboarding";
 import { SettingsView } from "./settings";
 
 type CommandName = keyof Commands;
-
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-async function flush(): Promise<void> {
-  for (let i = 0; i < 12; i += 1) {
-    await Promise.resolve();
-  }
-}
 
 async function clickAfterTyping(input: HTMLInputElement, button: HTMLButtonElement) {
   input.focus();
@@ -54,37 +37,9 @@ async function clickAfterTyping(input: HTMLInputElement, button: HTMLButtonEleme
   await new Promise((resolve) => setTimeout(resolve));
 }
 
-function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
-  return {
-    day: "2026-12-30",
-    pureMl: 1000,
-    otherMl: 0,
-    goalMl: 2000,
-    mode: "active",
-    hold: null,
-    nextMs: new Date(2026, 11, 30, 18, 0, 0, 0).getTime(),
-    paused: null,
-    level: 3,
-    ignored: 0,
-    messageId: "widget.normal.1",
-    openNoticeId: null,
-    waterDueNow: false,
-    nextBreak: null,
-    openBreak: null,
-    intervalMin: 120,
-    quickMl: 250,
-    snoozeMin: 10,
-    breakSound: false,
-    availableUpdate: null,
-    onboarded: true,
-    locale: "en",
-    theme: "system",
-    ...overrides,
-  };
-}
-
+/** Settings of someone who answered and has a goal. */
 function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
-  return {
+  return makeNewSettings({
     profile: {
       age: 30,
       sex: "m",
@@ -94,17 +49,6 @@ function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
       heat: "moderate",
       screening: "no",
       professionalMl: null,
-    },
-    preferences: {
-      ...defaultPreferences,
-      wakeMin: 7 * 60,
-      sleepMin: 23 * 60,
-      quickMl: 250,
-      snoozeMin: 10,
-      initialLevel: 3,
-      sound: true,
-      language: "en",
-      theme: "system",
     },
     goal: {
       id: "g-1",
@@ -127,10 +71,8 @@ function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
     },
     autostart: true,
     notifications: "granted",
-    tray: true,
-    version: "0.1.0",
     ...overrides,
-  };
+  });
 }
 
 function makeHistory(from: string, to: string, overrides: Partial<History> = {}): History {
@@ -145,21 +87,6 @@ function makeHistory(from: string, to: string, overrides: Partial<History> = {})
     cur.setDate(cur.getDate() + 1);
   }
   return { days, entries: [], notices: [], streak: 0, averageMl: 1000, ...overrides };
-}
-
-function makeStore(initial: Snapshot) {
-  let listener: ((snap: Snapshot) => void) | null = null;
-  const store = new SnapshotStore({
-    getSnapshot: async () => initial,
-    subscribe: async (h) => {
-      listener = h;
-      return () => {};
-    },
-  });
-  return {
-    store,
-    push: (snap: Snapshot) => listener?.(snap),
-  };
 }
 
 beforeEach(() => {

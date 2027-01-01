@@ -1,9 +1,7 @@
-import { preferences as defaultPreferences } from "../shared/fixtures";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Commands,
   Evaluation,
-  FullSettings,
   GoalInput,
   PermissionState,
   Preferences,
@@ -19,106 +17,12 @@ vi.mock("../shared/api", () => ({
   on: (...args: unknown[]) => mockOn(...args),
 }));
 
-import { SnapshotStore } from "../shared/store";
+import { deferred, flush, makeNoGoalSnapshot, makeSettings, makeStore } from "../shared/testing";
 import { OnboardingView } from "./onboarding";
 import { SettingsView } from "./settings";
 
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-async function flush(): Promise<void> {
-  for (let i = 0; i < 12; i += 1) {
-    await Promise.resolve();
-  }
-}
-
 function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
-  return {
-    day: "2026-12-30",
-    pureMl: 0,
-    otherMl: 0,
-    goalMl: null,
-    mode: "noGoal",
-    hold: null,
-    nextMs: null,
-    paused: null,
-    level: 3,
-    ignored: 0,
-    messageId: "widget.noGoal.1",
-    openNoticeId: null,
-    waterDueNow: false,
-    nextBreak: null,
-    openBreak: null,
-    intervalMin: 120,
-    quickMl: 250,
-    snoozeMin: 10,
-    breakSound: false,
-    availableUpdate: null,
-    onboarded: false,
-    locale: "en",
-    theme: "system",
-    ...overrides,
-  };
-}
-
-function makeSettings(overrides: Partial<FullSettings> = {}): FullSettings {
-  return {
-    profile: {
-      age: null,
-      sex: null,
-      weightG: null,
-      heightMm: null,
-      activity: "moderate",
-      heat: "unknown",
-      screening: null,
-      professionalMl: null,
-    },
-    preferences: {
-      ...defaultPreferences,
-      wakeMin: 7 * 60,
-      sleepMin: 23 * 60,
-      quickMl: 250,
-      snoozeMin: 10,
-      initialLevel: 3,
-      sound: true,
-      language: "en",
-      theme: "system",
-    },
-    goal: null,
-    evaluation: {
-      status: "insufficient",
-      reason: "notAsked",
-      totalMl: null,
-      foodMl: null,
-      drinksMl: null,
-      pureMl: null,
-      intervalMin: null,
-    },
-    autostart: false,
-    notifications: "unknown",
-    tray: true,
-    version: "0.1.0",
-    ...overrides,
-  };
-}
-
-function makeStore(initial: Snapshot) {
-  let listener: ((snap: Snapshot) => void) | null = null;
-  const store = new SnapshotStore({
-    getSnapshot: async () => initial,
-    subscribe: async (h) => {
-      listener = h;
-      return () => {};
-    },
-  });
-  return { store, push: (s: Snapshot) => listener?.(s) };
+  return makeNoGoalSnapshot({ onboarded: false, ...overrides });
 }
 
 function clickButton(root: Element, label: string): void {

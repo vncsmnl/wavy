@@ -1,6 +1,5 @@
-import { preferences as defaultPreferences } from "../shared/fixtures";
 import { describe, expect, it, vi } from "vitest";
-import type { Preferences, Snapshot } from "../shared/contract";
+import type { Preferences } from "../shared/contract";
 import base from "../styles/base.css?raw";
 import panel from "../styles/panel.css?raw";
 import widget from "../styles/widget.css?raw";
@@ -12,46 +11,12 @@ vi.mock("../shared/api", () => ({
   on: async () => () => {},
 }));
 
-import { SnapshotStore } from "../shared/store";
+import { makeNoGoalSnapshot, makeSettings, makeStore } from "../shared/testing";
 import { SettingsView } from "./settings";
 
-const snapshot: Snapshot = {
-  day: "2026-12-30",
-  pureMl: 0,
-  otherMl: 0,
-  goalMl: null,
-  mode: "noGoal",
-  hold: null,
-  nextMs: null,
-  paused: null,
-  level: 3,
-  ignored: 0,
-  messageId: "widget.noGoal.1",
-  openNoticeId: null,
-  waterDueNow: false,
-  nextBreak: null,
-  openBreak: null,
-  intervalMin: 120,
-  quickMl: 250,
-  snoozeMin: 10,
-  breakSound: false,
-  availableUpdate: null,
-  onboarded: true,
-  locale: "en",
-  theme: "system",
-};
+const snapshot = makeNoGoalSnapshot();
 
-let preferences: Preferences = {
-  ...defaultPreferences,
-  wakeMin: 420,
-  sleepMin: 1380,
-  quickMl: 250,
-  snoozeMin: 10,
-  initialLevel: 3,
-  sound: true,
-  language: "en",
-  theme: "system",
-};
+let { preferences } = makeSettings();
 
 describe("appearance", () => {
   it("keeps animated water digits out of the accessibility tree and gives them a contrast backplate", () => {
@@ -74,42 +39,13 @@ describe("appearance", () => {
         return { ...snapshot, theme: preferences.theme };
       }
       if (name === "get_settings") {
-        return {
-          preferences,
-          profile: {
-            age: null,
-            sex: null,
-            weightG: null,
-            heightMm: null,
-            activity: "moderate",
-            heat: "unknown",
-            screening: null,
-            professionalMl: null,
-          },
-          goal: null,
-          evaluation: {
-            status: "insufficient",
-            reason: "notAsked",
-            totalMl: null,
-            foodMl: null,
-            drinksMl: null,
-            pureMl: null,
-            intervalMin: null,
-          },
-          autostart: false,
-          notifications: "granted",
-          tray: true,
-          version: "0.1.0",
-        };
+        return makeSettings({ preferences, notifications: "granted" });
       }
       return null;
     });
     document.body.innerHTML = `<div id="app"></div><div id="live"></div>`;
     const app = document.getElementById("app")!;
-    const store = new SnapshotStore({
-      getSnapshot: async () => snapshot,
-      subscribe: async () => () => {},
-    });
+    const { store } = makeStore(snapshot);
     await store.start();
     await new SettingsView(app, store).mount();
 

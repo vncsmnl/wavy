@@ -1,35 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NewEntry, Snapshot } from "../shared/contract";
 import { SnapshotStore } from "../shared/store";
+import { makeSnapshot } from "../shared/testing";
 import { secondaryVolumes, WidgetController } from "./state";
 
-function makeSnap(pureMl: number): Snapshot {
-  return {
-    day: "2026-12-30",
-    pureMl,
-    otherMl: 0,
-    goalMl: 2000,
-    mode: "active",
-    hold: null,
-    nextMs: null,
-    paused: null,
-    level: 3,
-    ignored: 0,
-    messageId: "widget.normal.1",
-    openNoticeId: null,
-    waterDueNow: false,
-    nextBreak: null,
-    openBreak: null,
-    intervalMin: 120,
-    quickMl: 250,
-    snoozeMin: 10,
-    breakSound: false,
-    availableUpdate: null,
-    onboarded: true,
-    locale: "en",
-    theme: "system",
-  };
-}
+const makeSnap = (pureMl: number) => makeSnapshot({ pureMl });
 
 function makeHarness(overrides: Partial<{
   addEntry: (entry: NewEntry) => Promise<Snapshot>;

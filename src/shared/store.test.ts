@@ -1,42 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Snapshot } from "./contract";
 import { SnapshotStore } from "./store";
+import { deferred, makeSnapshot } from "./testing";
 
-function makeSnap(pureMl: number): Snapshot {
-  return {
-    day: "2026-12-30",
-    pureMl,
-    otherMl: 0,
-    goalMl: 2000,
-    mode: "active",
-    hold: null,
-    nextMs: null,
-    paused: null,
-    level: 3,
-    ignored: 0,
-    messageId: "widget.normal.1",
-    openNoticeId: null,
-    waterDueNow: false,
-    nextBreak: null,
-    openBreak: null,
-    intervalMin: 120,
-    quickMl: 250,
-    snoozeMin: 10,
-    breakSound: false,
-    availableUpdate: null,
-    onboarded: true,
-    locale: "en",
-    theme: "system",
-  };
-}
-
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
+const makeSnap = (pureMl: number) => makeSnapshot({ pureMl });
 
 describe("SnapshotStore", () => {
   it("subscribes before calling get_snapshot and refetches on window focus", async () => {
