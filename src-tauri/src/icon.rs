@@ -29,6 +29,8 @@ const EMPTY_ALPHA: u32 = 140;
 /// The dot of the logo, in pixels.
 const DOT: (f32, f32) = (22.5, 6.7);
 const DOT_RADIUS: f32 = 4.13;
+/// Where the drop hangs from, in pixels.
+const PIVOT: (f32, f32) = (22.3, 1.7);
 /// macOS recolors tray icons, so there the water has to differ in opacity.
 const OPACITY_ONLY: bool = cfg!(target_os = "macos");
 const PAUSED: [u8; 3] = [0x8e, 0x8e, 0x93];
@@ -183,8 +185,8 @@ struct Dot {
     y: f32,
     /// Half of its width and height.
     size: (f32, f32),
-    /// Pointed at the top, like a drop.
-    drop: bool,
+    /// Pointed at the top, like a drop, and turned around `PIVOT` by this angle.
+    drop: Option<f32>,
     /// Where a see-through pupil looks, from the middle of the dot.
     pupil: Option<f32>,
 }
@@ -198,27 +200,18 @@ impl Dot {
             x: DOT.0,
             y: DOT.1,
             size: (DOT_RADIUS, DOT_RADIUS),
-            drop: false,
+            drop: None,
             pupil: None,
         };
         match sign {
-            // It hangs, falls behind the edge of the water, and grows again above.
-            Sign::Water => {
-                let fall = ((phase - 0.2) / 0.35).clamp(0.0, 1.0);
-                let grown = if phase < 0.6 {
-                    1.0
-                } else {
-                    ((phase - 0.6) / 0.25).min(1.0)
-                };
-                let radius = 3.8 * grown;
-                let fallen = if phase < 0.6 { 15.0 * fall * fall } else { 0.0 };
-                Self {
-                    y: DOT.1 + 1.0 + fallen,
-                    size: (radius, radius),
-                    drop: true,
-                    ..rest
-                }
-            }
+            // It hangs from its tip and swings like a pendant.
+            Sign::Water => Self {
+                x: PIVOT.0,
+                y: PIVOT.1 + 6.5,
+                size: (3.9, 3.9),
+                drop: Some(0.5 * turn.sin()),
+                ..rest
+            },
             // It looks to both sides and blinks.
             Sign::Eyes => {
                 let shut = (-((phase - 0.5) / 0.045).powi(2)).exp();
@@ -241,6 +234,10 @@ impl Dot {
                 let x = DOT.0 - 0.6 + 4.2 * turn.sin();
                 Self {
                     x,
+        let (x, y) = match self.drop {
+            Some(angle) => turned_back(x, y, angle),
+            None => (x, y),
+        };
                     y: 9.7 - 0.2 * (x - DOT.0 + 0.6).powi(2),
                     ..rest
                 }
@@ -251,13 +248,17 @@ impl Dot {
     fn covers(&self, x: f32, y: f32) -> bool {
         let (dx, dy) = (x - self.x, y - self.y);
         let (width, height) = self.size;
-        if width <= 0.0 {
-            return false;
-        }
         let round = distance_squared(dx / width, dy / height) <= 1.0;
         // The sides of the point touch the circle.
-        let point = self.drop
+        let point = self.drop.is_some()
             && (-1.75 * width..-0.57 * width).contains(&dy)
+/// Undoes a turn around `PIVOT`.
+fn turned_back(x: f32, y: f32, angle: f32) -> (f32, f32) {
+    let (sin, cos) = angle.sin_cos();
+    let (dx, dy) = (x - PIVOT.0, y - PIVOT.1);
+    (PIVOT.0 + cos * dx + sin * dy, PIVOT.1 - sin * dx + cos * dy)
+}
+
             && dx.abs() <= (dy + 1.75 * width) * 0.696;
         let pupil = self
             .pupil
@@ -429,6 +430,48 @@ mod tests {
                     // The dot never covers the logo. Only at the edge do they share pixels.
                     let frame = draw(index);
                     let pixels = water.rgba().chunks(4).zip(frame.rgba().chunks(4));
+    #[test]
+    fn the_drop_swings_whole_between_the_edges_and_the_wave() {
+        let count = (SIZE * SAMPLES) as i32;
+        let position = |index: i32| (index as f32 + 0.5) / SAMPLES as f32;
+        let is_body = |column: i32, row: i32| {
+            let (column, row) = (column as usize, row as usize);
+            let pixel = &MASK[row / SAMPLES * SIZE + column / SAMPLES];
+            pixel.water[row % SAMPLES * SAMPLES + column % SAMPLES] <= LEVELS
+        };
+        let middle = |index| {
+            let dot = Dot::new(Sign::Water, index);
+            let (mut samples, mut sum) = (0, 0.0);
+            // Beyond the image too, to notice a cut.
+            for row in -count..2 * count {
+                for column in -count..2 * count {
+                    if !dot.covers(position(column), position(row)) {
+                        continue;
+                    }
+                    let inside = 1..count - 1;
+                    assert!(inside.contains(&column) && inside.contains(&row), "{index}");
+                    for (x, y) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        assert!(!is_body(column + x, row + y), "{index}");
+                    }
+                    samples += 1;
+                    sum += position(column);
+                }
+            }
+            (samples, sum / samples as f32)
+        };
+        let (sizes, middles): (Vec<i32>, Vec<f32>) = (0..SIGN_FRAMES).map(middle).unzip();
+        // Nothing is lost on the way, apart from rounding at the edge.
+        assert!(sizes[0] > 800 && sizes.iter().all(|size| (size - sizes[0]).abs() < 20));
+        assert!((middles[0] - PIVOT.0).abs() < 0.1);
+        // No jump, also from the last frame to the first.
+        let next = middles.iter().cycle().skip(1);
+        let mut steps = middles.iter().zip(next);
+        assert!(steps.all(|(from, to)| (from - to).abs() < 0.8));
+        // To one side, through the middle, to the other.
+        assert!((middles[8] - PIVOT.0) * (middles[24] - PIVOT.0) < -4.0);
+        assert!((middles[16] - PIVOT.0).abs() < 0.1);
+    }
+
                     let mut inside = pixels.zip(solid.rgba().chunks(4));
                     assert!(inside.all(|((water, frame), solid)| solid[3] < 255 || water == frame));
                 }
