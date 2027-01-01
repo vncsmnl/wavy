@@ -4,6 +4,18 @@ What changed in each version of Wavy. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-31
+
+### Fixed
+
+- **Check for updates** no longer fails when other programs or people on the same connection have used up GitHub's hourly limit. Versions 0.5.0 and 0.5.1 can miss a new version because of it.
+- When a check for a new version fails, Wavy tries again after an hour. Before, it waited until the next day.
+
+### Known limits
+
+- Quitting Wavy from the menu right after a change in **Settings**, while an earlier one is still being saved, can lose the last change.
+- macOS and Linux were tested by the automatic checks only, not by hand.
+
 ## [0.5.1] - 2026-12-31
 
 ### Changed
@@ -152,7 +164,9 @@ The first version.
 - The installers have no paid certificate, so Windows and macOS show a warning the first time.
 - Wavy has not been tested by hand on macOS, on Linux desktops or on ARM computers. The [open issues](https://github.com/vncsmnl/wavy/issues?q=is%3Aissue+is%3Aopen+label%3Atesting) list what to check.
 
-[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.5.0...main
+[Unreleased]: https://github.com/vncsmnl/wavy/compare/v0.5.2...main
+[0.5.2]: https://github.com/vncsmnl/wavy/compare/v0.5.1...v0.5.2
+[0.5.1]: https://github.com/vncsmnl/wavy/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/vncsmnl/wavy/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/vncsmnl/wavy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/vncsmnl/wavy/compare/v0.2.0...v0.3.0
