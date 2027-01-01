@@ -16,7 +16,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 jiff.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 sys-locale = "0.3.2"
 tauri = { version = "2.13.1", features = ["macos-private-api", "tray-icon"] }
 tauri-plugin-dialog = "2.9"
@@ -46,6 +45,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAc
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEventSource", "CGEventTypes"] }
 smappservice-rs = "0.1.3"
 notify-rust = { version = "4.19", features = ["preview-macos-un"] }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

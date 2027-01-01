@@ -99,7 +99,7 @@ The TypeScript types are written by hand. A Rust test generates `src/shared/fixt
 | `rusqlite`, `rusqlite_migration` | 0.43, 2.9 | Storage. 0.44 does not match the migration crate |
 | `jiff` | 1.x | Time and zones. Chrono is [no longer maintained](https://rustsec.org/advisories/RUSTSEC-2026-0543) |
 | `sys-locale` | 0.3.2 | System language |
-| `uuid`, `serde`, `serde_json`, `thiserror`, `tracing`, `tracing-subscriber` | current | Ids, contract, errors, logs |
+| `uuid`, `serde`, `serde_json`, `tracing`, `tracing-subscriber` | current | Ids, contract, errors, logs |
 
 Rust 1.94 or newer. Frontend: TypeScript, HTML and CSS with Vite, no framework.
 

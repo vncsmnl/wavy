@@ -329,7 +329,7 @@ fn custom_glass_sets_the_interval_and_the_notification_amount() {
         ))
     );
     rig.engine.test_notification().unwrap();
-    assert_eq!(rig.notifier.last().quick_ml, 330);
+    assert_eq!(rig.notifier.last().action, crate::ReminderAction::Log(330));
     assert_eq!(rig.engine.add_quick(None).unwrap().pure_ml, 330);
 }
 
@@ -344,7 +344,10 @@ fn a_button_logs_the_volume_printed_on_it() {
     };
     rig.engine.save_preferences(changed).unwrap();
 
-    let button = Some((shown.notice_id.as_str(), shown.quick_ml));
+    let crate::ReminderAction::Log(ml) = shown.action else {
+        panic!("expected water reminder");
+    };
+    let button = Some((shown.notice_id.as_str(), ml));
     assert_eq!(rig.engine.add_quick(button).unwrap().pure_ml, 250);
     assert_eq!(rig.engine.add_quick(None).unwrap().pure_ml, 750);
 }

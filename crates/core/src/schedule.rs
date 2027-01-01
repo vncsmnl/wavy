@@ -1,5 +1,5 @@
 //! When reminders happen. See docs/NOTIFICATION_ENGINE.md.
-use crate::{Preferences, Weekend};
+use crate::{NoticeKind, Preferences, Weekend};
 use jiff::{
     Timestamp, ZonedDateTime,
     civil::{Date, Weekday},
@@ -205,7 +205,8 @@ pub fn next_point(
         .min()
 }
 
-pub fn may_attempt(now: Timestamp, attempts: &[Timestamp]) -> bool {
+/// A snooze the user asked for keeps the cooldown but ignores the hourly cap.
+pub fn may_attempt(now: Timestamp, kind: NoticeKind, attempts: &[Timestamp]) -> bool {
     let hour = 60 * MINUTE_NS;
     let mut recent = 0;
     for attempt in attempts {
@@ -217,7 +218,7 @@ pub fn may_attempt(now: Timestamp, attempts: &[Timestamp]) -> bool {
             return false;
         }
         recent += 1;
-        if recent >= MAX_ATTEMPTS_PER_HOUR {
+        if kind != NoticeKind::Snooze && recent >= MAX_ATTEMPTS_PER_HOUR {
             return false;
         }
     }

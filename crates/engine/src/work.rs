@@ -19,7 +19,10 @@ use crate::storage::{self, DaySum, Flags, NoticeRow, Schedule};
 use crate::{Reminder, Result};
 
 pub const MINUTE_MS: Ms = 60_000;
-const HOUR_MS: Ms = 60 * MINUTE_MS;
+pub(crate) const HOUR_MS: Ms = 60 * MINUTE_MS;
+pub(crate) const SPACING_MS: Ms = schedule::COOLDOWN_MIN * MINUTE_MS;
+pub(crate) const INPUT_LIMIT_MS: Ms = 5 * MINUTE_MS;
+pub(crate) const TEST_PAUSE_MS: Ms = 3_000;
 /// The loop runs at least every 30 s, so a longer silence means the computer was suspended.
 const GAP_MS: Ms = 90_000;
 /// Time synchronisation moves the clock back by a few milliseconds. That is not a clock change.
@@ -419,7 +422,7 @@ impl<'a> Work<'a> {
             .idle
             .is_some_and(|idle| idle < crate::breaks::INPUT_GAP);
         // Keep the original slot in storage. A return takes priority over typing.
-        let end = effective + 5 * MINUTE_MS;
+        let end = effective + INPUT_LIMIT_MS;
         if self.breaks.away {
             self.breaks.water_wait = Some(WaterWait::Away);
             return Ok(None);
@@ -440,7 +443,7 @@ impl<'a> Work<'a> {
             if self
                 .schedule
                 .due_ms
-                .is_some_and(|next| next - self.now_ms < schedule::COOLDOWN_MIN * MINUTE_MS)
+                .is_some_and(|next| next - self.now_ms < SPACING_MS)
             {
                 return Ok(None);
             }
@@ -461,14 +464,8 @@ impl<'a> Work<'a> {
             .map(Timestamp::from_millisecond)
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| ErrorCode::Internal)?;
-        // The user asked for a snooze and was told its time, so only the last attempt counts.
-        let counted = if self.schedule.due_kind == NoticeKind::Snooze {
-            attempts.iter().max().map_or(&[][..], std::slice::from_ref)
-        } else {
-            &attempts
-        };
         Ok(self.hold()?.is_none()
-            && schedule::may_attempt(self.now.timestamp(), counted)
+            && schedule::may_attempt(self.now.timestamp(), self.schedule.due_kind, &attempts)
             && storage::open_notice(self.conn)?.is_none())
     }
 
@@ -509,7 +506,6 @@ impl<'a> Work<'a> {
             locale: self.locale(&preferences),
             message_id: row.notice.message_id,
             action: crate::ReminderAction::Log(preferences.quick_ml),
-            quick_ml: preferences.quick_ml,
             snooze_min: preferences.snooze_min,
             can_snooze: row.notice.kind != NoticeKind::Snooze,
             sound: preferences.sound,
@@ -649,15 +645,9 @@ impl<'a> Work<'a> {
             snooze_min: preferences.snooze_min,
             break_sound: preferences.break_sound,
             onboarded: flags.onboarded,
-            available_update: self
-                .conn
-                .query_row("SELECT available FROM updates", [], |row| {
-                    row.get::<_, Option<String>>(0)
-                })
-                .map_err(|_| ErrorCode::Internal)?
-                .filter(|v| {
-                    crate::version_number(v) > crate::version_number(env!("CARGO_PKG_VERSION"))
-                }),
+            available_update: storage::updates(self.conn)?
+                .available
+                .filter(|v| crate::updates::is_newer(v)),
             locale: self.locale(&preferences),
             theme: preferences.theme,
         };
