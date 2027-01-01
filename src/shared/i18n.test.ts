@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import enUi from "../../locales/en/ui.json";
 import ptBrUi from "../../locales/pt-BR/ui.json";
-import type { ErrorCode } from "./contract";
+import { errors } from "./fixtures";
 import { errorText, formatMinutes, formatNumber, formatTime, formatWhen, plural, readTyped, tWhen } from "./i18n";
 
 function extractParams(text: string): string[] {
@@ -35,21 +35,7 @@ describe("i18n", () => {
   });
 
   it("maps every ErrorCode to neutral text and returns null for cancelled", () => {
-    const codes: ErrorCode[] = [
-      "invalidInput",
-      "notFound",
-      "healthBlocked",
-      "unsafeGoal",
-      "permissionDenied",
-      "unsupported",
-      "storage",
-      "invalidBackup",
-      "exportTooLarge",
-      "newerSchema",
-      "cancelled",
-      "internal",
-    ];
-    for (const code of codes) {
+    for (const code of errors) {
       if (code === "cancelled") {
         expect(errorText("en", code)).toBeNull();
         expect(errorText("pt-BR", code)).toBeNull();
