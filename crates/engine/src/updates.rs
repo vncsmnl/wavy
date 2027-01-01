@@ -2,6 +2,8 @@ use crate::{Caller, Engine, Result, lock, storage, work::SPACING_MS};
 use wavy_core::{ErrorCode, Locale, Ms, schedule};
 
 const DAY: Ms = 86_400_000;
+/// A check that got no answer is tried again after this time.
+const RETRY: Ms = 3_600_000;
 
 pub fn version_number(version: &str) -> Option<[u32; 3]> {
     let mut parts = version.split('.');
@@ -24,18 +26,10 @@ pub(crate) fn is_newer(version: &str) -> bool {
     is_newer_than(version, env!("CARGO_PKG_VERSION")).unwrap_or(false)
 }
 
-fn release(body: &[u8], installed: &str) -> Option<Option<String>> {
-    #[derive(serde::Deserialize)]
-    struct Release {
-        tag_name: String,
-        draft: bool,
-        prerelease: bool,
-    }
-    let r: Release = serde_json::from_slice(body).ok()?;
-    if r.draft || r.prerelease {
-        return None;
-    }
-    let v = r.tag_name.strip_prefix('v')?;
+/// Reads the address the page of the latest release leads to. Drafts and test versions are never
+/// the latest one.
+fn release(address: &str, installed: &str) -> Option<Option<String>> {
+    let v = address.strip_prefix("https://github.com/vncsmnl/wavy/releases/tag/v")?;
     Some(is_newer_than(v, installed)?.then(|| v.to_owned()))
 }
 
@@ -43,13 +37,19 @@ impl Engine {
     pub fn check_updates(
         &self,
         manual: bool,
-        get: impl FnOnce(&dyn Fn() -> bool) -> Option<Vec<u8>>,
+        get: impl FnOnce(&dyn Fn() -> bool) -> Option<String>,
     ) -> Result<Option<String>> {
         let Some(started) = self.begin_check(manual)? else {
             return Err(ErrorCode::Unsupported);
         };
-        let body = get(&|| self.checking_allowed(manual)).ok_or(ErrorCode::Unsupported)?;
-        let version = release(&body, env!("CARGO_PKG_VERSION")).ok_or(ErrorCode::Unsupported)?;
+        let found = get(&|| self.checking_allowed(manual))
+            .and_then(|address| release(&address, env!("CARGO_PKG_VERSION")));
+        let Some(version) = found else {
+            self.run(Caller::Read, |w| {
+                storage::move_update_check(w.conn, started, started - DAY + RETRY)
+            })?;
+            return Err(ErrorCode::Unsupported);
+        };
         self.finish_check(started, manual, version.as_deref())?;
         Ok(version)
     }
@@ -60,7 +60,7 @@ impl Engine {
             .is_ok_and(|(prefs, flags)| flags.onboarded && (manual || prefs.check_updates))
     }
 
-    /// Reserve the day before doing I/O so even a failure or restart waits until tomorrow.
+    /// Reserve the day before doing I/O, so closing Wavy during a check does not repeat it.
     pub(crate) fn begin_check(&self, manual: bool) -> Result<Option<Ms>> {
         self.run(Caller::Read, |w| {
             if !w.flags()?.onboarded || (!manual && !w.preferences()?.check_updates) {
@@ -143,20 +143,16 @@ impl Engine {
 mod tests {
     use super::*;
     #[test]
-    fn stable_tags_only() {
-        let parse = |tag: &str, draft: bool, pre: bool| {
-            release(
-                serde_json::json!({"tag_name":tag,"draft":draft,"prerelease":pre})
-                    .to_string()
-                    .as_bytes(),
-                "0.9.0",
-            )
+    fn only_an_address_of_a_release_counts() {
+        let parse = |address: &str| release(address, "0.9.0");
+        let tag = |tag: &str| {
+            parse(&format!(
+                "https://github.com/vncsmnl/wavy/releases/tag/{tag}"
+            ))
         };
-        assert_eq!(parse("v0.10.0", false, false), Some(Some("0.10.0".into())));
-        assert_eq!(parse("v0.9.0", false, false), Some(None));
-        assert_eq!(parse("v1.0.0", true, false), None);
-        assert_eq!(parse("v1.0.0", false, true), None);
-        for tag in [
+        assert_eq!(tag("v0.10.0"), Some(Some("0.10.0".into())));
+        assert_eq!(tag("v0.9.0"), Some(None));
+        for other in [
             "v1.0.0-beta",
             "v01.0.0",
             "v1.0.0/../../",
@@ -164,7 +160,11 @@ mod tests {
             "v1.0",
             "v1.0.0.1",
         ] {
-            assert_eq!(parse(tag, false, false), None);
+            assert_eq!(tag(other), None);
         }
+        // Without any release, GitHub leads to the list.
+        assert_eq!(parse("https://github.com/vncsmnl/wavy/releases"), None);
+        assert_eq!(parse("https://example.com/releases/tag/v1.0.0"), None);
+        assert_eq!(parse(""), None);
     }
 }

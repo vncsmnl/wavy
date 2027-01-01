@@ -9,12 +9,14 @@ fn windows_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("SystemRoot").map(Into::into)
 }
 
-pub fn fetch(allowed: &dyn Fn() -> bool) -> Option<Vec<u8>> {
+/// Returns the address the page of the latest release leads to, without opening it. GitHub's API
+/// would say more, but refuses after 60 questions an hour from everyone behind the same connection.
+pub fn fetch(allowed: &dyn Fn() -> bool) -> Option<String> {
     if cfg!(any(debug_assertions, test)) || !allowed() {
         return None;
     }
     use std::{io::Read, process::Stdio};
-    const LIMIT: u64 = 262144;
+    const LIMIT: u64 = 1024;
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
@@ -40,13 +42,14 @@ pub fn fetch(allowed: &dyn Fn() -> bool) -> Option<Vec<u8>> {
             "=https",
             "--max-time",
             "8",
-            "--max-filesize",
-            "262144",
+            "--head",
+            "--output",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
             "--user-agent",
             "Wavy",
             "--write-out",
-            "%{http_code}",
-            "https://api.github.com/repos/vncsmnl/wavy/releases/latest",
+            "%{redirect_url}",
+            "https://github.com/vncsmnl/wavy/releases/latest",
         ])
         .env_remove("SSLKEYLOGFILE")
         .stdin(Stdio::null())
@@ -56,9 +59,9 @@ pub fn fetch(allowed: &dyn Fn() -> bool) -> Option<Vec<u8>> {
         .ok()?;
     let pipe = child.stdout.take()?;
     let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        pipe.take(LIMIT + 4).read_to_end(&mut bytes).ok()?;
-        Some(bytes)
+        let mut address = String::new();
+        pipe.take(LIMIT).read_to_string(&mut address).ok()?;
+        Some(address)
     });
     while child.try_wait().ok()?.is_none() {
         if !allowed() {
@@ -68,12 +71,8 @@ pub fn fetch(allowed: &dyn Fn() -> bool) -> Option<Vec<u8>> {
         thread::sleep(Duration::from_millis(50));
     }
     let status = child.wait().ok()?;
-    let mut body = reader.join().ok()??;
-    if !status.success() || body.len() > LIMIT as usize + 3 || !body.ends_with(b"200") {
-        return None;
-    }
-    body.truncate(body.len() - 3);
-    Some(body)
+    let address = reader.join().ok()??;
+    status.success().then_some(address)
 }
 
 pub fn open(version: &str) -> Result<()> {

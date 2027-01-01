@@ -823,6 +823,16 @@ pub fn begin_update_check(conn: &Connection, now: Ms, manual: bool, cutoff: Ms) 
     .map(|changed| changed == 1)
 }
 
+/// Makes the check that started at `started` count as one made at `at`.
+pub fn move_update_check(conn: &Connection, started: Ms, at: Ms) -> Result<()> {
+    run(
+        conn,
+        "UPDATE updates SET checked_ms = ?1 WHERE checked_ms = ?2",
+        [at, started],
+    )
+    .map(drop)
+}
+
 pub fn save_available_update(conn: &Connection, started: Ms, version: Option<&str>) -> Result<()> {
     run(
         conn,
