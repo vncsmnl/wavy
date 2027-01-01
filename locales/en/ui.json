@@ -120,7 +120,6 @@
   "ui.onboarding.continue": "Continue",
   "ui.onboarding.notifDeniedTitle": "Notifications are off",
   "ui.onboarding.notifDeniedBody": "System notifications were not allowed. Wavy will open its own widget beside the tray icon instead. You can change this anytime in system settings.",
-  "ui.onboarding.done": "Done",
 
   "ui.onboarding.estimateTitle": "Your water goal",
   "ui.onboarding.mlPerDay": "ml per day",
