@@ -44,6 +44,10 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 
 To build every installer without a release, run the Release workflow by hand on a branch.
 
+## Site
+
+`site/` is the public page, <https://vncsmnl.github.io/wavy/>. It has no build step: open `site/` with any static server, such as `npx vite site`. English is in `index.html` and Portuguese in `lang/pt-BR.json`. The reminder lines are copies of the ones in `locales/`, and a test keeps them equal. Each push to `main` that changes `site/` publishes it.
+
 ## Documentation
 
 [Install](docs/INSTALL.md) · [Product](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Database](docs/DATABASE.md) · [Reminders](docs/NOTIFICATION_ENGINE.md) · [Science](docs/SCIENTIFIC_REFERENCES.md) · [Plan](docs/DEVELOPMENT_PLAN.md) · [Acceptance](docs/ACCEPTANCE_CRITERIA.md) · [Manual tests](docs/MANUAL_TESTS.md) · [Coding agents](AGENTS.md)
