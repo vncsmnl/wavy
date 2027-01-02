@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wavy: water reminders with an attitude</title>
+<meta name="description" content="A small app that reminds you to drink water and take breaks while you work. It starts polite. Ignore it and it stops being polite. Free, for Windows, macOS and Linux.">
+<meta name="theme-color" content="#5fd0fd">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Wavy">
+<meta property="og:title" content="Drink water. Or hear about it.">
+<meta property="og:description" content="Water and break reminders that lose their patience. Free and open source, for Windows, macOS and Linux.">
+<meta property="og:url" content="https://vncsmnl.github.io/wavy/">
+<meta property="og:image" content="https://vncsmnl.github.io/wavy/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://vncsmnl.github.io/wavy/">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="gabarito.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#tour" data-t="skip">Skip to content</a>
+
+<header class="hero">
+  <canvas id="sea" aria-hidden="true"></canvas>
+  <nav>
+    <a class="brand" href="./"><svg viewBox="28 41 200 200" width="34" height="34" aria-hidden="true"><path d="M28 132C28 102 50 83 78 83C122 83 124 142 168 142C184 142 196 133 205 118C212 106 226 110 227.7 124A100 100 0 1 1 28 132Z"/><circle cx="172" cy="78" r="28"/></svg>Wavy</a>
+    <a class="wide" href="#tone" data-t="nav_tone">The tone</a>
+    <a class="wide" href="#features" data-t="nav_features">Features</a>
+    <a class="wide" href="#questions" data-t="nav_questions">Questions</a>
+    <a class="wide" href="#install" data-t="nav_install">Download</a>
+    <a href="https://github.com/vncsmnl/wavy">GitHub</a>
+    <button type="button" id="lang" lang="pt-BR">Português</button>
+  </nav>
+  <div class="pitch">
+    <h1 data-t="h1">Drink water. Or&nbsp;hear about&nbsp;it.</h1>
+    <p data-t="pitch">Wavy reminds you to drink water and take breaks while you work. Ignore it, and it stops being polite.</p>
+    <div class="go">
+      <a class="button get" href="#install" data-t="download">Download Wavy</a>
+      <a class="button ghost" href="https://github.com/vncsmnl/wavy"><svg viewBox="0 0 16 16" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg><span data-t="star">Star on GitHub</span></a>
+    </div>
+    <small class="free" data-t="free">Free and open source. Windows, macOS and Linux.</small>
+  </div>
+  <div id="say" aria-hidden="true"></div>
+  <div class="play">
+    <button type="button" id="pour" data-t="pour">Pour a glass</button>
+    <button type="button" id="pause" data-t="pause">Pause</button>
+  </div>
+</header>
+
+<main>
+<section id="tour" class="tour">
+  <div class="screen">
+    <img data-img="widget" src="img/widget.en.webp" width="990" height="450" alt="Wavy's small window at 1,000 of 2,000 ml, saying “Left on read.” beside a button to log 250 ml" data-t-alt="tour_alt">
+    <img data-img="goal" src="img/goal.en.webp" width="990" height="450" alt="The same window full of water, at 2,000 ml, saying “Goal met. Go outside.”" data-t-alt="tour_alt2">
+  </div>
+  <div>
+    <h2 data-t="tour_h"><span>Click the icon.</span> <span>Log the glass.</span> <span>Back to work.</span></h2>
+    <p data-t="tour_p">Wavy lives near the clock and has no window in your way. The water in the icon rises as you drink. When it is time, you get a reminder with a button: one click and the glass is logged.</p>
+  </div>
+</section>
+
+<section id="tone" class="tone wave">
+  <div class="words">
+    <h2 data-t="tone_h">The first one is polite.</h2>
+    <p data-t="tone_1">Ignore a reminder and the next one comes sharper. Log a drink and it softens. Go on, try it.</p>
+    <p data-t="tone_2">Each day starts again at the tone you choose in Settings. This one starts at Polite. The real one starts at Blunt, unless you ask for mercy.</p>
+  </div>
+  <div class="demo">
+    <ol id="levels"><li data-t="level_1">Polite</li><li data-t="level_2">Sarcastic</li><li data-t="level_3">Blunt</li><li data-t="level_4">Morbid</li></ol>
+    <div class="toast">
+      <div class="from"><img src="icon.svg" width="22" height="22" alt="">Wavy <time id="clock">08:00</time></div>
+      <p id="line" aria-live="polite">Your body would appreciate a little water.</p>
+      <div class="answers">
+        <button type="button" id="log" data-t="log">Log 250 ml</button>
+        <button type="button" id="ignore" data-t="ignore">Ignore it</button>
+      </div>
+    </div>
+    <div id="pile" aria-hidden="true"></div>
+  </div>
+</section>
+
+<section id="features" class="features wave">
+  <h2 data-t="features_h">Loud about water. Quiet about the rest.</h2>
+  <p data-t="features_p">Every alert can be changed or turned off.</p>
+  <div class="shelf">
+    <div id="groups">
+      <div class="group" data-show="open"><h3 data-t="water_h">Water</h3><p data-t="water_p">One click logs your usual glass, and you choose its size. Tapped by mistake? Undo.</p>
+        <ul data-t="water_l"><li>One-click glass</li><li>Any amount</li><li>Undo</li><li>Snooze</li><li>Your waking hours</li><li>Different weekends</li></ul></div>
+      <div class="group" data-show="break"><h3 data-t="breaks_h">Breaks</h3><p data-t="breaks_p">Short reminders to rest your eyes, stretch or move a little, in whatever way works for you. Each one is off until you turn it on.</p>
+        <ul data-t="breaks_l"><li>Eyes</li><li>Stretching</li><li>Movement</li><li>20-second countdown</li><li>Soft tone at the end</li></ul></div>
+      <div class="group" data-show="paused"><h3 data-t="quiet_h">Good manners</h3><p data-t="quiet_p">Reminders wait a few minutes for a pause in your typing. Water and breaks together send at most two notifications an hour, plus any water reminder you snoozed.</p>
+        <ul data-t="quiet_l"><li>Waits while you type</li><li>Waits while you are away</li><li>Pause until any time</li><li>Silent while you sleep</li></ul></div>
+      <div class="group" data-show="month"><h3 data-t="history_h">History</h3><p data-t="history_p">Your week and your month at a glance. Forgot a glass? Add it to today or to a past day.</p>
+        <ul data-t="history_l"><li>Week</li><li>Month</li><li>Days on goal</li><li>Add a forgotten drink</li><li>Export to CSV and JSON</li></ul></div>
+      <div class="group" data-show="settings"><h3 data-t="yours_h">Your way</h3><p data-t="yours_p">Answer a few short questions for a suggested goal, or set your own. Then pick how sharp Wavy is when the day starts.</p>
+        <ul data-t="yours_l"><li>Four tones</li><li>Your own goal</li><li>Light and dark</li><li>English and Portuguese</li></ul></div>
+    </div>
+    <div id="stage" aria-hidden="true"></div>
+  </div>
+</section>
+
+<section id="questions" class="questions wave">
+  <div>
+    <h2 data-t="questions_h">Fair questions</h2>
+    <p data-t="questions_p">Something else? <a href="https://github.com/vncsmnl/wavy/issues/new/choose">Ask on GitHub</a>.</p>
+  </div>
+  <div>
+    <details open><summary data-t="q1">Who sees my data?</summary><p data-t="a1">Nobody. It stays on your computer, and you can export or erase it in Settings. There is no account and no telemetry. On Windows, the interface uses Microsoft Edge WebView2, a system component with Microsoft's own privacy policy.</p></details>
+    <details><summary data-t="q2">Does it need the internet?</summary><p data-t="a2">No. Reminders and logging work offline. Once a day, Wavy asks GitHub if there is a new version. It sends nothing about you, but GitHub sees your IP address, as any website does. It never installs anything by itself, and you can turn the check off.</p></details>
+    <details><summary data-t="q3">Does coffee count?</summary><p data-t="a3">You can log it, but only water counts toward the goal. Nice try.</p></details>
+    <details><summary data-t="q4">Is this medical advice?</summary><p data-t="a4">No. The suggested goal is a general estimate based on <a href="https://github.com/vncsmnl/wavy/blob/main/docs/SCIENTIFIC_REFERENCES.md">published references</a>. Break reminders are for comfort, and the evidence for them is limited. Wavy was not reviewed by a health professional and does not replace one.</p></details>
+    <details><summary data-t="q5">Is it really free?</summary><p data-t="a5">Yes, all of it. The code is open, under the MIT license.</p></details>
+  </div>
+</section>
+
+<section id="install" class="install wave">
+  <div>
+    <h2 data-t="install_h">One file, three steps</h2>
+    <ol>
+      <li data-t="step_1">Download the file for your computer and open it.</li>
+      <li data-t="step_2">Windows and Mac show a warning the first time, because Wavy has no paid certificate. On Windows, choose <b>More info › Run anyway</b>. On a Mac, go to <b>System Settings › Privacy &amp; Security › Open Anyway</b>.</li>
+      <li data-t="step_3">Answer a few short questions. Then look for the icon near the clock, or in the menu bar on a Mac.</li>
+    </ol>
+    <p class="note" data-t="install_note">GNOME only shows the icon with an extension. Without it, open Wavy again from your apps. The <a href="https://github.com/vncsmnl/wavy/blob/main/docs/INSTALL.md">installation guide</a> has more details.</p>
+  </div>
+  <div class="files">
+    <h3>Windows</h3>
+    <ul>
+      <li><a data-file="x64-setup.exe" href="https://github.com/vncsmnl/wavy/releases/latest"><b data-t="f_win">Windows 10 or 11, most PCs</b><code>x64-setup.exe</code></a></li>
+      <li><a data-file="arm64-setup.exe" href="https://github.com/vncsmnl/wavy/releases/latest"><b data-t="f_winarm">Windows 11 on an ARM PC</b><code>arm64-setup.exe</code></a></li>
+      <li><a data-file="x86-setup.exe" href="https://github.com/vncsmnl/wavy/releases/latest"><b data-t="f_win32">Windows 10, 32-bit</b><code>x86-setup.exe</code></a></li>
+    </ul>
+    <h3 data-t="f_machead">macOS 13 or newer</h3>
+    <ul>
+      <li><a data-file="aarch64.dmg" href="https://github.com/vncsmnl/wavy/releases/latest"><b data-t="f_mac">Apple chip, M1 or newer</b><code>aarch64.dmg</code></a></li>
+      <li><a data-file="x64.dmg" href="https://github.com/vncsmnl/wavy/releases/latest"><b data-t="f_macintel">Intel processor</b><code>x64.dmg</code></a></li>
+    </ul>
+    <h3>Linux</h3>
+    <ul>
+      <li><a data-file="amd64.deb" href="https://github.com/vncsmnl/wavy/releases/latest"><b data-t="f_deb">Debian or Ubuntu</b><code>amd64.deb</code></a></li>
+      <li><a data-file="arm64.deb" href="https://github.com/vncsmnl/wavy/releases/latest"><b data-t="f_debarm">Debian or Ubuntu, ARM</b><code>arm64.deb</code></a></li>
+      <li><a data-file="x86_64.rpm" href="https://github.com/vncsmnl/wavy/releases/latest"><b>Fedora</b><code>x86_64.rpm</code></a></li>
+      <li><a data-file="aarch64.rpm" href="https://github.com/vncsmnl/wavy/releases/latest"><b>Fedora, ARM</b><code>aarch64.rpm</code></a></li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer>
+  <a href="https://github.com/vncsmnl/wavy" data-t="source">Source code</a>
+  <a href="https://github.com/vncsmnl/wavy/blob/main/CHANGELOG.md" data-t="changes">What changed</a>
+  <a href="https://github.com/vncsmnl/wavy/issues/new/choose" data-t="bug">Report a problem</a>
+  <p data-t="legal">Made by <a href="https://github.com/vncsmnl">vncsmnl</a>, under the MIT license. Wavy is not medical advice.</p>
+  <p data-t="credit">This site follows the one of <a href="https://toysrust.iagoestevez.com/">ToysRust</a>, by Iago Estévez. <a href="CREDITS.txt">Licenses</a>.</p>
+</footer>
+<script src="main.js"></script>
+</body>
+</html>

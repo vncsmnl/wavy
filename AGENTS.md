@@ -12,7 +12,8 @@ Setup, checks and releases are in [CONTRIBUTING.md](CONTRIBUTING.md). Run every 
 | `crates/engine` | State, SQLite, migrations, backup, reminders. Tested with a fake clock and a fake notifier |
 | `src-tauri` | Windows, tray, notifications, autostart and the commands |
 | `src` | The widget and the panel. It draws; rules stay in Rust |
-| `locales` | Every text a person sees |
+| `locales` | Every text a person sees in the app |
+| `site` | The public page. Plain HTML, CSS and JavaScript, with no build step |
 
 Read the document before you change its area: [architecture](docs/ARCHITECTURE.md), [reminders](docs/NOTIFICATION_ENGINE.md), [database](docs/DATABASE.md), [science](docs/SCIENTIFIC_REFERENCES.md). If a rule changes, its document changes in the same commit.
 
