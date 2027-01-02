@@ -11,6 +11,10 @@
 </p>
 
 <p align="center">
+  <a href="https://vinicius.is-a.dev/wavy/?lang=pt"><b>Conheça o site</b></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/vncsmnl/wavy/releases/latest"><img src="https://img.shields.io/badge/Windows-0078D4?logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2ZmZiI%2BPHBhdGggZD0iTTEgMWgxMC40djEwLjRIMXpNMTIuNiAxSDIzdjEwLjRIMTIuNnpNMSAxMi42aDEwLjRWMjNIMXpNMTIuNiAxMi42SDIzVjIzSDEyLjZ6Ii8%2BPC9zdmc%2B&logoColor=fff&style=flat" alt="Windows"></a>
   <a href="https://github.com/vncsmnl/wavy/releases/latest"><img src="https://img.shields.io/badge/macOS-000?logo=apple&logoColor=fff&style=flat" alt="macOS"></a>
   <a href="https://github.com/vncsmnl/wavy/releases/latest"><img src="https://img.shields.io/badge/Debian-A81D33?logo=debian&logoColor=fff&style=flat" alt="Debian"></a>
