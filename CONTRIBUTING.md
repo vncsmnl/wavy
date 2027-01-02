@@ -46,7 +46,7 @@ To build every installer without a release, run the Release workflow by hand on 
 
 ## Site
 
-`site/` is the public page, <https://vncsmnl.github.io/wavy/>. It has no build step: open `site/` with any static server, such as `npx vite site`. English is in `index.html` and Portuguese in `lang/pt-BR.json`. The reminder lines are copies of the ones in `locales/`, and a test keeps them equal. Each push to `main` that changes `site/` publishes it.
+`site/` is the public page, <https://vinicius.is-a.dev/wavy/>. It has no build step: open `site/` with any static server, such as `npx vite site`. English is in `index.html` and Portuguese in `lang/pt-BR.json`. The reminder lines are copies of the ones in `locales/`, and a test keeps them equal. Each push to `main` that changes `site/` publishes it.
 
 ## Documentation
 
